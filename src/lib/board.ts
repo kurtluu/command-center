@@ -2,6 +2,7 @@ import { getAppCards, setAppStatus } from "./apps.ts";
 import { loadConfig } from "./config.ts";
 import { createPage, hasNotion, type NotionPage, queryDataSource, read, updatePage, write } from "./notion.ts";
 import { sampleBoard } from "./board-sample.ts";
+import { isRunning } from "./run-state.ts";
 import type { AppConfig } from "./types.ts";
 import { AREAS, COLUMNS, NOTION_HEX, type Board, type Card, type Column, type NewCard, type Project } from "./board-shared.ts";
 
@@ -19,8 +20,14 @@ const COLUMN_TO_STATUS: Record<Column, string> = { backlog: "To-Do's", week: "Th
 
 const P = { name: "Name", status: "Status", area: "Project", project: "Linked project", agent: "Agent", request: "Request", result: "Result", completed: "Completed" };
 
+const INTERRUPTED = "Run interrupted: the Command Center restarted while this was running. Press Run again.";
+
 function taskCard(p: NotionPage, projects: Map<string, Project>): Card {
-  const status = read.status(p, P.status) || "To-Do's";
+  let status = read.status(p, P.status) || "To-Do's";
+  // "Running" in Notion but not running in this process: a restart killed the run. Show it as Waiting
+  // (getBoard writes that back to Notion) instead of leaving it on Running forever.
+  const interrupted = status === "Running" && !isRunning(p.id);
+  if (interrupted) status = "Waiting";
   const projectId = read.relation(p, P.project)[0] ?? null;
   const agent = read.select(p, P.agent) as Card["agent"] | null;
   const title = read.title(p, P.name);
@@ -30,8 +37,9 @@ function taskCard(p: NotionPage, projects: Map<string, Project>): Card {
     column: STATUS_TO_COLUMN[status] ?? "backlog", status,
     area: read.select(p, P.area) ?? (projectId ? projects.get(projectId)?.area ?? null : null),
     projectId, url: p.url,
-    agent: agent ?? undefined, request: read.text(p, P.request) || undefined, result: read.text(p, P.result) || undefined,
-    meta: status === "Running" ? "Agent running…" : status === "Needs review" ? "Agent finished · review the result" : undefined,
+    agent: agent ?? undefined, request: read.text(p, P.request) || undefined, result: interrupted ? INTERRUPTED : read.text(p, P.result) || undefined,
+    meta: status === "Running" ? "Agent running…" : status === "Needs review" ? "Agent finished · review the result"
+      : interrupted ? "Run interrupted · press Run again" : undefined,
     sort: -Date.parse(p.last_edited_time),
   };
 }
@@ -64,6 +72,11 @@ export async function getBoard(): Promise<Board> {
   const projects = projectPages.map(projectFrom);
   const byId = new Map(projects.map(p => [p.id, p]));
   const cards = taskPages.map(p => taskCard(p, byId));
+  for (const p of taskPages) {
+    if (read.status(p, P.status) === "Running" && !isRunning(p.id)) {
+      updatePage(p.id, { [P.status]: write.status("Waiting"), [P.result]: write.text(INTERRUPTED) }).catch(() => {});
+    }
+  }
 
   const warnings: string[] = [];
   try { cards.push(...(await getAppCards(config))); }

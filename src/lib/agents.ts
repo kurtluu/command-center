@@ -6,16 +6,15 @@ import { getAgentCard, setAgentState } from "./board.ts";
 import type { Card } from "./board-shared.ts";
 import { loadConfig } from "./config.ts";
 import { hasNotion } from "./notion.ts";
+import { running } from "./run-state.ts";
 
 // Runs an agent card when you press Run: Claude Code headless in the vault, or Hermes through its local
 // OpenAI-compatible API. The card goes Running → Needs review (or Waiting with the error), and the full result
-// is saved as Markdown in resultsDir. Runs are not queued or persisted: a server restart mid-run leaves the
-// card on Running, and pressing Run again starts it over.
+// is saved as Markdown in resultsDir. Runs are not queued or persisted: a server restart mid-run kills the run,
+// and the board then shows the card as interrupted (see run-state.ts) so it can be run again.
 
 const expand = (p: string) => (p.startsWith("~/") ? join(homedir(), p.slice(2)) : p);
-const running = new Map<string, number>(); // card id → started at
-
-export const isRunning = (id: string) => running.has(id);
+export { isRunning } from "./run-state.ts";
 
 function prompt(card: Card): string {
   return [
