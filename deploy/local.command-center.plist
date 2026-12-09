@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Installed by deploy/deploy-mini.sh. __HOME__ is replaced with the mini's home directory. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.command-center</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__HOME__/.local/bin/node</string>
+    <string>__HOME__/command-center/node_modules/next/dist/bin/next</string>
+    <string>start</string>
+    <string>-p</string><string>4321</string>
+    <string>-H</string><string>127.0.0.1</string>
+  </array>
+  <key>WorkingDirectory</key><string>__HOME__/command-center</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key><string>__HOME__</string>
+    <key>NODE_ENV</key><string>production</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>__HOME__/Library/Logs/command-center.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/Library/Logs/command-center.err.log</string>
+</dict>
+</plist>

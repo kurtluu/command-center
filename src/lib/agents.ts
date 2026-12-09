@@ -1,0 +1,137 @@
+import { spawn } from "node:child_process";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { getAgentCard, setAgentState } from "./board.ts";
+import type { Card } from "./board-shared.ts";
+import { loadConfig } from "./config.ts";
+import { hasNotion } from "./notion.ts";
+
+// Runs an agent card when you press Run: Claude Code headless in the vault, or Hermes through its local
+// OpenAI-compatible API. The card goes Running → Needs review (or Waiting with the error), and the full result
+// is saved as Markdown in resultsDir. Runs are not queued or persisted: a server restart mid-run leaves the
+// card on Running, and pressing Run again starts it over.
+
+const expand = (p: string) => (p.startsWith("~/") ? join(homedir(), p.slice(2)) : p);
+const running = new Map<string, number>(); // card id → started at
+
+export const isRunning = (id: string) => running.has(id);
+
+function prompt(card: Card): string {
+  return [
+    `You're running as an agent card from the user's Command Center board.`,
+    ``,
+    `Task: ${card.title}${card.subtitle ? ` (${card.subtitle})` : ""}`,
+    card.request ? `\n${card.request}` : "",
+    ``,
+    `Rules: never send, post, apply or publish anything outward-facing (emails, messages, LinkedIn, applications). Write a draft instead and say where it is. Don't push to git.`,
+    `End with a short summary: what you did, what the user should review, and where any files you wrote are.`,
+  ].join("\n");
+}
+
+export async function startRun(id: string): Promise<void> {
+  if (running.has(id)) throw new Error("This card is already running");
+  const card = await getAgentCard(id);
+  const cfg = loadConfig().board?.agents;
+  if (!cfg) throw new Error("No board.agents section in config/command-center.json");
+  if (card.agent === "Claude Code" && !cfg.claude) throw new Error("Claude Code isn't configured");
+  if (card.agent === "Hermes" && !cfg.hermes) throw new Error("Hermes isn't configured");
+
+  running.set(id, Date.now());
+  await setAgentState(id, "Running", "");
+  void (async () => {
+    const started = Date.now();
+    try {
+      // Sample board (no Notion token): pretend, so the page can be tried without running a real agent.
+      const text = !hasNotion() ? await fakeRun(card)
+        : card.agent === "Hermes" ? await runHermes(prompt(card)) : await runClaude(prompt(card));
+      const file = hasNotion() ? saveResult(card, text, started) : "(sample run, not saved)";
+      const summary = text.trim().slice(-1500); // the summary is asked for last
+      await setAgentState(id, "Needs review", `${summary}\n\nFull result: ${file}`);
+    } catch (e) {
+      const msg = (e as Error).message;
+      if (hasNotion()) saveResult(card, `Run failed: ${msg}`, started);
+      await setAgentState(id, "Waiting", `Run failed: ${msg}`).catch(() => {});
+    } finally {
+      running.delete(id);
+    }
+  })();
+}
+
+const fakeRun = (card: Card) =>
+  new Promise<string>(r => setTimeout(() => r(`Sample run of "${card.title}" by ${card.agent}.\n\nSummary: nothing was actually run. Connect Notion to run real agents.`), 4000));
+
+function runClaude(text: string): Promise<string> {
+  const cfg = loadConfig().board!.agents!;
+  const c = cfg.claude!;
+  return new Promise((resolve, reject) => {
+    // No shell: the request is passed as one argument, never interpreted.
+    const child = spawn(expand(c.command), ["-p", text, "--output-format", "text", ...(c.args ?? [])], {
+      cwd: expand(cfg.vaultDir),
+      env: { ...process.env, PATH: `${join(homedir(), ".local/bin")}:/opt/homebrew/bin:${process.env.PATH ?? ""}` },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let out = "", err = "";
+    child.stdout.on("data", d => { if (out.length < 400_000) out += d; });
+    child.stderr.on("data", d => { if (err.length < 20_000) err += d; });
+    const timer = setTimeout(() => { child.kill("SIGTERM"); reject(new Error(`timed out after ${c.timeoutMin ?? 30} min`)); }, (c.timeoutMin ?? 30) * 60_000);
+    child.on("error", e => { clearTimeout(timer); reject(e); });
+    child.on("close", code => {
+      clearTimeout(timer);
+      if (code === 0) resolve(out || "(no output)");
+      else reject(new Error(`claude exited ${code}: ${(err || out).trim().slice(-500)}`));
+    });
+  });
+}
+
+async function runHermes(text: string): Promise<string> {
+  const h = loadConfig().board!.agents!.hermes!;
+  // The key is read from Hermes' own .env on this machine, so it never has to be copied anywhere.
+  const env = readFileSync(expand(h.envFile), "utf8");
+  const key = new RegExp(`^${h.keyVar ?? "API_SERVER_KEY"}=(.*)$`, "m").exec(env)?.[1]?.trim().replace(/^["']|["']$/g, "");
+  if (!key) throw new Error(`no ${h.keyVar ?? "API_SERVER_KEY"} in ${h.envFile}`);
+  const res = await fetch(h.url, {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+    body: JSON.stringify({ model: h.model ?? "hermes-agent", messages: [{ role: "user", content: text }] }),
+    signal: AbortSignal.timeout((h.timeoutMin ?? 10) * 60_000),
+  });
+  if (!res.ok) throw new Error(`Hermes ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const json = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+  return json.choices?.[0]?.message?.content ?? "(no answer)";
+}
+
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "run";
+const shortId = (id: string) => id.replace(/-/g, "").slice(0, 8);
+
+function saveResult(card: Card, text: string, started: number): string {
+  const dir = expand(loadConfig().board!.agents!.resultsDir);
+  mkdirSync(dir, { recursive: true });
+  const day = new Date(started).toISOString().slice(0, 10);
+  const name = `${day}-${slug(card.title)}-${shortId(card.id)}.md`;
+  const body = [
+    "---",
+    `title: ${JSON.stringify(card.title)}`,
+    `agent: ${card.agent}`,
+    `card: ${card.url ?? card.id}`,
+    `started: ${new Date(started).toISOString()}`,
+    `finished: ${new Date().toISOString()}`,
+    "---",
+    "",
+    card.request ? `> ${card.request.replace(/\n/g, "\n> ")}\n` : "",
+    text.trim(),
+    "",
+  ].join("\n");
+  writeFileSync(join(dir, name), body);
+  return name;
+}
+
+/** The newest saved result for a card, or null. */
+export function latestResult(id: string): { file: string; text: string } | null {
+  const dir = expand(loadConfig().board?.agents?.resultsDir ?? "");
+  let files: string[];
+  try { files = readdirSync(dir); } catch { return null; }
+  const mine = files.filter(f => f.endsWith(`-${shortId(id)}.md`)).sort();
+  const file = mine[mine.length - 1];
+  return file ? { file, text: readFileSync(join(dir, file), "utf8") } : null;
+}

@@ -1,0 +1,89 @@
+{
+  "timezone": "America/Los_Angeles",
+  "sleep": {
+    "plannedBedtime": "23:30",
+    "targetHours": 8,
+    "titlePattern": "^sleep\\b"
+  },
+  "calendarDefaultColor": "#828BC2",
+  "groups": [
+    { "id": "work", "name": "Work", "target": 30, "kind": "goal", "color": "3" },
+    { "id": "exercise", "name": "Exercise", "target": 6, "kind": "goal", "color": "eucalyptus" },
+    { "id": "breaks", "name": "Break", "target": 7, "kind": "limit", "color": "5" }
+  ],
+  "categories": [
+    { "id": "sleep", "name": "Sleep", "target": 56, "kind": "goal", "color": "7" },
+    { "id": "work-deep", "group": "work", "name": "Deep work", "target": 15, "kind": "goal" },
+    { "id": "work-meetings", "group": "work", "name": "Meetings", "target": 6, "kind": "limit" },
+    { "id": "work-learning", "group": "work", "name": "Learning", "target": 5, "kind": "goal" },
+    { "id": "work-email", "group": "work", "name": "Email · admin", "target": 4, "kind": "limit" },
+    { "id": "work-side", "group": "work", "name": "Side projects", "target": null, "kind": "none" },
+    { "id": "social", "name": "Social", "target": 10, "kind": "goal", "color": "mango" },
+    { "id": "meals", "name": "Food · shower · transit", "target": 16, "kind": "limit", "color": "4" },
+    { "id": "gaming", "name": "Gaming", "target": 5, "kind": "limit", "color": "5", "distraction": true },
+    { "id": "break", "group": "breaks", "name": "Normal break", "target": null, "kind": "none", "distraction": true },
+    { "id": "doomscroll", "group": "breaks", "name": "Doomscroll", "target": null, "kind": "none", "color": "11", "distraction": true },
+    { "id": "lift", "group": "exercise", "name": "Lift", "target": 3, "kind": "goal", "color": "eucalyptus" },
+    { "id": "run", "group": "exercise", "name": "Run", "target": 2, "kind": "goal", "color": "eucalyptus" },
+    { "id": "mobility", "group": "exercise", "name": "Mobility · other", "target": 1, "kind": "goal", "color": "10" },
+    { "id": "journal", "name": "Journal", "target": 2, "kind": "goal", "color": "8" },
+    { "id": "read", "name": "Read", "target": 3, "kind": "goal", "color": "6" },
+    { "id": "admin", "name": "Life admin", "target": null, "kind": "none", "color": "2" }
+  ],
+  "rules": [
+    ["sleep", "^sleep|^nap"],
+    ["admin", "plan (day|week)|weekly review"],
+    ["work-meetings", "standup|1:1|sync\\b|meeting|review\\b|planning"],
+    ["work-learning", "course|study|tutorial|learn"],
+    ["work-email", "email|inbox|slack"],
+    ["work-deep", "deep work|focus|^build\\b|^write\\b|design doc|code"],
+    ["work-side", "side proj|hack|prototype"],
+    ["doomscroll", "doomscroll"],
+    ["break", "browse|scroll|\\bbreak\\b|chill|^rest\\b"],
+    ["gaming", "\\bgames?\\b|gaming"],
+    ["lift", "\\blift|gym"],
+    ["run", "\\brun\\b|jog"],
+    ["mobility", "mobility|hike|yoga|stretch|^walk\\b"],
+    ["journal", "journal|blog"],
+    ["read", "^read\\b"],
+    ["social", "call w|talk w|dinner w|lunch w|coffee w|party|birthday|hang"],
+    ["meals", "lunch|dinner|breakfast|shower|commute|drive|\\bcook"],
+    ["admin", "groceries|errands?|laundry|clean|appointment"]
+  ],
+  "friendStopwords": ["Team", "Prep", "Standup"],
+  "weather": {
+    "location": "San Francisco",
+    "unit": "fahrenheit",
+    "refreshMin": 30
+  },
+  "skills": [
+    { "name": "daily-recap", "hint": "Fill today's recap note from the calendar" },
+    { "name": "weekly-recap", "hint": "Sum the week's hours" },
+    { "name": "monthly-recap", "hint": "Roll the month's weeks into one summary" },
+    { "name": "company-research", "hint": "Research page for a company", "args": true },
+    { "name": "vault-backup", "hint": "Commit and push your notes" }
+  ],
+  "board": {
+    "notion": {
+      "tasks": "YOUR_TASKS_DATA_SOURCE_ID",
+      "projects": "YOUR_PROJECTS_DATA_SOURCE_ID"
+    },
+    "doneDays": 7,
+    "agents": {
+      "vaultDir": "~/notes",
+      "resultsDir": "~/.local/share/command-center/runs",
+      "claude": {
+        "command": "~/.local/bin/claude",
+        "args": ["--permission-mode", "acceptEdits"],
+        "timeoutMin": 30
+      },
+      "hermes": {
+        "url": "http://127.0.0.1:8642/v1/chat/completions",
+        "envFile": "~/.hermes/.env",
+        "keyVar": "API_SERVER_KEY",
+        "model": "hermes-agent",
+        "timeoutMin": 10
+      }
+    }
+  }
+}

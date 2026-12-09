@@ -1,0 +1,87 @@
+# Command Center: setup
+
+Phase 1 (time) runs on the **Mac mini**, and you open it as a pinned tab over **Tailscale**.
+
+```
+Google Calendar ──► Mac mini: next start (127.0.0.1:4321, launchd) ──► tailscale serve (tailnet-only HTTPS) ──► your tab
+                         ▲ config/command-center.json (rules + targets)
+```
+
+## 1. Google sign-in (pick one)
+
+**A. Its own sign-in (recommended: independent of Hermes)**
+1. Google Cloud Console → create a project (or reuse one) → enable **Google Calendar API** and **Google Sheets API**.
+2. *OAuth consent screen*: External, add yourself as a user. Then **Publish app → In production**.
+   In "Testing" mode Google expires refresh tokens after 7 days. Unverified-but-published is fine for personal use
+   (you'll click through an "unverified app" warning once).
+3. *Credentials* → Create credentials → OAuth client ID → **Desktop app** → download the JSON.
+4. On the machine that will run the server:
+   ```bash
+   npm run google-auth -- ~/Downloads/client_secret_XXXX.json
+   ```
+   This saves `~/.config/command-center/google-token.json` (mode 600).
+
+**B. Reuse Hermes' existing Google sign-in** (what the mini uses now). Set `GOOGLE_TOKEN_PATH=~/.hermes/google_token.json`.
+Command Center only *reads* that file (access tokens stay in memory), so it won't interfere with Hermes.
+Hermes' token covers Calendar but **not Sheets**, so the Sunday *Write* to Calendar Analysis fails with
+"insufficient authentication scopes". Switch to option A (or re-authorize Hermes with the `spreadsheets` scope) to enable it.
+
+Scopes requested by option A: `calendar.readonly` (read events) and `spreadsheets` (Calendar Analysis write-back, and the Apps tab in phase 3).
+
+## 2. Configure
+
+```bash
+cp .env.local.example .env.local                          # then set GOOGLE_TOKEN_PATH
+cp config/command-center.example.json config/command-center.json   # then make the categories and rules yours
+```
+`config/command-center.json` is gitignored. Without it the app runs on the example config.
+Without a token the app shows the saved calendar export in `fixtures/` (dev only; it's gitignored and never deployed).
+
+## 3. Deploy to the mini (from the MacBook)
+
+```bash
+deploy/deploy-mini.sh
+```
+This copies the code (never `fixtures/` or `.env*.local`), runs `npm ci` + `next build` on the mini, and installs the
+`local.command-center` LaunchAgent, which starts at login and restarts on crash. Logs go to `~/Library/Logs/command-center*.log`.
+
+Changed only rules/targets? `deploy/deploy-mini.sh --no-build`. Config is re-read on every request.
+
+## 4. Tailscale (once, on the mini)
+
+```bash
+/Applications/Tailscale.app/Contents/MacOS/Tailscale serve --bg --https=8444 http://127.0.0.1:4321
+```
+Then open **https://<your-mac>.<your-tailnet>.ts.net:8444** and pin the tab.
+Use `serve`, **not** `funnel`. Funnel would put your calendar on the public internet.
+**Don't use 8443:** on the mini that port is the public Funnel for the Whoop webhook, so anything served there is
+public. 8444 is tailnet-only. Check with `tailscale serve status`. The dashboard's line should say "(tailnet only)".
+
+## Daily use
+
+- **Week | Day** switch in the header (or `w` / `d`). Click a weekday in the week strip to open that day.
+- `←` / `→` move between weeks (or days on the day page), `t` jumps back to this week / today.
+- The URL keeps the view (`/?week=2026-11-23`, `/day?date=2026-12-05`), so you can bookmark or share a specific week or day.
+- The page refreshes every 2 minutes and whenever the tab gets focus.
+- **A number looks wrong?** Hover the block in the week strip to see which category it landed in, then fix the rule
+  in `config/command-center.json`. Rules are ordered regexes, and the first match wins.
+- **Sunday:** *Preview* → *Write* fills that week's Calendar Analysis column. It writes empty cells only, so it never overwrites anything you typed.
+- `npm run validate` re-checks the rules against weeks you logged by hand (`fixtures/sheet-hours.json`, gitignored).
+
+## 5. Board tab: Notion (once, on the mini)
+
+The Board reads and writes Notion's `To-Do's Kanban` and `Projects`. Without a token it shows sample cards.
+
+1. notion.so/profile/integrations → New integration (internal) → copy the secret.
+2. In Notion, open **To-Do's Kanban** and **Projects** → ••• → Connections → add the integration.
+3. On the mini, add the secret to `~/command-center/.env.local` and restart:
+   ```bash
+   echo "NOTION_TOKEN=paste_secret_here" >> ~/command-center/.env.local
+   launchctl kickstart -k gui/$(id -u)/local.command-center
+   ```
+
+Applications come from the `Apps` tab and need a Google token with the Sheets scope (see § 1); until then the
+board says so and shows tasks only. Agent cards run Claude Code (`~/.local/bin/claude`, in your notes folder: `board.agents.vaultDir`)
+or Hermes (its API on 127.0.0.1:8642, key read from `~/.hermes/.env`). Results are saved in
+`~/.local/share/command-center/runs/`. Paths are in `config/command-center.json` under `board`.
+

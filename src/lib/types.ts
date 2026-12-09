@@ -1,0 +1,72 @@
+export type CalEvent = {
+  id: string;
+  title: string;
+  start: number; // epoch ms
+  end: number;
+  colorId: string | null; // Google event colorId "1".."11", null = calendar default
+};
+
+export type Kind = "goal" | "limit" | "none";
+
+export type CategoryConfig = {
+  id: string;
+  name: string;
+  target: number | null;
+  kind: Kind;
+  color?: string; // gcal colorId, a NAMED_COLORS name (e.g. "eucalyptus"), "default", or hex
+  group?: string;
+  sheetRow?: string;
+  distraction?: boolean;
+  hideWhenZero?: boolean;
+  hidden?: boolean; // still counted (history, sheet write-back), but no row on the dashboard
+};
+
+export type GroupConfig = { id: string; name: string; target: number | null; kind: Kind; color: string; sheetRow?: string };
+
+export type AppConfig = {
+  timezone: string;
+  sleep: { plannedBedtime: string; targetHours: number; titlePattern: string };
+  calendarDefaultColor: string | null;
+  groups: GroupConfig[];
+  categories: CategoryConfig[];
+  rules: [string, string][];
+  friendStopwords: string[];
+  sheet?: { spreadsheetId: string; analysisTab: string };
+  weather?: { location: string; unit?: "fahrenheit" | "celsius"; refreshMin?: number }; // empty location hides the card
+  skills?: SkillButton[];
+  board?: BoardConfig;
+};
+
+export type BoardConfig = {
+  notion: { tasks: string; projects: string }; // data source ids
+  apps?: { tab: string; closedDays?: number }; // Apps tab of config.sheet; closed apps stay in Done this many days
+  doneDays?: number; // finished tasks stay in Done this many days (default 7)
+  agents?: {
+    vaultDir: string; // where Claude Code runs (the vault)
+    resultsDir: string; // Markdown results, one file per run
+    claude?: { command: string; args?: string[]; timeoutMin?: number };
+    hermes?: { url: string; envFile: string; keyVar?: string; model?: string; timeoutMin?: number };
+  };
+};
+
+/** A button that copies a slash command for Claude Code. `args: true` leaves a trailing space to type into. */
+export type SkillButton = { name: string; label?: string; hint?: string; args?: boolean };
+
+export const UNACCOUNTED = "unaccounted";
+export const UNSORTED = "unsorted";
+
+export type TimelineBlock = { day: number; s: number; e: number; title: string; cat: string; colorId: string | null };
+
+export type WeekAnalysis = {
+  start: number;
+  end: number;
+  hours: Record<string, number>; // category id -> hours (incl. unaccounted / unsorted)
+  daily: Record<string, number>[]; // 7 days
+  timeline: TimelineBlock[];
+  distractions: [string, number][];
+  friends: [string, number][];
+  unsortedTitles: string[];
+  loggedThrough: number; // instant up to which the week is "past" (min(now, end))
+};
+
+export type SleepNight = { date: string; bed: number; wake: number; hours: number }; // bed/wake: minutes from local midnight of wake date (bed may be negative)
