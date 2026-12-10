@@ -60,25 +60,33 @@ export async function startRun(id: string): Promise<void> {
 const fakeRun = (card: Card) =>
   new Promise<string>(r => setTimeout(() => r(`Sample run of "${card.title}" by ${card.agent}.\n\nSummary: nothing was actually run. Connect Notion to run real agents.`), 4000));
 
+/** Quotes a value for a POSIX shell command line (used only for the remote command in SSH mode). */
+const sh = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
+
 function runClaude(text: string): Promise<string> {
   const cfg = loadConfig().board!.agents!;
   const c = cfg.claude!;
+  const args = ["-p", "--output-format", "text", ...(c.args ?? [])];
+  const path = `${join(homedir(), ".local/bin")}:/opt/homebrew/bin:${process.env.PATH ?? ""}`;
+  // The request always goes in on stdin, never on a command line, so it is never interpreted by a shell.
+  const child = c.ssh
+    ? spawn("ssh", [
+        "-i", expand(c.ssh.identity), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ServerAliveInterval=30",
+        c.ssh.host,
+        `cd ${sh(expand(cfg.vaultDir))} && PATH=${sh(path)} exec ${[expand(c.command), ...args].map(sh).join(" ")}`,
+      ], { stdio: ["pipe", "pipe", "pipe"] })
+    : spawn(expand(c.command), args, { cwd: expand(cfg.vaultDir), env: { ...process.env, PATH: path }, stdio: ["pipe", "pipe", "pipe"] });
+  child.stdin.end(text);
   return new Promise((resolve, reject) => {
-    // No shell: the request is passed as one argument, never interpreted.
-    const child = spawn(expand(c.command), ["-p", text, "--output-format", "text", ...(c.args ?? [])], {
-      cwd: expand(cfg.vaultDir),
-      env: { ...process.env, PATH: `${join(homedir(), ".local/bin")}:/opt/homebrew/bin:${process.env.PATH ?? ""}` },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
     let out = "", err = "";
     child.stdout.on("data", d => { if (out.length < 400_000) out += d; });
     child.stderr.on("data", d => { if (err.length < 20_000) err += d; });
     const timer = setTimeout(() => { child.kill("SIGTERM"); reject(new Error(`timed out after ${c.timeoutMin ?? 30} min`)); }, (c.timeoutMin ?? 30) * 60_000);
     child.on("error", e => { clearTimeout(timer); reject(e); });
-    child.on("close", code => {
+    child.on("close", (code, signal) => {
       clearTimeout(timer);
       if (code === 0) resolve(out || "(no output)");
-      else reject(new Error(`claude exited ${code}: ${(err || out).trim().slice(-500)}`));
+      else reject(new Error(`claude ${signal ? `was stopped (${signal})` : `exited ${code}`}${(err || out).trim() ? `: ${(err || out).trim().slice(-500)}` : ""}`));
     });
   });
 }

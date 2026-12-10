@@ -85,6 +85,20 @@ board says so and shows tasks only. Agent cards run Claude Code (`~/.local/bin/c
 or Hermes (its API on 127.0.0.1:8642, key read from `~/.hermes/.env`). Results are saved in
 `~/.local/share/command-center/runs/`. Paths are in `config/command-center.json` under `board`.
 
+**Notes folder inside ~/Documents, ~/Desktop or iCloud Drive?** macOS doesn't let a background service open
+those folders, so a Claude Code run hangs before it starts. Either give the service's `node` Full Disk Access
+(System Settings → Privacy & Security, on the mini's screen), or have it start Claude Code over SSH to itself,
+which uses the disk access Remote Login already has. For SSH, once on the mini:
+
+```bash
+ssh-keygen -q -t ed25519 -N "" -C "command-center agents" -f ~/.ssh/cc_agents
+echo "from=\"127.0.0.1,::1\",restrict $(cat ~/.ssh/cc_agents.pub)" >> ~/.ssh/authorized_keys
+ssh-keyscan -t ed25519 127.0.0.1 >> ~/.ssh/known_hosts
+```
+
+then add `"ssh": { "host": "127.0.0.1", "identity": "~/.ssh/cc_agents" }` to `board.agents.claude`. The key only
+works from the mini itself, with no terminal or port forwarding.
+
 ## 6. Let Hermes read it (once, on the mini)
 
 Hermes can answer time questions in Discord or Telegram from the dashboard's numbers, using

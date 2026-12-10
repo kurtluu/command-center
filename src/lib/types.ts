@@ -35,6 +35,7 @@ export type AppConfig = {
   weather?: { location: string; unit?: "fahrenheit" | "celsius"; refreshMin?: number }; // empty location hides the card
   skills?: SkillButton[];
   board?: BoardConfig;
+  wake?: { logPath: string }; // wake-up streak note (see src/lib/wake.ts); "~/" is expanded. Omit to hide the card
 };
 
 export type BoardConfig = {
@@ -44,7 +45,10 @@ export type BoardConfig = {
   agents?: {
     vaultDir: string; // where Claude Code runs (the vault)
     resultsDir: string; // Markdown results, one file per run
-    claude?: { command: string; args?: string[]; timeoutMin?: number };
+    // ssh: start Claude Code through "ssh <host>" instead of directly. On macOS a background service can't open
+    // ~/Documents (privacy protection) and the run hangs; over SSH it gets sshd's disk access. Needs Remote Login
+    // and a key in authorized_keys (see SETUP.md).
+    claude?: { command: string; args?: string[]; timeoutMin?: number; ssh?: { host: string; identity: string } };
     hermes?: { url: string; envFile: string; keyVar?: string; model?: string; timeoutMin?: number };
   };
 };
