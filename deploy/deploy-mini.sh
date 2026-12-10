@@ -27,9 +27,18 @@ if [[ "$BUILD" == 1 ]]; then
 fi
 PLIST="$HOME/Library/LaunchAgents/local.command-center.plist"
 sed "s|__HOME__|$HOME|g" deploy/local.command-center.plist > "$PLIST"
-launchctl bootout "gui/$(id -u)/local.command-center" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
-sleep 3
+SVC="gui/$(id -u)/local.command-center"
+# bootout returns before the old service is fully gone; bootstrapping too early fails with
+# "Bootstrap failed: 5: Input/output error". Wait for it to unload, and retry bootstrap a few times.
+launchctl bootout "$SVC" 2>/dev/null || true
+for _ in $(seq 1 20); do launchctl print "$SVC" >/dev/null 2>&1 || break; sleep 0.5; done
+for try in 1 2 3 4 5; do
+  launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null && break
+  [[ "$try" == 5 ]] && { echo "✗ launchctl bootstrap kept failing"; launchctl bootstrap "gui/$(id -u)" "$PLIST"; exit 1; }
+  sleep 2
+done
+# Wait up to 30 s for the server to answer instead of a fixed sleep.
+for _ in $(seq 1 30); do curl -fsS -o /dev/null "http://127.0.0.1:4321/api/dashboard" 2>/dev/null && break; sleep 1; done
 if curl -fsS -o /dev/null "http://127.0.0.1:4321/api/dashboard"; then
   echo "✓ running on http://127.0.0.1:4321 (source: $(curl -fsS http://127.0.0.1:4321/api/dashboard | grep -o '"source":"[a-z]*"'))"
 else
