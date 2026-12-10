@@ -157,6 +157,16 @@ The dashboard *knows*. These three make it act like Jarvis: it **speaks up on it
 and **keeps a long-term memory you never write**. None of them needs a new data source or any upkeep from you,
 and all of it stays on the mini.
 
+### J0. Hermes reads the dashboard *(built 2026-12-09)*
+Hermes can already read the raw calendar, which is enough for "what's on tomorrow?". Questions about the numbers
+("job hours this week?", "on pace for BJJ?", "doomscroll Tuesday?") depend on the dashboard's categories,
+overlap rule, gaps and targets, so Hermes reads those instead of re-deriving them. That way Discord and the
+dashboard always agree.
+- `GET /api/summary` (today + this week), `?date=` (a day + its week), `?week=` (one week): plain text, about
+  1–1.5k tokens, read-only. Hermes calls it at `http://127.0.0.1:4321` on the mini.
+- `hermes/command-center/SKILL.md` tells Hermes when to use it and how to answer (number first, no lecturing).
+- The JSON behind the pages (`/api/dashboard`, `/api/day`) is there too, if an agent ever needs more.
+
 ### J1. Daily note (the memory everything else reads)
 - Every night, after your usual bedtime (e.g. 4 AM), the mini writes `daily/YYYY-MM-DD.md` into the vault.
   It contains:

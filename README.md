@@ -59,6 +59,8 @@ npm run validate     # your rules vs. weeks you logged by hand (fixtures/sheet-h
 | `config/command-center.example.json` | Categories, targets, title rules, weather, skill buttons, board settings. Copy to `command-center.json` (gitignored) |
 | `src/lib/analysis.ts` | Categorizer + minute-level week analysis |
 | `src/lib/dashboard.ts`, `src/lib/day.ts` | Week and day page payloads |
+| `src/lib/summary.ts` | Plain-text summary for agents (`/api/summary`) |
+| `hermes/command-center/SKILL.md` | Skill that lets Hermes answer time questions from the dashboard's numbers |
 | `src/lib/calendar/` | Google Calendar source (cached 90 s) and the fixture source |
 | `src/lib/board.ts`, `notion.ts`, `apps.ts`, `agents.ts` | Board: Notion tasks, sheet applications, agent runs |
 | `src/lib/google/` | Read-only token handling, Sheets write-back |
