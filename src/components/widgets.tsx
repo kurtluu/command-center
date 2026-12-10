@@ -29,9 +29,11 @@ function WakeCard({ wake }: { wake: Wake }) {
   if (wake.state !== "ok") return null;
   const t = wake.today;
   const status = !wake.started ? `Starts ${wake.startDate.slice(5).replace("-", "/")}`
-    : t.result === "hit" ? `Woke ${hm(t.woke)} ✓`
-    : t.result === "miss" ? (t.woke ? `Woke ${hm(t.woke)}: missed` : "No Whoop data: missed")
-    : wake.dontMissTwice ? "Never miss twice" : "Waiting on Whoop";
+    : t.result === "hit" ? `Started ${hm(t.started ?? null)} ✓`
+    : t.result === "miss" ? (t.started ? `Started ${hm(t.started)}: missed` : "No morning brief: missed")
+    : wake.dontMissTwice ? "Never miss twice: run /morning-brief"
+    : t.woke ? `Woke ${hm(t.woke)} · run /morning-brief` : "Waiting on /morning-brief";
+  const lag = t.lag != null ? `Wake lag ${t.lag} min` : null;
   const atMax = wake.level >= wake.maxLevel;
   return (
     <section className="card span-3 wake">
@@ -41,10 +43,11 @@ function WakeCard({ wake }: { wake: Wake }) {
         <div className="wake-meta">
           <div>Target <b>{hm(wake.target)}</b></div>
           <div className={`wake-status ${t.result}`}>{status}</div>
+          {lag && <div className="wake-lag">{lag}</div>}
           {wake.started && <div className={`wake-game ${wake.gamingUnlocked ? "on" : ""}`}>🎮 {wake.gamingUnlocked ? "Gaming unlocked" : t.result === "pending" ? "Gaming: hit the target" : "Gaming locked"}</div>}
         </div>
       </div>
-      <div className="wake-week" title={atMax ? "Max level" : `${wake.weekNeeded}+ hits this week moves the target 15 min earlier next Monday`}>
+      <div className="wake-week" title={atMax ? "Max level" : `${wake.weekNeeded}+ hits this week (start the day by the target) moves it 15 min earlier next Monday`}>
         {Array.from({ length: wake.weekNeeded }, (_, i) => <i key={i} className={i < wake.weekHits ? "on" : ""} />)}
         <span>{atMax ? "max level" : `${Math.min(wake.weekHits, wake.weekNeeded)}/${wake.weekNeeded} this week to level up`}</span>
       </div>
@@ -56,10 +59,12 @@ function WakeCard({ wake }: { wake: Wake }) {
 
 function dayTitle(d: WakeDay): string {
   const when = d.date.slice(5).replace("-", "/");
-  if (d.result === "pending") return `${when} · target ${hm(d.target)} · waiting on Whoop`;
+  const woke = d.woke ? ` · woke ${hm(d.woke)}` : "";
+  const lag = d.lag != null ? ` · wake lag ${d.lag} min` : "";
+  if (d.result === "pending") return `${when} · target ${hm(d.target)}${woke} · waiting on /morning-brief`;
   if (d.result === "none") return `${when} · before the streak started`;
-  if (d.result === "baseline") return `${when} · woke ${hm(d.woke)} (baseline)`;
-  return `${when} · woke ${d.woke ? hm(d.woke) : "— (no Whoop data)"}${d.target ? ` · target ${hm(d.target)}` : ""} · ${d.result}`;
+  if (d.result === "baseline") return `${when}${woke} (baseline)`;
+  return `${when} · started ${d.started ? hm(d.started) : "— (no morning brief)"}${d.target ? ` · target ${hm(d.target)}` : ""}${woke}${lag} · ${d.result}`;
 }
 
 /** WMO weather codes, what Open-Meteo returns in `weather_code`. Day/night only changes the glyph. */

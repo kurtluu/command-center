@@ -4,16 +4,24 @@ import { loadConfig } from "./config.ts";
 import { addDays, isoDate, localDateOf, mondayOf, parseIsoDate } from "./time.ts";
 
 /**
- * Wake-up streak: a Markdown note (written by a separate script from Whoop wake times) whose
+ * Wake-up streak: a Markdown note (written by a separate script; scored on the start of the day, when
+ * /morning-brief runs, with the Whoop wake time and the Wake Lag between them) whose
  * frontmatter holds the rules, the level and the last ~4 weeks of days. This reads it and works out
  * what "today" means right now, so the card stays right even when the note was last written yesterday.
  *
  * Expected frontmatter (values are JSON or bare strings):
  *   start_date, as_of ("YYYY-MM-DD"), level, max_level, target, target_next_week ("HH:MM"),
- *   streak, best_streak, level_up_hits, recent: [{date, woke, target, result: hit|miss|baseline}]
+ *   streak, best_streak, level_up_hits, recent: [{date, woke, started, lag, target, result: hit|miss|baseline|pending}]
  */
 
-export type WakeDay = { date: string; woke: string | null; target: string | null; result: "hit" | "miss" | "baseline" | "pending" | "none" };
+export type WakeDay = {
+  date: string;
+  woke: string | null; // Whoop wake time
+  started?: string | null; // when /morning-brief ran: what's scored
+  lag?: number | null; // Wake Lag, minutes from waking to Prep start
+  target: string | null;
+  result: "hit" | "miss" | "baseline" | "pending" | "none";
+};
 
 export type Wake =
   | { state: "off" }
@@ -92,7 +100,7 @@ export function computeWake(fm: Record<string, unknown>, tz: string, now: number
 
   const todayRow: WakeDay = byDate.get(todayIso) ?? { date: todayIso, woke: null, target: started ? target : null, result: started ? "pending" : "none" };
 
-  // Past days after the start with no row were days without Whoop data: misses.
+  // Past days after the start with no row were days without a morning brief: misses.
   const days: WakeDay[] = [];
   for (let i = 13; i >= 0; i--) {
     const iso = isoDate(addDays(today, -i));
