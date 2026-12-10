@@ -9,7 +9,8 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "validate": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/validate-against-sheet.ts",
-    "google-auth": "node scripts/google-auth.mjs"
+    "google-auth": "node scripts/google-auth.mjs",
+    "alerts:preview": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/alerts-preview.ts"
   },
   "dependencies": {
     "next": "16.5.0",
