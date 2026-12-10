@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <title>Command Center</title>
+  <rect width="32" height="32" rx="7" fill="#191919"/>
+  <rect x="5" y="6" width="9" height="3.2" rx="1.6" fill="#039BE5"/>
+  <rect x="15.5" y="6" width="11.5" height="3.2" rx="1.6" fill="#8E24AA"/>
+  <rect x="5" y="11.2" width="14" height="3.2" rx="1.6" fill="#8E24AA"/>
+  <rect x="20.5" y="11.2" width="6.5" height="3.2" rx="1.6" fill="#DF963C"/>
+  <rect x="5" y="16.4" width="6" height="3.2" rx="1.6" fill="#429A8E"/>
+  <rect x="12.5" y="16.4" width="14.5" height="3.2" rx="1.6" fill="#039BE5"/>
+  <rect x="5" y="21.6" width="11" height="3.2" rx="1.6" fill="#DF963C"/>
+  <rect x="17.5" y="21.6" width="5" height="3.2" rx="1.6" fill="#F6BF26"/>
+</svg>
