@@ -63,10 +63,11 @@ const fakeRun = (card: Card) =>
 /** Quotes a value for a POSIX shell command line (used only for the remote command in SSH mode). */
 const sh = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
 
-function runClaude(text: string): Promise<string> {
+/** Claude Code headless in the vault. Also used by the click-to-run skill buttons (skill-runs.ts). */
+export function runClaude(text: string, opts: { extraArgs?: string[]; timeoutMin?: number } = {}): Promise<string> {
   const cfg = loadConfig().board!.agents!;
-  const c = cfg.claude!;
-  const args = ["-p", "--output-format", "text", ...(c.args ?? [])];
+  const c = { ...cfg.claude!, timeoutMin: opts.timeoutMin ?? cfg.claude!.timeoutMin };
+  const args = ["-p", "--output-format", "text", ...(c.args ?? []), ...(opts.extraArgs ?? [])];
   const path = `${join(homedir(), ".local/bin")}:/opt/homebrew/bin:${process.env.PATH ?? ""}`;
   // The request always goes in on stdin, never on a command line, so it is never interpreted by a shell.
   const child = c.ssh

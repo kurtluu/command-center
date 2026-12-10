@@ -57,7 +57,8 @@
     "refreshMin": 30
   },
   "skills": [
-    { "name": "daily-recap", "hint": "Fill today's recap note from the calendar" },
+    { "name": "daily-recap", "hint": "Fill today's recap note from the calendar", "run": true, "timeoutMin": 15,
+      "allowedTools": ["mcp__claude_ai_Google_Calendar__list_events", "Bash(gh api:*)", "Bash(date:*)"] },
     { "name": "weekly-recap", "hint": "Sum the week's hours" },
     { "name": "monthly-recap", "hint": "Roll the month's weeks into one summary" },
     { "name": "company-research", "hint": "Research page for a company", "args": true },

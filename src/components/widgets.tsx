@@ -1,5 +1,6 @@
 "use client";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import type { SkillRun } from "@/lib/skill-runs";
 import type { SkillButton } from "@/lib/types";
 import type { Wake, WakeDay } from "@/lib/wake";
 import type { Weather } from "@/lib/weather";
@@ -114,12 +115,41 @@ function WeatherBody({ wx }: { wx: Extract<Weather, { state: "ok" }> }) {
 }
 
 /**
- * Each button copies its slash command, ready to paste into Claude Code. Running skills on the mini from here
- * (with status and results) is phase 4 in docs/DESIGN.md.
+ * The skill buttons. A button with `run: true` in config runs the skill on the server with Claude Code headless and
+ * shows the result below; the others copy their slash command to paste into Claude Code. Alt-click always copies.
  */
 function SkillLauncher({ span }: { span: 6 | 9 }) {
   const { data: skills } = usePolled<SkillButton[]>("/api/skills");
   const [copied, setCopied] = useState<string | null>(null);
+  const [runs, setRuns] = useState<SkillRun[]>([]);
+  const [open, setOpen] = useState<string | null>(null); // whose result is showing
+  const [err, setErr] = useState<string | null>(null);
+  const [, tick] = useState(0);
+  const hasRunnable = !!skills?.some(s => s.run);
+  const anyRunning = runs.some(r => r.state === "running");
+
+  const loadRuns = useCallback(async () => {
+    try {
+      const res = await fetch("/api/skills/run", { cache: "no-store" });
+      if (res.ok) setRuns(await res.json());
+    } catch { /* keep the last state */ }
+  }, []);
+  useEffect(() => {
+    if (!hasRunnable) return;
+    let alive = true;
+    fetch("/api/skills/run", { cache: "no-store" })
+      .then(res => (res.ok ? res.json() : null))
+      .then(json => { if (alive && json) setRuns(json); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [hasRunnable]);
+  // Poll fast only while something runs, and tick the elapsed timer.
+  useEffect(() => {
+    if (!anyRunning) return;
+    const id = setInterval(() => { void loadRuns(); tick(x => x + 1); }, 3000);
+    return () => clearInterval(id);
+  }, [anyRunning, loadRuns]);
+
   if (skills && skills.length === 0) return null;
 
   const copy = async (s: SkillButton) => {
@@ -129,19 +159,75 @@ function SkillLauncher({ span }: { span: 6 | 9 }) {
     setTimeout(() => setCopied(c => (c === s.name ? null : c)), 1800);
   };
 
+  const run = async (s: SkillButton) => {
+    setErr(null);
+    const res = await fetch("/api/skills/run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: s.name }) });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) { setErr(json.error || res.statusText); return; }
+    setOpen(s.name);
+    await loadRuns();
+  };
+
+  const byName = new Map(runs.map(r => [r.name, r]));
+  const shown = open ? byName.get(open) : undefined;
+
   return (
     <section className={`card span-${span}`}>
       <h2>Run a skill</h2>
-      <p className="sub">Click to copy the slash command, then paste it into Claude Code.</p>
+      <p className="sub">{hasRunnable ? "▶ runs on the mini and shows the result here · the rest copy the slash command (alt-click copies any)" : "Click to copy the slash command, then paste it into Claude Code."}</p>
       <div className="launcher">
-        {(skills ?? []).map(s => (
-          <button key={s.name} className={`skill ${copied === s.name ? "done" : ""}`} onClick={() => copy(s)} title={`${s.hint ? `${s.hint} · ` : ""}copies /${s.name}${s.args ? " …" : ""}`}>
-            {copied === s.name ? "Copied ✓" : s.label ?? s.name}
-          </button>
-        ))}
+        {(skills ?? []).map(s => {
+          const r = s.run ? byName.get(s.name) : undefined;
+          const running = r?.state === "running";
+          const label = copied === s.name ? "Copied ✓" : running ? `Running ${elapsed(r!.started)}` : s.label ?? s.name;
+          const cls = ["skill", s.run ? "runnable" : "", running ? "running" : "", copied === s.name ? "done" : "", r && !running && open === s.name ? "open" : ""].join(" ");
+          return (
+            <button key={s.name} className={cls}
+              onClick={e => (e.altKey || !s.run ? copy(s) : running ? setOpen(s.name) : run(s))}
+              title={`${s.hint ? `${s.hint} · ` : ""}${s.run ? `runs /${s.name} on the mini${s.args ? "" : ""} (alt-click copies)` : `copies /${s.name}${s.args ? " …" : ""}`}`}>
+              {s.run && !running && copied !== s.name ? "▶ " : ""}{label}
+            </button>
+          );
+        })}
       </div>
+      {err && <p className="skill-err">{err}</p>}
+      {runs.length > 0 && (
+        <div className="skill-runs">
+          {runs.filter(r => r.state !== "running" && r.name !== open).sort((a, b) => b.started - a.started).slice(0, 4).map(r => (
+            <button key={r.name} className={`skill-chip ${r.state}`} onClick={() => setOpen(r.name)}>
+              {r.state === "failed" ? "✗" : "✓"} {r.name} · {ago(r.finished ?? r.started)}
+            </button>
+          ))}
+        </div>
+      )}
+      {shown && (
+        <div className={`skill-result ${shown.state}`}>
+          <div className="skill-result-head">
+            <b>/{shown.name}</b>
+            <span>{shown.state === "running" ? `running · ${elapsed(shown.started)}` : `${shown.state === "failed" ? "failed" : "done"} ${ago(shown.finished ?? shown.started)} · took ${elapsed(shown.started, shown.finished)}`}</span>
+            <button className="skill-x" onClick={() => setOpen(null)} aria-label="Close">×</button>
+          </div>
+          {shown.state === "running"
+            ? <p className="sub">Claude Code is working on it. The result shows here when it finishes (usually 1–3 min).</p>
+            : <div className="skill-text">{shown.text}</div>}
+        </div>
+      )}
     </section>
   );
+}
+
+/** "1:05" since a start (or between two times). */
+function elapsed(from: number, to = Date.now()): string {
+  const s = Math.max(0, Math.round((to - from) / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function ago(t: number): string {
+  const m = Math.round((Date.now() - t) / 60_000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  return h < 24 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
 }
 
 /** Clipboard API where allowed (HTTPS or localhost), otherwise the old textarea trick. */

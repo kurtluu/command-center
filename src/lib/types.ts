@@ -67,7 +67,18 @@ export type AlertsConfig = {
 };
 
 /** A button that copies a slash command for Claude Code. `args: true` leaves a trailing space to type into. */
-export type SkillButton = { name: string; label?: string; hint?: string; args?: boolean };
+export type SkillButton = {
+  name: string;
+  label?: string;
+  hint?: string;
+  args?: boolean; // the copied command ends with a space, ready for arguments
+  // Click-to-run: the button runs the skill with Claude Code headless (board.agents.claude, same machine or SSH)
+  // instead of copying it. Only for skills that finish without questions. Alt-click still copies.
+  run?: boolean;
+  runArgs?: string; // arguments passed on a run; "{now}" becomes the click time as HH:MM in config.timezone
+  allowedTools?: string[]; // --allowedTools for the run (headless Claude Code can't ask for permission)
+  timeoutMin?: number; // overrides board.agents.claude.timeoutMin
+};
 
 export const UNACCOUNTED = "unaccounted";
 export const UNSORTED = "unsorted";
