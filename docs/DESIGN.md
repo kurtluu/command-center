@@ -196,17 +196,27 @@ dashboard always agree.
 - **Aliases** in `config/people.json` (`Sam's` → Sam, `Alex P` → Alex). Unrecognized names go to the
   existing small inbox, never a form.
 
-### J3. Drift alerts (Jarvis speaks up)
-- Checked every 5 minutes on the mini and sent through Hermes to Telegram. Each one is a rule in
-  `config/alerts.json`:
-  - **Bedtime:** 30+ min past the planned 12:45 AM and the current block isn't Sleep
-    (*"1:40 AM, bed was planned for 12:45, and the last hour was gaming"*).
-  - **Pace checkpoints** (Wed and Fri noon): a goal more than ~25% behind pace, with the next open window on the
-    calendar (*"Job is 9h behind. Tomorrow 2–6 PM is open."*).
-  - **Limits:** a limit category past its daily share (e.g. 2h+ of gaming or doomscroll today).
-- **Rare by design:** a weekly budget (around 5 messages, bedtime excepted), quiet hours, and one alert per rule per
-  day. Reply `mute bedtime` / `snooze 1h` to adjust. Every alert is logged and shown on the dashboard, so
-  you can tune any that are noise.
+### J3. Drift alerts (Jarvis speaks up) *(built 2026-12-09, by iMessage)*
+- Checked every 5 minutes by the server on the mini (`src/instrumentation.ts` → `src/lib/alerts.ts`) and sent as an
+  iMessage through the mini's Messages app. Hermes isn't involved. Rules live in the `alerts` section of the config:
+  - **Bedtime:** 30+ min past the planned bedtime (for up to 4h), with 15+ min of non-Sleep events since then and
+    something logged in the last 30 min (*"It's 2 AM. Bed was planned for 12:45 AM. Since then: Gaming 1h 15m.
+    Going now still gets you 8h by 10 AM."*). If nothing has been logged lately you're probably asleep, so it stays
+    quiet. The Sleep event only arrives after you wake.
+  - **Pace checkpoints** (Wed and Fri noon, firing within 3h so a restart doesn't skip them): goals 25%+ (and 1h+)
+    behind pace that the rest of the week's calendar doesn't already cover, plus the next free 90+ min windows in
+    waking hours (*"Friday check-in: Job is 7.1h behind pace (12.2 of 30h). Open: Today 3:30–6:30 PM."*).
+  - **Limits:** a category or group at its daily cap (`"limits": { "gaming": 2, "doomscroll": 1 }`), only while you're
+    still at it (logged in the last 30 min). During the bedtime window the bedtime message covers it.
+- **Rare by design:** a weekly budget (5 pace + limit messages, bedtime excepted), quiet hours (pace and limit wait
+  until 10 AM), and one message per rule per day (per checkpoint for pace). Mute with `"muted": ["bedtime"]` or
+  `"limit:gaming"` in the config. Replying to the iMessage to mute isn't built: reading replies needs Full Disk Access
+  for the server.
+- **Tuning:** `npm run alerts:preview -- --sweep 2026-11-30 7` replays a past week and prints every message it would
+  have sent. `/api/alerts` shows the settings, the log (`~/.config/command-center/alerts-log.json`) and what a check
+  would do now (or `?at=2026-12-09T01:40`). On past weeks it sends ~1 bedtime nudge a night (your bedtime runs
+  later than the plan) plus 2–5 others a week. If bedtime is too much, raise `bedtime.graceMin` or mute it.
+- **Not yet:** a log panel on the dashboard. For now the log is in `/api/alerts`.
 - Alerts only inform. They never move, add or delete calendar events.
 
 ## Data sources
@@ -221,7 +231,7 @@ dashboard always agree.
 | Agent actions + runs | `config/actions.json` + local SQLite on the Mac mini; results as Markdown files | 🔜 Phase 4 |
 | People | Names in calendar titles + Wispr Flow meeting notes + Apps tab contacts; `config/people.json` aliases | 🔜 Phase 5 |
 | Daily notes | Generated Markdown in the vault (`daily/`), written by the mini | 🔜 Phase 5 |
-| Alerts | `config/alerts.json` rules → Hermes → Telegram; log in SQLite | 🔜 Phase 5 |
+| Alerts | `alerts` in the config → Messages app on the mini (iMessage); log as JSON in `~/.config/command-center/` | ✅ built |
 
 ## Categorization (replaces the manual backfill)
 
@@ -246,8 +256,8 @@ dashboard always agree.
 2. **Recovery + Today:** Whoop API + correlations, and the Today card (last night, today vs. pace, yesterday's leaks).
 3. **Pipeline:** Apps tab Kanban, two-way. The Today card gains follow-ups and interviews due.
 4. **Agents:** skill buttons + background runner + results panel, scheduled morning brief, Claude Code first, then the Hermes adapter.
-5. **Jarvis:** daily note → people memory → drift alerts, in that order. The daily note and People panel need only
-   the calendar, so they can be built earlier if you want them sooner. Alerts need the Hermes adapter from phase 4.
+5. **Jarvis:** drift alerts (built, by iMessage), then daily note → people memory. The daily note and People panel
+   need only the calendar.
 
 ## Open questions (to settle at build time)
 - ~~Your calendar's default color~~ Settled: Lift and BJJ are Eucalyptus, social is Mango (newer colors the API doesn't report), and the calendar's own color is `#828BC2`.

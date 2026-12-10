@@ -105,3 +105,26 @@ Hermes can answer time questions in Discord or Telegram from the dashboard's num
 `http://127.0.0.1:4321/api/summary` (plain text, read-only). Give it the skill in `hermes/command-center/SKILL.md`:
 copy that folder into Hermes' skills folder on the mini (usually `~/.hermes/skills/`), or send Hermes the file and
 ask it to save it as a skill. To check, ask it "how many job hours this week?". The answer should match the dashboard.
+
+## 7. Drift alerts by iMessage (once, on the mini)
+
+The server checks every 5 minutes and texts you when the day drifts (see `docs/DESIGN.md` § J3). It sends through
+the **Messages app on the mini**, so that Mac must be signed in to iMessage. Ideally it uses its own Apple ID
+(not yours), so the texts arrive like any other message and buzz your phone.
+
+1. In `config/command-center.json`, set `alerts.imessage.to` to your phone number (`+15551234567`) or Apple ID email.
+   Empty means dry run: alerts are logged but not sent. Tune the rest of `alerts` (caps, quiet hours, checkpoints)
+   to taste. `npm run alerts:preview -- --sweep 2026-11-30 7` shows what a past week would have sent.
+2. Deploy (`deploy/deploy-mini.sh --no-build` if only the config changed).
+3. Send a test **on the mini** while you can see its screen (Screen Sharing works):
+   ```bash
+   curl -X POST http://127.0.0.1:4321/api/alerts/test
+   ```
+   The first time, macOS asks whether **node** may control **Messages**. Click **Allow**. If the curl times out,
+   the prompt is waiting. Allow it and run the curl again. It appears afterwards under System Settings → Privacy &
+   Security → Automation.
+4. Check `http://127.0.0.1:4321/api/alerts` any time for the settings, the recent log and what a check would do now.
+
+Alerts run only in the production server (`next start`). `next dev` leaves them off unless `ALERTS=on`, and
+`ALERTS=off` turns them off in production too.
+

@@ -28,6 +28,8 @@ or Hermes when you press Run.
 - **Board** (`/board`): shared columns (Backlog → This week → In progress → Waiting / Needs review → Done), filter
   chips per area and per project, drag to move (writes back to Notion or the sheet), and agent cards whose results
   are saved as Markdown
+- **Drift alerts** by iMessage, from the server on the Mac: past your planned bedtime and still up, behind pace on a
+  goal at midweek checkpoints, or at a daily cap (e.g. 2h of gaming). Rare by design (weekly budget, quiet hours)
 - Weather (Open-Meteo, no key) and a row of buttons that copy Claude Code slash commands
 - Frosted-glass cards over a wallpaper, light and dark mode, works on a phone
 
@@ -60,6 +62,7 @@ npm run validate     # your rules vs. weeks you logged by hand (fixtures/sheet-h
 | `src/lib/analysis.ts` | Categorizer + minute-level week analysis |
 | `src/lib/dashboard.ts`, `src/lib/day.ts` | Week and day page payloads |
 | `src/lib/summary.ts` | Plain-text summary for agents (`/api/summary`) |
+| `src/lib/alerts.ts`, `imessage.ts`, `src/instrumentation.ts` | Drift alerts: rules, iMessage sender, the 5-minute check (`/api/alerts`, `npm run alerts:preview`) |
 | `hermes/command-center/SKILL.md` | Skill that lets Hermes answer time questions from the dashboard's numbers |
 | `src/lib/calendar/` | Google Calendar source (cached 90 s) and the fixture source |
 | `src/lib/board.ts`, `notion.ts`, `apps.ts`, `agents.ts` | Board: Notion tasks, sheet applications, agent runs |
