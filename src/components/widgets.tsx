@@ -1,18 +1,65 @@
 "use client";
 import { useState } from "react";
 import type { SkillButton } from "@/lib/types";
+import type { Wake, WakeDay } from "@/lib/wake";
 import type { Weather } from "@/lib/weather";
 import { usePolled } from "./shell";
 
-// The top row on both pages: weather and the skill launcher. Ported from an older Obsidian command center plugin.
+// The top row on both pages: weather, the wake-up streak and the skill launcher.
 
 export function TopRow() {
+  const { data: wake } = usePolled<Wake>("/api/wake");
+  const showWake = !!wake && wake.state !== "off";
   return (
     <>
       <WeatherCard />
-      <SkillLauncher />
+      {showWake && <WakeCard wake={wake} />}
+      <SkillLauncher span={showWake ? 6 : 9} />
     </>
   );
+}
+
+/** "09:45" → "9:45" (the card is about mornings, so no AM/PM). */
+const hm = (t: string | null) => (t ? t.replace(/^0/, "") : "—");
+
+function WakeCard({ wake }: { wake: Wake }) {
+  if (wake.state === "error") {
+    return <section className="card span-3"><h2>Wake-up streak</h2><p className="sub">Unavailable · {wake.message}</p></section>;
+  }
+  if (wake.state !== "ok") return null;
+  const t = wake.today;
+  const status = !wake.started ? `Starts ${wake.startDate.slice(5).replace("-", "/")}`
+    : t.result === "hit" ? `Woke ${hm(t.woke)} ✓`
+    : t.result === "miss" ? (t.woke ? `Woke ${hm(t.woke)}: missed` : "No Whoop data: missed")
+    : wake.dontMissTwice ? "Never miss twice" : "Waiting on Whoop";
+  const atMax = wake.level >= wake.maxLevel;
+  return (
+    <section className="card span-3 wake">
+      <h2>Wake-up streak <span className="wake-level">Lv {wake.level}/{wake.maxLevel}</span></h2>
+      <div className="wake-now">
+        <div className="wake-fig">{wake.streak}<small>day{wake.streak === 1 ? "" : "s"}</small></div>
+        <div className="wake-meta">
+          <div>Target <b>{hm(wake.target)}</b></div>
+          <div className={`wake-status ${t.result}`}>{status}</div>
+          {wake.started && <div className={`wake-game ${wake.gamingUnlocked ? "on" : ""}`}>🎮 {wake.gamingUnlocked ? "Gaming unlocked" : t.result === "pending" ? "Gaming: hit the target" : "Gaming locked"}</div>}
+        </div>
+      </div>
+      <div className="wake-week" title={atMax ? "Max level" : `${wake.weekNeeded}+ hits this week moves the target 15 min earlier next Monday`}>
+        {Array.from({ length: wake.weekNeeded }, (_, i) => <i key={i} className={i < wake.weekHits ? "on" : ""} />)}
+        <span>{atMax ? "max level" : `${Math.min(wake.weekHits, wake.weekNeeded)}/${wake.weekNeeded} this week to level up`}</span>
+      </div>
+      <div className="wake-grid">{wake.days.map(d => <span key={d.date} className={d.result} title={dayTitle(d)} />)}</div>
+      <div className="wake-foot">Best {wake.bestStreak} · last 14 days</div>
+    </section>
+  );
+}
+
+function dayTitle(d: WakeDay): string {
+  const when = d.date.slice(5).replace("-", "/");
+  if (d.result === "pending") return `${when} · target ${hm(d.target)} · waiting on Whoop`;
+  if (d.result === "none") return `${when} · before the streak started`;
+  if (d.result === "baseline") return `${when} · woke ${hm(d.woke)} (baseline)`;
+  return `${when} · woke ${d.woke ? hm(d.woke) : "— (no Whoop data)"}${d.target ? ` · target ${hm(d.target)}` : ""} · ${d.result}`;
 }
 
 /** WMO weather codes, what Open-Meteo returns in `weather_code`. Day/night only changes the glyph. */
@@ -65,7 +112,7 @@ function WeatherBody({ wx }: { wx: Extract<Weather, { state: "ok" }> }) {
  * Each button copies its slash command, ready to paste into Claude Code. Running skills on the mini from here
  * (with status and results) is phase 4 in docs/DESIGN.md.
  */
-function SkillLauncher() {
+function SkillLauncher({ span }: { span: 6 | 9 }) {
   const { data: skills } = usePolled<SkillButton[]>("/api/skills");
   const [copied, setCopied] = useState<string | null>(null);
   if (skills && skills.length === 0) return null;
@@ -78,7 +125,7 @@ function SkillLauncher() {
   };
 
   return (
-    <section className="card span-9">
+    <section className={`card span-${span}`}>
       <h2>Run a skill</h2>
       <p className="sub">Click to copy the slash command, then paste it into Claude Code.</p>
       <div className="launcher">
