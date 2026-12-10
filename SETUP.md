@@ -85,3 +85,9 @@ board says so and shows tasks only. Agent cards run Claude Code (`~/.local/bin/c
 or Hermes (its API on 127.0.0.1:8642, key read from `~/.hermes/.env`). Results are saved in
 `~/.local/share/command-center/runs/`. Paths are in `config/command-center.json` under `board`.
 
+## 6. Let Hermes read it (once, on the mini)
+
+Hermes can answer time questions in Discord or Telegram from the dashboard's numbers, using
+`http://127.0.0.1:4321/api/summary` (plain text, read-only). Give it the skill in `hermes/command-center/SKILL.md`:
+copy that folder into Hermes' skills folder on the mini (usually `~/.hermes/skills/`), or send Hermes the file and
+ask it to save it as a skill. To check, ask it "how many job hours this week?". The answer should match the dashboard.
