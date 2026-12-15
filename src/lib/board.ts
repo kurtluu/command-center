@@ -1,7 +1,8 @@
 import { getAppActivityId, getAppCards, setAppStatus } from "./apps.ts";
 import { loadConfig } from "./config.ts";
 import { deleteActivityComment, readActivity, recordActivity, recordTransition } from "./board-activity.ts";
-import { githubPullPath, isGithubPullMerged } from "./github-pr.ts";
+import { emmyPrMarker } from "./emmy-pr.ts";
+import { findGithubPullByMarker, githubPullPath, isGithubPullMerged } from "./github-pr.ts";
 import { createPage, getPage, hasNotion, type NotionPage, queryDataSource, read, trashPage, updatePage, write } from "./notion.ts";
 import { sampleBoard } from "./board-sample.ts";
 import { isRunning } from "./run-state.ts";
@@ -185,26 +186,47 @@ async function moveNotionTask(page: NotionPage, status: string) {
 }
 
 const REVIEW_STATUSES = ["Waiting", "Needs review"];
-const pullAwaitingReview = (page: NotionPage) =>
-  REVIEW_STATUSES.includes(taskStatus(page)) ? githubPullPath(read.url(page, P.pullRequest)) : null;
+const awaitingReview = (page: NotionPage) => REVIEW_STATUSES.includes(taskStatus(page)) && !isRunning(page.id);
+const emmyMarkerAwaitingLink = (page: NotionPage) =>
+  awaitingReview(page) && read.select(page, P.agent) === "Emmy" && page.properties[P.pullRequest]?.type === "url"
+    && !read.url(page, P.pullRequest) ? emmyPrMarker(page.id, read.text(page, P.result)) : null;
 
-export async function syncMergedPullRequests(token: string) {
+async function linkEmmyPull(page: NotionPage, owner: string, token: string): Promise<string | null> {
+  const marker = emmyMarkerAwaitingLink(page);
+  if (!marker) return null;
+  const link = await findGithubPullByMarker(marker, owner, token);
+  if (!link) return null;
+  let linked = false;
+  await writeStatusInOrder(taskActivityKey(page.id), async () => {
+    const current = await getBoardTask(page.id);
+    if (emmyMarkerAwaitingLink(current) !== marker) return;
+    await updatePage(page.id, { [P.pullRequest]: write.url(link) });
+    linked = true;
+  });
+  return linked ? link : null;
+}
+
+export async function syncMergedPullRequests(token: string, searchOwner = process.env.GITHUB_PR_SEARCH_OWNER?.trim()) {
   const tasks = loadConfig().board?.notion.tasks;
   if (!tasks || !hasNotion()) return;
+  const owner = searchOwner && /^[a-z\d-]+$/i.test(searchOwner) ? searchOwner : null;
   const pages = await queryDataSource(tasks, {
     or: REVIEW_STATUSES.map(equals => ({ property: P.status, status: { equals } })),
   });
   for (const page of pages) {
-    const pull = pullAwaitingReview(page);
-    if (!pull) continue;
+    if (!awaitingReview(page)) continue;
     try {
-      if (!await isGithubPullMerged(pull, token)) continue;
+      const link = read.url(page, P.pullRequest) ?? (owner ? await linkEmmyPull(page, owner, token) : null);
+      const pull = githubPullPath(link);
+      if (!pull || !await isGithubPullMerged(pull, token)) continue;
       await writeStatusInOrder(taskActivityKey(page.id), async () => {
         const current = await getBoardTask(page.id);
-        if (pullAwaitingReview(current) === pull) await moveNotionTask(current, COLUMN_TO_STATUS.done);
+        if (awaitingReview(current) && githubPullPath(read.url(current, P.pullRequest)) === pull) {
+          await moveNotionTask(current, COLUMN_TO_STATUS.done);
+        }
       });
     } catch (err) {
-      console.error(`[pr-sync] Could not check ${page.id} (${pull}):`, err);
+      console.error(`[pr-sync] Could not check ${page.id}:`, err);
     }
   }
 }
@@ -337,7 +359,13 @@ export async function setAgentState(id: string, status: "Running" | "Needs revie
     } else {
       const page = await getPage(id);
       from = taskStatus(page);
-      await updatePage(id, { [P.status]: write.status(status), ...(result !== undefined ? { [P.result]: write.text(result) } : {}) });
+      const resetPull = status === "Waiting" && read.select(page, P.agent) === "Emmy"
+        && result && emmyPrMarker(page.id, result) && read.url(page, P.pullRequest);
+      await updatePage(id, {
+        [P.status]: write.status(status),
+        ...(result !== undefined ? { [P.result]: write.text(result) } : {}),
+        ...(resetPull ? { [P.pullRequest]: write.url(null) } : {}),
+      });
     }
     recordTransition(key, sample, from, status, saved ?? (result ? { text: result } : undefined));
   });

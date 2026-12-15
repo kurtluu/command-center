@@ -133,12 +133,15 @@ not through the board.
 ### Move cards to Done when their pull request merges
 
 1. Add a URL property named `Pull Request` to **To-Do's Kanban** in Notion.
-   Paste the GitHub PR URL on each existing card you want to track. For future runs,
-   have the PR author or Emmy's workflow fill in that same property when opening the PR.
-   The webhook dispatch alone does not link the PR.
 2. On the mini, set `GITHUB_TOKEN` in `~/command-center/.env.local` to a GitHub token
    with read-only **Pull requests** permission for the repositories being tracked,
-   then restart the service as above.
+   and set `GITHUB_PR_SEARCH_OWNER=kurtluu` (or the GitHub user/organization that owns
+   the target repositories). Restart the service as above.
+
+For new Emmy runs, the dispatch includes a `pull_request_marker` and asks Emmy to copy
+it verbatim onto its own line in the PR body. The board fills `Pull Request` when it
+finds one matching PR. Emmy does not need to write to Notion. PRs opened from runs
+dispatched before this feature have no marker; link those manually in Notion if needed.
 
 The production server checks linked **Waiting / Needs review** cards every five minutes,
 even when the board is closed. It only moves a card when GitHub confirms its PR merged;

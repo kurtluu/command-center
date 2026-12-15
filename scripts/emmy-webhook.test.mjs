@@ -51,6 +51,10 @@ test("Emmy dispatch posts the card and leaves delivery or failure in Waiting", a
       const status = properties.Status.status.name;
       writes.push({ status, result: properties.Result.rich_text[0]?.text.content });
       if (rejectConfirmation && status === "Waiting") return new Response(secret, { status: 500 });
+      if (properties["Pull Request"]) {
+        assert.equal(status, "Waiting", "don't clear the PR during the in-flight webhook request");
+        assert.deepEqual(properties["Pull Request"], { url: null });
+      }
       Object.assign(card.properties, properties);
       return Response.json(card);
     }
@@ -84,23 +88,31 @@ test("Emmy dispatch posts the card and leaves delivery or failure in Waiting", a
     return writes[1].result;
   }
 
-  assert.equal(await run(`${base}/ok`), "Sent to Emmy — results come back via Emmy.");
+  const oldPull = { type: "url", url: "https://github.com/example/repo/pull/1" };
+  card.properties["Pull Request"] = oldPull;
+  const confirmation = await run(`${base}/ok`);
+  assert.equal(card.properties["Pull Request"].url, null, "an accepted run clears the old PR");
   const [{ method, headers, body }] = deliveries;
   assert.equal(method, "POST");
   assert.equal(headers["content-type"], "application/json");
   assert.equal(headers["x-webhook-secret"], secret);
   const { sent_at, ...payload } = body;
+  assert.match(payload.pull_request_marker, /^Card: ccpremmycard[a-f0-9]{32}$/);
+  assert.equal(confirmation, `Sent to Emmy — results come back via Emmy.\n${payload.pull_request_marker}`);
   assert.equal(new Date(sent_at).toISOString(), sent_at);
   assert.deepEqual(payload, {
     card_id: card.id,
     title: "Review outline",
     subtitle: "Portfolio",
-    request: "Suggest edits.",
+    request: `Suggest edits.\n\nIf you open a GitHub pull request for this run, include this exact line in its PR body:\n\n${payload.pull_request_marker}`,
+    pull_request_marker: payload.pull_request_marker,
     agent: "Emmy",
     metadata: { notion_url: card.url, area: null, project_id: null },
   });
 
+  card.properties["Pull Request"] = oldPull;
   assert.equal(await run(`${base}/reject`), "Run failed: Emmy webhook returned HTTP 403. Check the webhook settings in Devin.");
+  assert.equal(card.properties["Pull Request"].url, oldPull.url, "a rejected rerun keeps the linked PR");
   assert.match(await run(`${base}/redirect`), /HTTP 307/);
   assert.equal(deliveries.length, 3, "redirects are not followed");
   assert.match(await run(""), /Emmy isn't configured/);
@@ -116,7 +128,11 @@ test("Emmy dispatch posts the card and leaves delivery or failure in Waiting", a
 
   rejectConfirmation = true;
   const log = t.mock.method(console, "error", () => {});
-  assert.equal(await run(`${base}/ok`), "Sent to Emmy — results come back via Emmy.");
+  const nextConfirmation = await run(`${base}/ok`);
+  const nextMarker = deliveries.at(-1).body.pull_request_marker;
+  assert.match(nextMarker, /^Card: ccpremmycard[a-f0-9]{32}$/);
+  assert.notEqual(nextMarker, payload.pull_request_marker);
+  assert.equal(nextConfirmation, `Sent to Emmy — results come back via Emmy.\n${nextMarker}`);
   assert.deepEqual(log.mock.calls.map(call => call.arguments), [
     ["Emmy accepted the card, but Command Center couldn't save the dispatch confirmation."],
   ]);
