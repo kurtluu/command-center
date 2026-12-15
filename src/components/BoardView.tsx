@@ -83,8 +83,10 @@ export default function BoardView() {
   useEffect(() => {
     if (!jumpTarget) return;
     const card = document.getElementById(`board-card-${jumpTarget.id}`);
-    card?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    card?.querySelector<HTMLButtonElement>(".kmain")?.focus({ preventScroll: true });
+    const heading = card?.querySelector<HTMLButtonElement>(".kmain");
+    const scrollTarget = heading ?? card;
+    scrollTarget?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    heading?.focus({ preventScroll: true });
   }, [jumpTarget]);
 
   const projects = useMemo(() => new Map((data?.projects ?? []).map(p => [p.id, p])), [data]);
