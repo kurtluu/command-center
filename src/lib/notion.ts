@@ -43,11 +43,37 @@ export async function queryDataSource(id: string, filter?: unknown, sorts?: unkn
   return out;
 }
 
-export const updatePage = (id: string, properties: Record<string, unknown>) =>
-  call<NotionPage>(`/pages/${id}`, { method: "PATCH", body: { properties } });
+export const getPage = (id: string) =>
+  call<NotionPage & { parent: { data_source_id?: string } }>(`/pages/${encodeURIComponent(id)}`, { method: "GET" });
 
-export const createPage = (dataSourceId: string, properties: Record<string, unknown>) =>
-  call<NotionPage>("/pages", { method: "POST", body: { parent: { type: "data_source_id", data_source_id: dataSourceId }, properties } });
+async function writePageProperties(
+  path: string, method: "POST" | "PATCH", properties: Record<string, unknown>,
+  optional: readonly string[], parent?: { type: "data_source_id"; data_source_id: string },
+) {
+  const props = { ...properties };
+  const prefix = "Notion 400: ";
+  const suffix = " is not a property that exists.";
+  while (method === "POST" || Object.keys(props).length) {
+    try {
+      return await call<NotionPage>(path, { method, body: { ...(parent ? { parent } : {}), properties: props } });
+    } catch (err) {
+      if (!(err instanceof Error) || !err.message.startsWith(prefix)) throw err;
+      const problems = err.message.slice(prefix.length).trim().split(/(?<=\.)\s+/);
+      const missing = problems.map(problem => problem.endsWith(suffix) ? problem.slice(0, -suffix.length) : "");
+      if (!missing.every(name => optional.includes(name) && Object.hasOwn(props, name))) throw err;
+      for (const name of missing) delete props[name];
+    }
+  }
+}
+
+export const updatePage = (id: string, properties: Record<string, unknown>, optional: readonly string[] = []) =>
+  writePageProperties(`/pages/${id}`, "PATCH", properties, optional);
+
+export const trashPage = (id: string) =>
+  call<NotionPage>(`/pages/${encodeURIComponent(id)}`, { method: "PATCH", body: { in_trash: true } });
+
+export const createPage = (dataSourceId: string, properties: Record<string, unknown>, optional: readonly string[] = []) =>
+  writePageProperties("/pages", "POST", properties, optional, { type: "data_source_id", data_source_id: dataSourceId });
 
 // ── property readers / writers ──────────────────────────────────────────────
 
@@ -60,6 +86,8 @@ export const read = {
   status: (p: NotionPage, name: string): string | null => p.properties[name]?.status?.name ?? null,
   checkbox: (p: NotionPage, name: string): boolean => Boolean(p.properties[name]?.checkbox),
   url: (p: NotionPage, name: string): string | null => p.properties[name]?.url ?? null,
+  date: (p: NotionPage, name: string): string | null => p.properties[name]?.date?.start ?? null,
+  dateRange: (p: NotionPage, name: string): { start: string; end: string | null; time_zone: string | null } | null => p.properties[name]?.date ?? null,
   relation: (p: NotionPage, name: string): string[] => (p.properties[name]?.relation || []).map((r: { id: string }) => r.id),
 };
 
@@ -71,5 +99,8 @@ export const write = {
   select: (name: string | null) => ({ select: name ? { name } : null }),
   status: (name: string) => ({ status: { name } }),
   relation: (ids: string[]) => ({ relation: ids.map(id => ({ id })) }),
+  url: (url: string | null) => ({ url }),
   date: (iso: string | null) => ({ date: iso ? { start: iso } : null }),
+  dateRange: (start: string | null, end: string | null, timeZone: string | null) =>
+    ({ date: start ? { start, end, time_zone: timeZone } : null }),
 };

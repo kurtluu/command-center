@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Installed by deploy/install-auto-update.sh. __HOME__ is replaced with the mini's home directory. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.command-center-updater</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__HOME__/command-center/deploy/auto-update.sh</string>
+  </array>
+  <key>WorkingDirectory</key><string>__HOME__/command-center</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key><string>__HOME__</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>60</integer>
+  <key>StandardOutPath</key><string>__HOME__/Library/Logs/command-center-updater.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/Library/Logs/command-center-updater.err.log</string>
+</dict>
+</plist>

@@ -47,6 +47,29 @@ This copies the code (never `fixtures/` or `.env*.local`), runs `npm ci` + `next
 
 Changed only rules/targets? `deploy/deploy-mini.sh --no-build`. Config is re-read on every request.
 
+### Auto-update on pushes to `main` (once, on the mini)
+
+After this change lands on `main`, run the following as the logged-in Mac mini user. Use a
+GitHub URL that the mini can fetch without an interactive prompt for subsequent updates.
+
+```bash
+setup="$(mktemp -d)"
+git clone --depth 1 --branch main https://github.com/kurtluu/command-center.git "$setup"
+"$setup/deploy/install-auto-update.sh"
+```
+
+For a different clone URL (for example, SSH), use it in the clone command and set `REPO_URL`
+when running the installer. The installer converts the old rsynced `~/command-center` to a Git
+checkout: it replaces tracked files with `main`, keeping the mini's `.env.local`,
+`config/command-center.json`, and `fixtures/`. Back up any local edits to tracked files first.
+
+While that user is logged in, the updater checks GitHub every minute and builds and restarts
+Command Center when there is a new commit. No inbound connection or Tailscale change is needed.
+See `~/Library/Logs/command-center-updater.log` and `~/Library/Logs/command-center-updater.err.log`
+for results. After enabling it, stop using the MacBook rsync deploy so it cannot dirty the mini's
+checkout; push tracked changes to `main` instead. To disable automatic updates without stopping
+Command Center, run `~/command-center/deploy/install-auto-update.sh --uninstall` on the mini.
+
 ## 4. Tailscale (once, on the mini)
 
 ```bash
@@ -79,11 +102,51 @@ The Board reads and writes Notion's `To-Do's Kanban` and `Projects`. Without a t
    echo "NOTION_TOKEN=paste_secret_here" >> ~/command-center/.env.local
    launchctl kickstart -k gui/$(id -u)/local.command-center
    ```
+4. For card priority and due dates, add two properties to **To-Do's Kanban**: `Priority` (Select: High, Medium, Low)
+   and `Due` (Date). The This week column sorts by priority, then the earliest due date, then the earliest start,
+   then the most recently changed.
+5. For start and end times on cards, add a `Schedule` (Date) property to **To-Do's Kanban**. Turn on its End date
+   (and Include time for times). Cards show it as `12/16 9 AM – 11:30 AM` or `12/16 – 12/18`.
 
 Applications come from the `Apps` tab and need a Google token with the Sheets scope (see § 1); until then the
 board says so and shows tasks only. Agent cards run Claude Code (`~/.local/bin/claude`, in your notes folder: `board.agents.vaultDir`)
 or Hermes (its API on 127.0.0.1:8642, key read from `~/.hermes/.env`). Results are saved in
 `~/.local/share/command-center/runs/`. Paths are in `config/command-center.json` under `board`.
+
+Open a card to add a comment and view its activity history. Command Center keeps comments, status changes it
+makes, and agent results in the mini's local `fixtures/card-activity/` directory; keep it when migrating the board.
+It doesn't backfill earlier activity or track edits made directly in Notion or Sheets.
+
+The board reuses an `Application ID` column in the Apps sheet, or adds one and fills in missing IDs.
+When sorting a range, include that column so IDs move with their rows. When copying a row for a new
+application, leave the copied ID blank. If a card with an ID has no history, the board can adopt its
+older activity when the old key matches just one current row.
+
+To send an agent card to Emmy, copy the HTTPS webhook URL and secret from the
+[Emmy automation settings](https://app.devin.ai/automations/27aff9b3865b4b4d894e253f00aae74e)
+into `EMMY_WEBHOOK_URL` and `EMMY_WEBHOOK_SECRET` in the mini's gitignored
+`~/command-center/.env.local`, then restart the service. Select **Emmy** when
+creating a card and press **Run** to send it. After Devin accepts it, the card
+moves to **Waiting** with a dispatch confirmation; results come back via Emmy,
+not through the board.
+
+### Move cards to Done when their pull request merges
+
+1. Add a URL property named `Pull Request` to **To-Do's Kanban** in Notion.
+2. On the mini, set `GITHUB_TOKEN` in `~/command-center/.env.local` to a GitHub token
+   with read-only **Pull requests** permission for the repositories being tracked,
+   and set `GITHUB_PR_SEARCH_OWNER=kurtluu` (or the GitHub user/organization that owns
+   the target repositories). Restart the service as above.
+
+For new Emmy runs, the dispatch includes a `pull_request_marker` and asks Emmy to copy
+it verbatim onto its own line in the PR body. The board fills `Pull Request` when it
+finds one matching PR. Emmy does not need to write to Notion. PRs opened from runs
+dispatched before this feature have no marker; link those manually in Notion if needed.
+
+The production server checks linked **Waiting / Needs review** cards every five minutes,
+even when the board is closed. It only moves a card when GitHub confirms its PR merged;
+open, closed-but-unmerged, or inaccessible PRs leave the card where it is.
+No inbound webhook or Tailscale change is needed.
 
 **Notes folder inside ~/Documents, ~/Desktop or iCloud Drive?** macOS doesn't let a background service open
 those folders, so a Claude Code run hangs before it starts. Either give the service's `node` Full Disk Access
@@ -115,7 +178,8 @@ the **Messages app on the mini**, so that Mac must be signed in to iMessage. Ide
 1. In `config/command-center.json`, set `alerts.imessage.to` to your phone number (`+15551234567`) or Apple ID email.
    Empty means dry run: alerts are logged but not sent. Tune the rest of `alerts` (caps, quiet hours, checkpoints)
    to taste. `npm run alerts:preview -- --sweep 2026-11-30 7` shows what a past week would have sent.
-2. Deploy (`deploy/deploy-mini.sh --no-build` if only the config changed).
+2. If auto-update is enabled, edit that local config on the mini rather than redeploying from the MacBook.
+   Otherwise, deploy as above (`deploy/deploy-mini.sh --no-build` if only the config changed).
 3. Send a test **on the mini** while you can see its screen (Screen Sharing works):
    ```bash
    curl -X POST http://127.0.0.1:4321/api/alerts/test
