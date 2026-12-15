@@ -15,8 +15,8 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   try {
     const body = (await request.json()) as NewCard;
-    await createCard(body);
-    return Response.json({ ok: true });
+    const id = await createCard(body);
+    return Response.json({ ok: true, id });
   } catch (err) {
     return Response.json({ error: (err as Error).message }, { status: 400 });
   }

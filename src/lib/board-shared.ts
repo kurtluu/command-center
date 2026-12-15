@@ -29,6 +29,18 @@ export type CardActivity = {
 
 export const COMMENT_LIMIT = 4000;
 
+export type CardImage = { id: string; url: string; name: string; createdAt?: string };
+
+export const IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+const imageTypes = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml", "image/heic", "image/bmp"]);
+
+export function imageFileError(size: number, type: string): string | null {
+  if (!size) return "The image is empty";
+  if (!imageTypes.has(type)) return "Choose a PNG, JPEG, GIF, WebP, SVG, HEIC, or BMP image";
+  if (size > IMAGE_MAX_BYTES) return "Images can be at most 20 MB each";
+  return null;
+}
+
 export type Card = {
   id: string; // Notion page id, or "app:<stable id>"
   source: "task" | "agent" | "app";

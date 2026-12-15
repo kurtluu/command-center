@@ -1,14 +1,15 @@
+import { randomUUID } from "node:crypto";
 import { getAppActivityId, getAppCards, setAppStatus } from "./apps.ts";
 import { loadConfig } from "./config.ts";
 import { deleteActivityComment, readActivity, recordActivity, recordTransition } from "./board-activity.ts";
 import { displayDispatchResult, emmyPrMarker } from "./emmy-pr.ts";
 import { findGithubPullByMarker, githubPullPath, isGithubPullMerged } from "./github-pr.ts";
-import { createPage, getPage, hasNotion, type NotionPage, queryDataSource, read, trashPage, updatePage, write } from "./notion.ts";
+import { createPage, deleteBlock, getPage, hasNotion, listImageBlocks, type NotionPage, queryDataSource, read, trashPage, updatePage, uploadImageBlock, write } from "./notion.ts";
 import { sampleBoard } from "./board-sample.ts";
 import { isRunning } from "./run-state.ts";
 import { localParts, parseIsoDate, weekRangeLabel, zonedToUtc } from "./time.ts";
 import type { AppConfig } from "./types.ts";
-import { AGENTS, AREAS, cardTitle, COLUMNS, COMMENT_LIMIT, isDueDate, normalizeAgent, NOTION_HEX, PRIORITIES, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type Column, type NewCard, type NewProject, type Project } from "./board-shared.ts";
+import { AGENTS, AREAS, cardTitle, COLUMNS, COMMENT_LIMIT, imageFileError, isDueDate, normalizeAgent, NOTION_HEX, PRIORITIES, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type Column, type NewCard, type NewProject, type Project } from "./board-shared.ts";
 
 // One Kanban for Notion tasks, Apps-sheet applications and agent cards. Each source stays its own source of
 // truth: this module maps its statuses onto the shared columns, and maps a move back to a status.
@@ -305,7 +306,44 @@ export async function deleteCardComment(id: string, entryId: string) {
   return deleteActivityComment(key, sample, entryId).map(displayActivity);
 }
 
-export async function createCard(input: NewCard): Promise<void> {
+async function imageTarget(id: string) {
+  if (typeof id !== "string" || !id.trim()) throw new Error("No card id");
+  if (id.startsWith("app:")) throw new Error("Only task or agent cards support images");
+  if (!hasNotion()) return { key: findSampleCard(id).id, sample: true };
+  return { key: (await getBoardTask(id)).id, sample: false };
+}
+
+export async function getCardImages(id: string) {
+  const { key, sample } = await imageTarget(id);
+  return sample ? sampleBoard.images(key) : listImageBlocks(key);
+}
+
+export async function addCardImage(id: string, file: { name: string; type: string; data: Uint8Array }) {
+  const error = imageFileError(file.data.byteLength, file.type);
+  if (error) throw new Error(error);
+  const name = file.name.trim() || "Image";
+  const { key, sample } = await imageTarget(id);
+  if (sample) {
+    return sampleBoard.addImage(key, {
+      id: randomUUID(), name, createdAt: new Date().toISOString(),
+      url: `data:${file.type};base64,${Buffer.from(file.data).toString("base64")}`,
+    });
+  }
+  await uploadImageBlock(key, { ...file, name });
+  return listImageBlocks(key);
+}
+
+export async function deleteCardImage(id: string, imageId: string) {
+  if (typeof imageId !== "string" || !imageId.trim()) throw new Error("No image id");
+  const { key, sample } = await imageTarget(id);
+  if (sample) return sampleBoard.removeImage(key, imageId);
+  const images = await listImageBlocks(key);
+  if (!images.some(image => image.id === imageId)) throw new Error("No image found on this card");
+  await deleteBlock(imageId);
+  return images.filter(image => image.id !== imageId);
+}
+
+export async function createCard(input: NewCard): Promise<string> {
   const config: AppConfig = loadConfig();
   const title = input.title.trim();
   if (!title) throw new Error("A card needs a title");
@@ -321,7 +359,7 @@ export async function createCard(input: NewCard): Promise<void> {
   if (input.priority) props[P.priority] = write.select(input.priority);
   if (input.due) props[P.due] = write.date(input.due);
   if (input.start) props[P.schedule] = writeSchedule(input.start, input.end ?? null, config.timezone);
-  await createPage(config.board!.notion.tasks, props, OPTIONAL_CARD_PROPERTIES);
+  return (await createPage(config.board!.notion.tasks, props, OPTIONAL_CARD_PROPERTIES)).id;
 }
 
 export async function editCard(id: string, input: CardEdits): Promise<void> {

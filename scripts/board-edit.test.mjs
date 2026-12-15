@@ -86,10 +86,10 @@ test("the board offers Linus and new Notion cards use that name", async t => {
     assert.equal(url, "https://api.notion.com/v1/pages");
     assert.equal(init.method, "POST");
     writes.push(JSON.parse(init.body).properties.Agent);
-    return Response.json({});
+    return Response.json({ id: "new-linus-card" });
   });
   assert.ok(AGENTS.includes("Linus"));
   assert.ok(!AGENTS.includes("Emmy"));
-  await createCard({ title: "New Linus card", agent: "Linus" });
+  assert.equal(await createCard({ title: "New Linus card", agent: "Linus" }), "new-linus-card");
   assert.deepEqual(writes, [{ select: { name: "Linus" } }]);
 });
