@@ -9,7 +9,7 @@ export const COLUMNS = [
 ] as const;
 export type Column = (typeof COLUMNS)[number]["id"];
 
-export const AGENTS = ["Claude Code", "Antigravity", "Hermes"] as const;
+export const AGENTS = ["Claude Code", "Antigravity", "Hermes", "Emmy"] as const;
 export type AgentName = (typeof AGENTS)[number];
 
 export type Card = {

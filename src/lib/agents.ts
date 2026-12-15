@@ -8,9 +8,9 @@ import { loadConfig } from "./config.ts";
 import { hasNotion } from "./notion.ts";
 import { running } from "./run-state.ts";
 
-// Runs an agent card when you press Run: Claude Code or Antigravity headless in the vault, or Hermes through its
-// local OpenAI-compatible API. The card goes Running → Needs review (or Waiting with the error), and the full result
-// is saved as Markdown in resultsDir. Runs are not queued or persisted: a server restart mid-run kills the run,
+// Runs an agent card when you press Run. Local agents save a Markdown result and move to Needs review;
+// Emmy runs externally and moves to Waiting after webhook delivery. Failures move to Waiting with an error.
+// Runs are not queued or persisted: a server restart mid-run kills the run,
 // and the board then shows the card as interrupted (see run-state.ts) so it can be run again.
 
 const expand = (p: string) => (p.startsWith("~/") ? join(homedir(), p.slice(2)) : p);
@@ -31,17 +31,32 @@ function prompt(card: Card): string {
 export async function startRun(id: string): Promise<void> {
   if (running.has(id)) throw new Error("This card is already running");
   const card = await getAgentCard(id);
-  const cfg = loadConfig().board?.agents;
-  if (!cfg) throw new Error("No board.agents section in config/command-center.json");
-  if (card.agent === "Claude Code" && !cfg.claude) throw new Error("Claude Code isn't configured");
-  if (card.agent === "Antigravity" && !cfg.antigravity) throw new Error("Antigravity isn't configured");
-  if (card.agent === "Hermes" && !cfg.hermes) throw new Error("Hermes isn't configured");
+  if (card.agent !== "Emmy") {
+    const cfg = loadConfig().board?.agents;
+    if (!cfg) throw new Error("No board.agents section in config/command-center.json");
+    if (card.agent === "Claude Code" && !cfg.claude) throw new Error("Claude Code isn't configured");
+    if (card.agent === "Antigravity" && !cfg.antigravity) throw new Error("Antigravity isn't configured");
+    if (card.agent === "Hermes" && !cfg.hermes) throw new Error("Hermes isn't configured");
+  }
 
+  if (running.has(id)) throw new Error("This card is already running");
   running.set(id, Date.now());
-  await setAgentState(id, "Running", "");
+  try {
+    await setAgentState(id, "Running", "");
+  } catch (e) {
+    running.delete(id);
+    throw e;
+  }
   void (async () => {
     const started = Date.now();
     try {
+      if (card.agent === "Emmy") {
+        const summary = hasNotion()
+          ? await runEmmy(card)
+          : "Sample run only — connect Notion to send cards to Emmy.";
+        await setAgentState(id, "Waiting", summary);
+        return;
+      }
       // Sample board (no Notion token): pretend, so the page can be tried without running a real agent.
       const text = !hasNotion() ? await fakeRun(card)
         : card.agent === "Hermes" ? await runHermes(prompt(card))
@@ -52,12 +67,46 @@ export async function startRun(id: string): Promise<void> {
       await setAgentState(id, "Needs review", `${summary}\n\nFull result: ${file}`);
     } catch (e) {
       const msg = (e as Error).message;
-      if (hasNotion()) saveResult(card, `Run failed: ${msg}`, started);
+      if (hasNotion() && card.agent !== "Emmy") saveResult(card, `Run failed: ${msg}`, started);
       await setAgentState(id, "Waiting", `Run failed: ${msg}`).catch(() => {});
     } finally {
       running.delete(id);
     }
   })();
+}
+
+async function runEmmy(card: Card): Promise<string> {
+  const url = process.env.EMMY_WEBHOOK_URL?.trim();
+  const secret = process.env.EMMY_WEBHOOK_SECRET?.trim();
+  if (!url || !secret) throw new Error("Emmy isn't configured: set EMMY_WEBHOOK_URL and EMMY_WEBHOOK_SECRET in .env.local.");
+
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Webhook-Secret": secret },
+      body: JSON.stringify({
+        card_id: card.id,
+        title: card.title,
+        subtitle: card.subtitle ?? null,
+        request: card.request ?? "",
+        agent: card.agent,
+        metadata: {
+          notion_url: card.url ?? null,
+          area: card.area,
+          project_id: card.projectId,
+        },
+        sent_at: new Date().toISOString(),
+      }),
+      redirect: "manual",
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    throw new Error("Couldn't reach the Emmy webhook. Check EMMY_WEBHOOK_URL and the server's network connection.");
+  }
+  void res.body?.cancel().catch(() => {});
+  if (!res.ok) throw new Error(`Emmy webhook returned HTTP ${res.status}. Check the webhook settings in Devin.`);
+  return "Sent to Emmy — results come back via Emmy.";
 }
 
 const fakeRun = (card: Card) =>
