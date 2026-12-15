@@ -107,6 +107,7 @@ export default function BoardView() {
   const remove = async (id: string) => {
     setPendingDelete(null);
     setOpen(null);
+    setEditor(e => (e && e !== "new" && e.id === id ? null : e));
     const card = data.cards.find(c => c.id === id);
     if (!card) return;
     setData(board => board && { ...board, cards: board.cards.filter(c => c.id !== id) });
