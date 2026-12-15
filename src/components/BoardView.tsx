@@ -308,7 +308,13 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
           {result && <pre className="kfull">{result}</pre>}
           <div className="kactions">
             {c.source === "agent" && <button className="primary" disabled={running} onClick={onRun}>{running ? "Running…" : c.result ? "Run again" : "Run"}</button>}
-            {c.source !== "app" && <button className="ghost" disabled={running} onClick={onEdit}>Edit card</button>}
+            {c.source !== "app" && (
+              <button className="ghost kicon" disabled={running} onClick={onEdit} aria-label="Edit card" title="Edit card">
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="m14 6 4 4M4 20l1-5L16 4a2.83 2.83 0 0 1 4 4L9 19Z" />
+                </svg>
+              </button>
+            )}
             {c.source === "agent" && c.agent !== "Emmy" && (c.result || c.status === "Needs review") && !result && <button className="ghost" onClick={showResult}>Full result</button>}
             {c.source === "app" ? (
               <label className="kselect">Status{" "}
@@ -325,7 +331,13 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
               </label>
             )}
             {c.url && c.url !== "#" && <a className="ghost-link" href={c.url} target="_blank" rel="noreferrer">Open in Notion ↗</a>}
-            {c.source !== "app" && <button className="ghost danger" disabled={running} onClick={onDelete}>Delete</button>}
+            {c.source !== "app" && (
+              <button className="ghost danger kicon" disabled={running} onClick={onDelete} aria-label="Delete" title="Delete">
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7" />
+                </svg>
+              </button>
+            )}
           </div>
           <CardActivity id={c.id} fetchedAt={fetchedAt} />
         </div>
