@@ -39,17 +39,25 @@ export type AppConfig = {
   alerts?: AlertsConfig; // drift alerts by iMessage (see src/lib/alerts.ts). Omit to turn them off
 };
 
+export type CliAgentConfig = {
+  command: string;
+  args?: string[];
+  timeoutMin?: number;
+  ssh?: { host: string; identity: string };
+};
+
 export type BoardConfig = {
   notion: { tasks: string; projects: string }; // data source ids
   apps?: { tab: string; closedDays?: number }; // Apps tab of config.sheet; closed apps stay in Done this many days
   doneDays?: number; // finished tasks stay in Done this many days (default 7)
   agents?: {
-    vaultDir: string; // where Claude Code runs (the vault)
+    vaultDir: string; // where CLI agents (Claude Code, Antigravity) run (the vault)
     resultsDir: string; // Markdown results, one file per run
-    // ssh: start Claude Code through "ssh <host>" instead of directly. On macOS a background service can't open
+    // ssh: start CLI agents through "ssh <host>" instead of directly. On macOS a background service can't open
     // ~/Documents (privacy protection) and the run hangs; over SSH it gets sshd's disk access. Needs Remote Login
     // and a key in authorized_keys (see SETUP.md).
-    claude?: { command: string; args?: string[]; timeoutMin?: number; ssh?: { host: string; identity: string } };
+    claude?: CliAgentConfig;
+    antigravity?: CliAgentConfig;
     hermes?: { url: string; envFile: string; keyVar?: string; model?: string; timeoutMin?: number };
   };
 };

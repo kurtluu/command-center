@@ -78,6 +78,11 @@
         "args": ["--permission-mode", "acceptEdits"],
         "timeoutMin": 30
       },
+      "antigravity": {
+        "command": "~/.local/bin/agy",
+        "args": ["--mode", "accept-edits"],
+        "timeoutMin": 30
+      },
       "hermes": {
         "url": "http://127.0.0.1:8642/v1/chat/completions",
         "envFile": "~/.hermes/.env",

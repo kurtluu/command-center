@@ -26,6 +26,7 @@ let cards: Card[] = [
   card({ source: "task", title: "Book dentist", column: "backlog", area: "Personal" }),
   card({ source: "task", title: "Return shoes", column: "waiting", area: "Personal" }),
   card({ source: "agent", title: "Research the next interviewer", column: "backlog", area: "Job Search", agent: "Claude Code", request: "Find the interviewer's background and write 5 tailored questions to ask." }),
+  card({ source: "agent", title: "Draft case study outline", column: "week", area: "Portfolio", projectId: "p-pf", agent: "Antigravity", request: "Outline the Command Center case study with architecture notes and screenshots to capture." }),
   card({ source: "agent", title: "Summarize this week's Discord ideas", column: "waiting", status: "Needs review", area: "Vault / AI", agent: "Hermes", meta: "Agent finished · review the result", result: "Sample result: 4 ideas, 2 worth building." }),
   card({ source: "app", title: "Acme Voice AI", subtitle: "Solutions Engineer", column: "doing", status: "HM Interview", area: "Job Search", meta: "Next: HM interview · 12/10" }),
   card({ source: "app", title: "Example Labs", subtitle: "Forward Deployed Engineer", column: "waiting", status: "Pending", area: "Job Search", meta: "Applied 12/01" }),

@@ -8,8 +8,8 @@ import { loadConfig } from "./config.ts";
 import { hasNotion } from "./notion.ts";
 import { running } from "./run-state.ts";
 
-// Runs an agent card when you press Run: Claude Code headless in the vault, or Hermes through its local
-// OpenAI-compatible API. The card goes Running → Needs review (or Waiting with the error), and the full result
+// Runs an agent card when you press Run: Claude Code or Antigravity headless in the vault, or Hermes through its
+// local OpenAI-compatible API. The card goes Running → Needs review (or Waiting with the error), and the full result
 // is saved as Markdown in resultsDir. Runs are not queued or persisted: a server restart mid-run kills the run,
 // and the board then shows the card as interrupted (see run-state.ts) so it can be run again.
 
@@ -34,6 +34,7 @@ export async function startRun(id: string): Promise<void> {
   const cfg = loadConfig().board?.agents;
   if (!cfg) throw new Error("No board.agents section in config/command-center.json");
   if (card.agent === "Claude Code" && !cfg.claude) throw new Error("Claude Code isn't configured");
+  if (card.agent === "Antigravity" && !cfg.antigravity) throw new Error("Antigravity isn't configured");
   if (card.agent === "Hermes" && !cfg.hermes) throw new Error("Hermes isn't configured");
 
   running.set(id, Date.now());
@@ -43,7 +44,9 @@ export async function startRun(id: string): Promise<void> {
     try {
       // Sample board (no Notion token): pretend, so the page can be tried without running a real agent.
       const text = !hasNotion() ? await fakeRun(card)
-        : card.agent === "Hermes" ? await runHermes(prompt(card)) : await runClaude(prompt(card));
+        : card.agent === "Hermes" ? await runHermes(prompt(card))
+        : card.agent === "Antigravity" ? await runAntigravity(prompt(card))
+        : await runClaude(prompt(card));
       const file = hasNotion() ? saveResult(card, text, started) : "(sample run, not saved)";
       const summary = text.trim().slice(-1500); // the summary is asked for last
       await setAgentState(id, "Needs review", `${summary}\n\nFull result: ${file}`);
@@ -88,6 +91,33 @@ export function runClaude(text: string, opts: { extraArgs?: string[]; timeoutMin
       clearTimeout(timer);
       if (code === 0) resolve(out || "(no output)");
       else reject(new Error(`claude ${signal ? `was stopped (${signal})` : `exited ${code}`}${(err || out).trim() ? `: ${(err || out).trim().slice(-500)}` : ""}`));
+    });
+  });
+}
+
+/** Antigravity CLI (`agy`) headless in the vault. */
+export function runAntigravity(text: string, opts: { extraArgs?: string[]; timeoutMin?: number } = {}): Promise<string> {
+  const cfg = loadConfig().board!.agents!;
+  const a = { ...cfg.antigravity!, timeoutMin: opts.timeoutMin ?? cfg.antigravity!.timeoutMin };
+  const args = ["--output-format", "text", ...(a.args ?? []), ...(opts.extraArgs ?? []), `--print=${text}`];
+  const path = `${join(homedir(), ".local/bin")}:/opt/homebrew/bin:${process.env.PATH ?? ""}`;
+  const child = a.ssh
+    ? spawn("ssh", [
+        "-i", expand(a.ssh.identity), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ServerAliveInterval=30",
+        a.ssh.host,
+        `cd ${sh(expand(cfg.vaultDir))} && PATH=${sh(path)} exec ${[expand(a.command), ...args].map(sh).join(" ")}`,
+      ], { stdio: ["ignore", "pipe", "pipe"] })
+    : spawn(expand(a.command), args, { cwd: expand(cfg.vaultDir), env: { ...process.env, PATH: path }, stdio: ["ignore", "pipe", "pipe"] });
+  return new Promise((resolve, reject) => {
+    let out = "", err = "";
+    child.stdout.on("data", d => { if (out.length < 400_000) out += d; });
+    child.stderr.on("data", d => { if (err.length < 20_000) err += d; });
+    const timer = setTimeout(() => { child.kill("SIGTERM"); reject(new Error(`timed out after ${a.timeoutMin ?? 30} min`)); }, (a.timeoutMin ?? 30) * 60_000);
+    child.on("error", e => { clearTimeout(timer); reject(e); });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      if (code === 0) resolve(out || "(no output)");
+      else reject(new Error(`antigravity ${signal ? `was stopped (${signal})` : `exited ${code}`}${(err || out).trim() ? `: ${(err || out).trim().slice(-500)}` : ""}`));
     });
   });
 }

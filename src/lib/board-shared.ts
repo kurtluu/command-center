@@ -9,6 +9,9 @@ export const COLUMNS = [
 ] as const;
 export type Column = (typeof COLUMNS)[number]["id"];
 
+export const AGENTS = ["Claude Code", "Antigravity", "Hermes"] as const;
+export type AgentName = (typeof AGENTS)[number];
+
 export type Card = {
   id: string; // notion page id, or "app:<row>"
   source: "task" | "agent" | "app";
@@ -21,7 +24,7 @@ export type Card = {
   meta?: string;
   notes?: string;
   url?: string; // open in Notion
-  agent?: "Claude Code" | "Hermes";
+  agent?: AgentName;
   request?: string;
   result?: string;
   sort: number; // lower first within a column

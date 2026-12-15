@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { APP_STATUSES, type Board, type Card, type Column, type Project } from "@/lib/board-shared";
+import { AGENTS, APP_STATUSES, type Board, type Card, type Column, type Project } from "@/lib/board-shared";
 import { ago, useTheme, useUrlParam, ViewSwitch } from "./shell";
 
 // One Kanban for Notion tasks, applications and agent cards. Filters: an area, a project, Agents or Applications.
@@ -274,7 +274,7 @@ function NewCardForm({ projects, areas, area, projectId, agentDefault, onClose, 
       <div className="nc-row">
         <label>Area <select value={a} onChange={e => { setA(e.target.value); setP(""); }}><option value="">None</option>{areas.map(x => <option key={x}>{x}</option>)}</select></label>
         <label>Project <select value={p} onChange={e => { setP(e.target.value); const pr = projects.find(x => x.id === e.target.value); if (pr?.area) setA(pr.area); }}><option value="">None</option>{pickable.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
-        <label>Agent <select value={agent} onChange={e => setAgent(e.target.value)}><option value="">None (it&apos;s mine)</option><option>Claude Code</option><option>Hermes</option></select></label>
+        <label>Agent <select value={agent} onChange={e => setAgent(e.target.value)}><option value="">None (it&apos;s mine)</option>{AGENTS.map(x => <option key={x}>{x}</option>)}</select></label>
         <label>Column <select value={column} onChange={e => setColumn(e.target.value as Column)}><option value="backlog">Backlog</option><option value="week">This week</option><option value="doing">In progress</option></select></label>
       </div>
       {agent && <textarea placeholder="Details for the agent: what to find or make, and where to save it. It starts only when you press Run." value={request} onChange={e => setRequest(e.target.value)} rows={3} />}
