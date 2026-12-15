@@ -273,7 +273,7 @@ function CardForm({ card, projects, areas, area, projectId, agentDefault, onClos
       if (card) {
         const edits: CardEdits = {};
         if (title.trim() !== originalTitle.trim()) edits.title = title;
-        if (a !== (card.area ?? "")) edits.area = a || null;
+        if (a !== (card.area ?? "") || (!p && card.projectId)) edits.area = a || null;
         if (p !== (card.projectId ?? "")) edits.projectId = p || null;
         if (agent !== (card.agent ?? "")) edits.agent = agent || null;
         if (request.trim() !== (card.request ?? "").trim()) edits.request = request;
