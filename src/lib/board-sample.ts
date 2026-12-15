@@ -30,7 +30,7 @@ if (!state.n) state.cards = [
   card({ source: "task", title: "Return shoes", column: "waiting", area: "Personal" }),
   card({ source: "agent", title: "Research the next interviewer", column: "backlog", area: "Job Search", agent: "Claude Code", request: "Find the interviewer's background and write 5 tailored questions to ask." }),
   card({ source: "agent", title: "Draft case study outline", column: "week", area: "Portfolio", projectId: "p-pf", priority: "Medium", due: inDays(4), start: inDays(0), end: inDays(3), agent: "Antigravity", request: "Outline the Command Center case study with architecture notes and screenshots to capture." }),
-  card({ source: "agent", title: "Review the case study outline", column: "backlog", area: "Portfolio", projectId: "p-pf", agent: "Emmy", request: "Suggest improvements to the Command Center case study outline." }),
+  card({ source: "agent", title: "Review the case study outline", column: "backlog", area: "Portfolio", projectId: "p-pf", agent: "Linus", request: "Suggest improvements to the Command Center case study outline." }),
   card({ source: "agent", title: "Summarize this week's Discord ideas", column: "waiting", status: "Needs review", area: "Vault / AI", agent: "Hermes", meta: "Agent finished · review the result", result: "Sample result: 4 ideas, 2 worth building." }),
   card({ source: "app", title: "Acme Voice AI", subtitle: "Solutions Engineer", column: "doing", status: "HM Interview", area: "Job Search", meta: "Next: HM interview · 12/10" }),
   card({ source: "app", title: "Example Labs", subtitle: "Forward Deployed Engineer", column: "waiting", status: "Pending", area: "Job Search", meta: "Applied 12/01" }),
@@ -79,7 +79,7 @@ sampleBoard.agent = async (id: string, status: string, result?: string) =>
   touch(id, c => ({
     ...c, status, column: status === "Running" ? "doing" : "waiting",
     meta: status === "Running" ? "Agent running…" : status === "Needs review" ? "Agent finished · review the result"
-      : c.agent === "Emmy" ? undefined : "Agent run failed",
+      : c.agent === "Linus" ? undefined : "Agent run failed",
     result: result ?? c.result,
   }));
 

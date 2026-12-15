@@ -6,12 +6,12 @@ import { basename, join } from "node:path";
 import { getAgentCard, setAgentState } from "./board.ts";
 import type { Card } from "./board-shared.ts";
 import { loadConfig } from "./config.ts";
-import { EMMY_DISPATCH_CONFIRMATION, newEmmyPrMarker } from "./emmy-pr.ts";
+import { LINUS_DISPATCH_CONFIRMATION, newEmmyPrMarker } from "./emmy-pr.ts";
 import { hasNotion } from "./notion.ts";
 import { running } from "./run-state.ts";
 
 // Runs an agent card when you press Run. Local agents save a Markdown result and move to Needs review;
-// Emmy runs externally and moves to Waiting after webhook delivery. Failures move to Waiting with an error.
+// Linus runs externally and moves to Waiting after webhook delivery. Failures move to Waiting with an error.
 // Runs are not queued or persisted: a server restart mid-run kills the run,
 // and the board then shows the card as interrupted (see run-state.ts) so it can be run again.
 
@@ -33,7 +33,7 @@ function prompt(card: Card): string {
 export async function startRun(id: string): Promise<void> {
   if (running.has(id)) throw new Error("This card is already running");
   const card = await getAgentCard(id);
-  if (card.agent !== "Emmy") {
+  if (card.agent !== "Linus") {
     const cfg = loadConfig().board?.agents;
     if (!cfg) throw new Error("No board.agents section in config/command-center.json");
     if (card.agent === "Claude Code" && !cfg.claude) throw new Error("Claude Code isn't configured");
@@ -52,16 +52,16 @@ export async function startRun(id: string): Promise<void> {
   void (async () => {
     const started = Date.now();
     try {
-      if (card.agent === "Emmy") {
+      if (card.agent === "Linus") {
         if (!hasNotion()) {
-          await setAgentState(id, "Waiting", "Sample run only — connect Notion to send cards to Emmy.");
+          await setAgentState(id, "Waiting", "Sample run only — connect Notion to send cards to Linus.");
           return;
         }
-        const summary = await runEmmy(card);
+        const summary = await runLinus(card);
         try {
           await setAgentState(id, "Waiting", summary);
         } catch {
-          console.error("Emmy accepted the card, but Command Center couldn't save the dispatch confirmation.");
+          console.error("Linus accepted the card, but Command Center couldn't save the dispatch confirmation.");
         }
         return;
       }
@@ -76,7 +76,7 @@ export async function startRun(id: string): Promise<void> {
     } catch (e) {
       const text = `Run failed: ${(e as Error).message}`;
       let file: string | undefined;
-      if (hasNotion() && card.agent !== "Emmy") {
+      if (hasNotion() && card.agent !== "Linus") {
         try { file = saveResult(card, text, started); } catch { /* Keep the failure in card history regardless. */ }
       }
       await setAgentState(id, "Waiting", text, { text, file }).catch(() => {});
@@ -86,10 +86,10 @@ export async function startRun(id: string): Promise<void> {
   })();
 }
 
-async function runEmmy(card: Card): Promise<string> {
+async function runLinus(card: Card): Promise<string> {
   const configuredUrl = process.env.EMMY_WEBHOOK_URL?.trim();
   const secret = process.env.EMMY_WEBHOOK_SECRET?.trim();
-  if (!configuredUrl || !secret) throw new Error("Emmy isn't configured: set EMMY_WEBHOOK_URL and EMMY_WEBHOOK_SECRET in .env.local.");
+  if (!configuredUrl || !secret) throw new Error("Linus isn't configured: set EMMY_WEBHOOK_URL and EMMY_WEBHOOK_SECRET in .env.local.");
   const url = URL.canParse(configuredUrl) ? new URL(configuredUrl) : null;
   if (!url || (url.protocol !== "https:" && !(url.protocol === "http:" && url.hostname === "127.0.0.1"))) {
     throw new Error("Set EMMY_WEBHOOK_URL to a valid HTTPS URL.");
@@ -109,7 +109,7 @@ async function runEmmy(card: Card): Promise<string> {
         subtitle: card.subtitle ?? null,
         request,
         pull_request_marker: marker,
-        agent: card.agent,
+        agent: "Emmy", // Preserve the value sent to existing webhook automations.
         metadata: {
           notion_url: card.url ?? null,
           area: card.area,
@@ -121,11 +121,11 @@ async function runEmmy(card: Card): Promise<string> {
       signal: AbortSignal.timeout(15_000),
     });
   } catch {
-    throw new Error("Couldn't reach the Emmy webhook. Check EMMY_WEBHOOK_URL and the server's network connection.");
+    throw new Error("Couldn't reach the Linus webhook. Check EMMY_WEBHOOK_URL and the server's network connection.");
   }
   void res.body?.cancel().catch(() => {});
-  if (!res.ok) throw new Error(`Emmy webhook returned HTTP ${res.status}. Check the webhook settings in Devin.`);
-  return `${EMMY_DISPATCH_CONFIRMATION}\n${marker}`;
+  if (!res.ok) throw new Error(`Linus webhook returned HTTP ${res.status}. Check the webhook settings in Devin.`);
+  return `${LINUS_DISPATCH_CONFIRMATION}\n${marker}`;
 }
 
 const fakeRun = (card: Card) =>

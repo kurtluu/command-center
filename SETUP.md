@@ -122,13 +122,14 @@ When sorting a range, include that column so IDs move with their rows. When copy
 application, leave the copied ID blank. If a card with an ID has no history, the board can adopt its
 older activity when the old key matches just one current row.
 
-To send an agent card to Emmy, copy the HTTPS webhook URL and secret from the
-[Emmy automation settings](https://app.devin.ai/automations/27aff9b3865b4b4d894e253f00aae74e)
+To send an agent card to Linus, copy the HTTPS webhook URL and secret from the
+[Linus automation settings](https://app.devin.ai/automations/27aff9b3865b4b4d894e253f00aae74e)
 into `EMMY_WEBHOOK_URL` and `EMMY_WEBHOOK_SECRET` in the mini's gitignored
-`~/command-center/.env.local`, then restart the service. Select **Emmy** when
+`~/command-center/.env.local`, then restart the service. Select **Linus** when
 creating a card and press **Run** to send it. After Devin accepts it, the card
-moves to **Waiting** with a dispatch confirmation; results come back via Emmy,
-not through the board.
+moves to **Waiting** with a dispatch confirmation; results come back via Linus,
+not through the board. Existing Notion cards assigned to Emmy display as Linus
+and use the same webhook.
 
 ### Move cards to Done when their pull request merges
 
@@ -138,9 +139,9 @@ not through the board.
    and set `GITHUB_PR_SEARCH_OWNER=kurtluu` (or the GitHub user/organization that owns
    the target repositories). Restart the service as above.
 
-For new Emmy runs, the dispatch includes a `pull_request_marker` and asks Emmy to copy
+For new Linus runs, the dispatch includes a `pull_request_marker` and asks Linus to copy
 it verbatim onto its own line in the PR body. The board fills `Pull Request` when it
-finds one matching PR. Emmy does not need to write to Notion. PRs opened from runs
+finds one matching PR. Linus does not need to write to Notion. PRs opened from runs
 dispatched before this feature have no marker; link those manually in Notion if needed.
 
 The production server checks linked **Waiting / Needs review** cards every five minutes,

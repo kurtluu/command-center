@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { AGENTS } from "../src/lib/board-shared.ts";
 import { createCard, editCard, getBoard, getAgentCard } from "../src/lib/board.ts";
 import { running } from "../src/lib/run-state.ts";
 
@@ -31,7 +32,7 @@ test("editing a sample task assigns, changes and removes its agent without movin
   assert.equal(assigned.column, "week");
 
   await editCard(id, { agent: "Emmy" });
-  assert.equal((await getAgentCard(id)).agent, "Emmy");
+  assert.equal((await getAgentCard(id)).agent, "Linus");
   running.set(id, Date.now());
   try {
     await assert.rejects(editCard(id, { agent: null }), /run to finish/);
@@ -72,8 +73,23 @@ test("editing a Notion task only patches changed properties in the board data so
   page.parent.data_source_id = "other-source";
   await assert.rejects(editCard(page.id, { title: "Not a board task" }), /Not a board task/);
   assert.deepEqual(writes, [
-    { Agent: { select: { name: "Emmy" } } },
+    { Agent: { select: { name: "Linus" } } },
     { Name: { title: [{ type: "text", text: { content: "Updated title" } }] }, Request: { rich_text: [{ type: "text", text: { content: "Updated request" } }] } },
     { Project: { select: null }, "Linked project": { relation: [] }, Agent: { select: null }, Request: { rich_text: [] } },
   ]);
+});
+
+test("the board offers Linus and new Notion cards use that name", async t => {
+  useBoardConfig(t, "stub-notion-token");
+  const writes = [];
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    assert.equal(url, "https://api.notion.com/v1/pages");
+    assert.equal(init.method, "POST");
+    writes.push(JSON.parse(init.body).properties.Agent);
+    return Response.json({});
+  });
+  assert.ok(AGENTS.includes("Linus"));
+  assert.ok(!AGENTS.includes("Emmy"));
+  await createCard({ title: "New Linus card", agent: "Linus" });
+  assert.deepEqual(writes, [{ select: { name: "Linus" } }]);
 });
