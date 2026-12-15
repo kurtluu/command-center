@@ -1,6 +1,6 @@
 import { getAppCards, setAppStatus } from "./apps.ts";
 import { loadConfig } from "./config.ts";
-import { createPage, getPage, hasNotion, type NotionPage, queryDataSource, read, updatePage, write } from "./notion.ts";
+import { createPage, getPage, hasNotion, type NotionPage, queryDataSource, read, trashPage, updatePage, write } from "./notion.ts";
 import { sampleBoard } from "./board-sample.ts";
 import { isRunning } from "./run-state.ts";
 import type { AppConfig } from "./types.ts";
@@ -142,6 +142,19 @@ export async function editCard(id: string, input: CardEdits): Promise<void> {
   if (agent !== undefined) props[P.agent] = write.select(agent);
   if (request !== undefined && request.trim() !== read.text(page, P.request)) props[P.request] = write.text(request);
   if (Object.keys(props).length) await updatePage(page.id, props);
+}
+
+export async function deleteCard(id: string): Promise<void> {
+  if (id.startsWith("app:")) throw new Error("Only task or agent cards can be deleted");
+  if (isRunning(id)) throw new Error("Wait for the run to finish before deleting this card");
+  if (!hasNotion()) return sampleBoard.remove(id);
+
+  const tasks = loadConfig().board?.notion.tasks;
+  if (!tasks) throw new Error("No tasks data source configured");
+  const page = await getPage(id);
+  if (page.parent.data_source_id?.replaceAll("-", "") !== tasks.replaceAll("-", "")) throw new Error("Not a board task");
+  if (isRunning(page.id)) throw new Error("Wait for the run to finish before deleting this card");
+  await trashPage(page.id);
 }
 
 /** Used by the agent runner: status + result text on an agent card. */

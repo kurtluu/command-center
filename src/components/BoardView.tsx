@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AGENTS, APP_STATUSES, type Board, type Card, type CardEdits, type Column, type NewCard, type Project } from "@/lib/board-shared";
 import { ago, useTheme, useUrlParam, ViewSwitch } from "./shell";
 
@@ -52,11 +52,13 @@ export default function BoardView() {
   const setFilter = (x: Filter) => setF(filterKey(x));
   const [open, setOpen] = useState<string | null>(null);
   const [editor, setEditor] = useState<"new" | Card | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<Card | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [overCol, setOverCol] = useState<Column | null>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (pendingDelete) return;
       const tag = (e.target as HTMLElement).tagName;
       if (["INPUT", "TEXTAREA", "SELECT"].includes(tag) || e.metaKey || e.ctrlKey) return;
       if (e.key === "w") window.location.href = "/";
@@ -66,7 +68,7 @@ export default function BoardView() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [pendingDelete]);
 
   const projects = useMemo(() => new Map((data?.projects ?? []).map(p => [p.id, p])), [data]);
   const areaColor = useMemo(() => new Map((data?.areas ?? []).map(a => [a.name, a.color])), [data]);
@@ -100,6 +102,22 @@ export default function BoardView() {
   };
   const setAppStatus = async (card: Card, status: string) => {
     try { await writeBoard("/api/board/move", { id: card.id, appStatus: status }); } catch (e) { setError((e as Error).message); }
+    load();
+  };
+  const remove = async (id: string) => {
+    setPendingDelete(null);
+    setOpen(null);
+    const card = data.cards.find(c => c.id === id);
+    if (!card) return;
+    setData(board => board && { ...board, cards: board.cards.filter(c => c.id !== id) });
+    try {
+      await writeBoard("/api/board/delete", { id });
+    } catch (e) {
+      setData(board => board && !board.cards.some(c => c.id === id) ? { ...board, cards: [...board.cards, card] } : board);
+      await load();
+      setError((e as Error).message);
+      return;
+    }
     load();
   };
   const run = async (card: Card) => {
@@ -153,6 +171,8 @@ export default function BoardView() {
         onCreate={async c => { await writeBoard("/api/board", c); setEditor(null); load(); }}
         onEdit={async (id, edits) => { await writeBoard("/api/board", { id, ...edits }, "PATCH"); setEditor(null); load(); }} />}
 
+      {pendingDelete && <DeleteConfirmation card={pendingDelete} onCancel={() => setPendingDelete(null)} onConfirm={() => remove(pendingDelete.id)} />}
+
       <div className="board">
         {data.columns.map(col => {
           const cards = visible.filter(c => c.column === col.id).sort((a, b) => a.sort - b.sort);
@@ -173,7 +193,7 @@ export default function BoardView() {
                     open={open === c.id} onToggle={() => setOpen(o => (o === c.id ? null : c.id))}
                     onDragStart={() => setDragId(c.id)} onDragEnd={() => { setDragId(null); setOverCol(null); }}
                     onMove={col => move(c, col)} onAppStatus={s => setAppStatus(c, s)} onRun={() => run(c)} onEdit={() => setEditor(c)}
-                    columns={data.columns} />
+                    onDelete={() => setPendingDelete(c)} columns={data.columns} />
                 ))}
                 {cards.length === 0 && <div className="col-empty">{dragId ? "Drop here" : "Nothing here"}</div>}
               </div>
@@ -194,9 +214,9 @@ function Chip({ on, onClick, label, n, color, small }: { on: boolean; onClick: (
   );
 }
 
-function CardView({ card: c, color, project, open, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, columns }: {
+function CardView({ card: c, color, project, open, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onDelete, columns }: {
   card: Card; color: string; project?: Project; open: boolean; onToggle: () => void; onDragStart: () => void; onDragEnd: () => void;
-  onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: () => void; onEdit: () => void; columns: Board["columns"];
+  onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: () => void; onEdit: () => void; onDelete: () => void; columns: Board["columns"];
 }) {
   const [result, setResult] = useState<string | null>(null);
   const draggable = c.source !== "app";
@@ -246,10 +266,40 @@ function CardView({ card: c, color, project, open, onToggle, onDragStart, onDrag
               </label>
             )}
             {c.url && c.url !== "#" && <a className="ghost-link" href={c.url} target="_blank" rel="noreferrer">Open in Notion ↗</a>}
+            {c.source !== "app" && <button className="ghost danger" disabled={running} onClick={onDelete}>Delete</button>}
           </div>
         </div>
       )}
     </article>
+  );
+}
+
+function DeleteConfirmation({ card, onCancel, onConfirm }: { card: Card; onCancel: () => void; onConfirm: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
+
+  return (
+    <dialog ref={dialog} className="delete-dialog" role="alertdialog" aria-labelledby="delete-title" aria-describedby="delete-card-title"
+      onCancel={e => { e.preventDefault(); e.currentTarget.close(); onCancel(); }}
+      onClick={e => {
+        if (e.target !== e.currentTarget) return;
+        const { left, top, right, bottom } = e.currentTarget.getBoundingClientRect();
+        if (e.clientX < left || e.clientX > right || e.clientY < top || e.clientY > bottom) {
+          e.currentTarget.close();
+          onCancel();
+        }
+      }}>
+      <h2 id="delete-title">Are you sure you want to delete?</h2>
+      <p id="delete-card-title">{card.title}</p>
+      <div className="delete-actions">
+        <button className="ghost" onClick={() => { dialog.current?.close(); onCancel(); }}>No</button>
+        <button className="ghost danger" onClick={() => { dialog.current?.close(); onConfirm(); }}>Yes</button>
+      </div>
+    </dialog>
   );
 }
 
