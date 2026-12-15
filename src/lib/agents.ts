@@ -6,6 +6,7 @@ import { basename, join } from "node:path";
 import { getAgentCard, setAgentState } from "./board.ts";
 import type { Card } from "./board-shared.ts";
 import { loadConfig } from "./config.ts";
+import { EMMY_DISPATCH_CONFIRMATION, newEmmyPrMarker } from "./emmy-pr.ts";
 import { hasNotion } from "./notion.ts";
 import { running } from "./run-state.ts";
 
@@ -94,6 +95,9 @@ async function runEmmy(card: Card): Promise<string> {
     throw new Error("Set EMMY_WEBHOOK_URL to a valid HTTPS URL.");
   }
 
+  const marker = newEmmyPrMarker(card.id);
+  const request = [card.request, `If you open a GitHub pull request for this run, include this exact line in its PR body:\n\n${marker}`]
+    .filter(Boolean).join("\n\n");
   let res: Response;
   try {
     res = await fetch(url, {
@@ -103,7 +107,8 @@ async function runEmmy(card: Card): Promise<string> {
         card_id: card.id,
         title: card.title,
         subtitle: card.subtitle ?? null,
-        request: card.request ?? "",
+        request,
+        pull_request_marker: marker,
         agent: card.agent,
         metadata: {
           notion_url: card.url ?? null,
@@ -120,7 +125,7 @@ async function runEmmy(card: Card): Promise<string> {
   }
   void res.body?.cancel().catch(() => {});
   if (!res.ok) throw new Error(`Emmy webhook returned HTTP ${res.status}. Check the webhook settings in Devin.`);
-  return "Sent to Emmy — results come back via Emmy.";
+  return `${EMMY_DISPATCH_CONFIRMATION}\n${marker}`;
 }
 
 const fakeRun = (card: Card) =>

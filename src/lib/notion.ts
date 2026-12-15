@@ -79,6 +79,7 @@ export const write = {
   select: (name: string | null) => ({ select: name ? { name } : null }),
   status: (name: string) => ({ status: { name } }),
   relation: (ids: string[]) => ({ relation: ids.map(id => ({ id })) }),
+  url: (url: string | null) => ({ url }),
   date: (iso: string | null) => ({ date: iso ? { start: iso } : null }),
   dateRange: (start: string | null, end: string | null, timeZone: string | null) =>
     ({ date: start ? { start, end, time_zone: timeZone } : null }),

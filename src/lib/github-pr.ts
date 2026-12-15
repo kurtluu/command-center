@@ -8,7 +8,7 @@ export function githubPullPath(link: string | null): string | null {
   return `/repos/${owner.toLowerCase()}/${repo.toLowerCase()}/pulls/${number}`;
 }
 
-export async function isGithubPullMerged(path: string, token: string): Promise<boolean> {
+async function github<T>(path: string, token: string): Promise<T> {
   const res = await fetch(`https://api.github.com${path}`, {
     headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}` },
     cache: "no-store",
@@ -19,5 +19,23 @@ export async function isGithubPullMerged(path: string, token: string): Promise<b
     await res.body?.cancel();
     throw new Error(`GitHub HTTP ${res.status}`);
   }
-  return (await res.json() as { merged?: boolean }).merged === true;
+  return res.json() as Promise<T>;
+}
+
+export async function isGithubPullMerged(path: string, token: string): Promise<boolean> {
+  return (await github<{ merged?: boolean }>(path, token)).merged === true;
+}
+
+export async function findGithubPullByMarker(marker: string, owner: string, token: string): Promise<string | null> {
+  const query = new URLSearchParams({ q: `is:pr in:body user:${owner} "${marker.slice("Card: ".length)}"`, per_page: "100" });
+  const result = await github<{
+    incomplete_results: boolean;
+    total_count: number;
+    items: { body: string | null; html_url: string; pull_request?: object }[];
+  }>(`/search/issues?${query}`, token);
+  if (result.incomplete_results || result.total_count > result.items.length) return null;
+  const repoPrefix = `/repos/${owner.toLowerCase()}/`;
+  const matches = result.items.filter(item => item.pull_request && githubPullPath(item.html_url)?.startsWith(repoPrefix)
+    && item.body?.split(/\r?\n/).some(line => line.trim() === marker));
+  return matches.length === 1 ? matches[0].html_url : null;
 }
