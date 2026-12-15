@@ -44,6 +44,8 @@ export type Card = {
   result?: string;
   priority?: Priority;
   due?: string; // YYYY-MM-DD
+  start?: string; // YYYY-MM-DD or YYYY-MM-DDTHH:mm, wall time in the board's time zone
+  end?: string; // same form as start
   sort: number; // lower first within a column
 };
 
@@ -78,6 +80,7 @@ export const AREAS: Area[] = [
 export type NewCard = {
   title: string; area?: string | null; projectId?: string | null; agent?: Card["agent"] | null; request?: string; column?: Column;
   priority?: Priority | null; due?: string | null;
+  start?: string | null; end?: string | null;
 };
 export type CardEdits = Partial<Omit<NewCard, "column">>;
 
@@ -87,10 +90,45 @@ export function isDueDate(s: unknown): s is string {
   return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === s;
 }
 
+/** A schedule point: a real date, optionally with a 24h HH:mm time. */
+export function isScheduleTime(s: unknown): s is string {
+  if (typeof s !== "string") return false;
+  const m = /^(\d{4}-\d{2}-\d{2})(?:T([01]\d|2[0-3]):[0-5]\d)?$/.exec(s);
+  return Boolean(m && isDueDate(m[1]));
+}
+
+/** Why a start/end pair can't be saved, or null when it can. */
+export function scheduleError(start: unknown, end: unknown): string | null {
+  if (start != null && !isScheduleTime(start)) return "Start must be a date, optionally with a time";
+  if (end != null && !isScheduleTime(end)) return "End must be a date, optionally with a time";
+  if (end != null && start == null) return "Give a start before an end";
+  if (typeof start === "string" && typeof end === "string") {
+    if (start.includes("T") !== end.includes("T")) return "Give both start and end a time, or neither";
+    if (end < start) return "End can't be before start";
+  }
+  return null;
+}
+
+const shortDay = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+function clock(hm: string) {
+  const [h, m] = hm.split(":").map(Number);
+  return `${h % 12 || 12}${m ? `:${String(m).padStart(2, "0")}` : ""} ${h < 12 ? "AM" : "PM"}`;
+}
+const point = (s: string) => (s.includes("T") ? `${shortDay(s)} ${clock(s.slice(11, 16))}` : shortDay(s));
+
+/** A card's start and end, e.g. "12/16 9 AM – 11:30 AM", "12/16 – 12/18" or "Starts 12/16 9 AM". */
+export function scheduleLabel(start?: string, end?: string): string | null {
+  if (!start) return null;
+  if (!end || end === start) return end ? point(start) : `Starts ${point(start)}`;
+  if (start.includes("T") && start.slice(0, 10) === end.slice(0, 10)) return `${point(start)} – ${clock(end.slice(11, 16))}`;
+  return `${point(start)} – ${point(end)}`;
+}
+
 const priorityRank = (c: Card) => (c.priority ? PRIORITIES.indexOf(c.priority) : PRIORITIES.length);
-/** This week's order: highest priority first, then the earliest due date, then the most recently changed. */
+/** This week's order: highest priority first, then the earliest due date, then the earliest start, then the most recently changed. */
 export function compareWeekCards(a: Card, b: Card) {
-  return priorityRank(a) - priorityRank(b) || (a.due ?? "9999-12-31").localeCompare(b.due ?? "9999-12-31") || a.sort - b.sort;
+  return priorityRank(a) - priorityRank(b) || (a.due ?? "9999-12-31").localeCompare(b.due ?? "9999-12-31") ||
+    (a.start ?? "9999-12-31").localeCompare(b.start ?? "9999-12-31") || a.sort - b.sort;
 }
 
 /** Today as YYYY-MM-DD in the browser's (or server's) local time. */

@@ -19,7 +19,7 @@ const card = (c: Partial<Card> & Pick<Card, "title" | "column" | "source">): Car
   ({ id: c.source === "app" ? `app:s${++state.n}` : `s${++state.n}`, status: c.status ?? c.column, area: null, projectId: null, sort: state.n, url: "#", ...c });
 
 if (!state.n) state.cards = [
-  card({ source: "task", title: "Mock interview: system design", column: "week", area: "Job Search", priority: "High", due: inDays(2) }),
+  card({ source: "task", title: "Mock interview: system design", column: "week", area: "Job Search", priority: "High", due: inDays(2), start: `${inDays(1)}T10:00`, end: `${inDays(1)}T11:30` }),
   card({ source: "task", ...cardTitle("Read debriefs\nthree companies"), column: "backlog", area: "Job Search" }),
   card({ source: "task", title: "Board tab: drag and drop", column: "doing", area: "Side Projects", projectId: "p-cc" }),
   card({ source: "task", title: "Weather card", column: "done", area: "Side Projects", projectId: "p-cc" }),
@@ -29,7 +29,7 @@ if (!state.n) state.cards = [
   card({ source: "task", title: "Book dentist", column: "backlog", area: "Personal" }),
   card({ source: "task", title: "Return shoes", column: "waiting", area: "Personal" }),
   card({ source: "agent", title: "Research the next interviewer", column: "backlog", area: "Job Search", agent: "Claude Code", request: "Find the interviewer's background and write 5 tailored questions to ask." }),
-  card({ source: "agent", title: "Draft case study outline", column: "week", area: "Portfolio", projectId: "p-pf", priority: "Medium", due: inDays(4), agent: "Antigravity", request: "Outline the Command Center case study with architecture notes and screenshots to capture." }),
+  card({ source: "agent", title: "Draft case study outline", column: "week", area: "Portfolio", projectId: "p-pf", priority: "Medium", due: inDays(4), start: inDays(0), end: inDays(3), agent: "Antigravity", request: "Outline the Command Center case study with architecture notes and screenshots to capture." }),
   card({ source: "agent", title: "Review the case study outline", column: "backlog", area: "Portfolio", projectId: "p-pf", agent: "Emmy", request: "Suggest improvements to the Command Center case study outline." }),
   card({ source: "agent", title: "Summarize this week's Discord ideas", column: "waiting", status: "Needs review", area: "Vault / AI", agent: "Hermes", meta: "Agent finished · review the result", result: "Sample result: 4 ideas, 2 worth building." }),
   card({ source: "app", title: "Acme Voice AI", subtitle: "Solutions Engineer", column: "doing", status: "HM Interview", area: "Job Search", meta: "Next: HM interview · 12/10" }),
@@ -49,10 +49,10 @@ const touch = (id: string, f: (c: Card) => Card) => { state.cards = state.cards.
 sampleBoard.move = async (id: string, column: Column) => touch(id, c => ({ ...c, column, status: column }));
 sampleBoard.setApp = async (id: string, status: string) => touch(id, c => ({ ...c, status, column: appColumn(status, 0) ?? "waiting" }));
 sampleBoard.add = async (c: NewCard & { column: Column }) => {
-  state.cards.push(card({ source: c.agent ? "agent" : "task", ...cardTitle(c.title), column: c.column, area: c.area ?? null, projectId: c.projectId ?? null, agent: c.agent ?? undefined, request: c.request, priority: c.priority ?? undefined, due: c.due ?? undefined }));
+  state.cards.push(card({ source: c.agent ? "agent" : "task", ...cardTitle(c.title), column: c.column, area: c.area ?? null, projectId: c.projectId ?? null, agent: c.agent ?? undefined, request: c.request, priority: c.priority ?? undefined, due: c.due ?? undefined, start: c.start ?? undefined, end: (c.start && c.end) || undefined }));
   state.cards[state.cards.length - 1].sort = -Date.now();
 };
-sampleBoard.edit = async (id: string, { title, area, projectId, agent, request, priority, due }: CardEdits) => {
+sampleBoard.edit = async (id: string, { title, area, projectId, agent, request, priority, due, start, end }: CardEdits) => {
   if (!state.cards.some(c => c.id === id && c.source !== "app")) throw new Error("Not a board task");
   touch(id, c => ({
     ...c,
@@ -63,6 +63,7 @@ sampleBoard.edit = async (id: string, { title, area, projectId, agent, request, 
     ...(request !== undefined ? { request: request || undefined } : {}),
     ...(priority !== undefined ? { priority: priority ?? undefined } : {}),
     ...(due !== undefined ? { due: due || undefined } : {}),
+    ...(start !== undefined ? { start: start || undefined, end: (start && end) || undefined } : {}),
   }));
 };
 sampleBoard.remove = async (id: string) => {

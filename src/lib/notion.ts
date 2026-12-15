@@ -67,6 +67,7 @@ export const read = {
   checkbox: (p: NotionPage, name: string): boolean => Boolean(p.properties[name]?.checkbox),
   url: (p: NotionPage, name: string): string | null => p.properties[name]?.url ?? null,
   date: (p: NotionPage, name: string): string | null => p.properties[name]?.date?.start ?? null,
+  dateRange: (p: NotionPage, name: string): { start: string; end: string | null; time_zone: string | null } | null => p.properties[name]?.date ?? null,
   relation: (p: NotionPage, name: string): string[] => (p.properties[name]?.relation || []).map((r: { id: string }) => r.id),
 };
 
@@ -79,4 +80,6 @@ export const write = {
   status: (name: string) => ({ status: { name } }),
   relation: (ids: string[]) => ({ relation: ids.map(id => ({ id })) }),
   date: (iso: string | null) => ({ date: iso ? { start: iso } : null }),
+  dateRange: (start: string | null, end: string | null, timeZone: string | null) =>
+    ({ date: start ? { start, end, time_zone: timeZone } : null }),
 };

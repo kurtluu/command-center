@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { findBoardCards, type CardScope } from "@/lib/board-search";
-import { AGENTS, APP_STATUSES, compareWeekCards, localDate, PRIORITIES, type Board, type Card, type CardEdits, type Column, type NewCard, type Priority, type Project } from "@/lib/board-shared";
+import { AGENTS, APP_STATUSES, compareWeekCards, localDate, PRIORITIES, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type Priority, type Project } from "@/lib/board-shared";
 import BoardJump from "./BoardJump";
 import searchStyles from "./BoardSearch.module.css";
 import CardActivity from "./CardActivity";
@@ -276,6 +276,7 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
   const draggable = c.source !== "app";
   const running = c.status === "Running";
   const due = dueTag(c);
+  const when = scheduleLabel(c.start, c.end);
   const showResult = async () => {
     const res = await fetch(`/api/board/result?id=${encodeURIComponent(c.id)}`);
     const json = await res.json();
@@ -295,6 +296,7 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
           {c.source === "app" && <span className="ktag app">{c.status}</span>}
           {c.priority && <span className={`ktag prio-${c.priority.toLowerCase()}`} title="Priority">{c.priority}</span>}
           {due && <span className={`ktag due ${due.state}`} title={`Due ${c.due}`}>{due.label}</span>}
+          {when && <span className="ktag when" title={`Start ${c.start?.replace("T", " ")}${c.end ? ` · End ${c.end.replace("T", " ")}` : ""}`}>{when}</span>}
         </div>
         {c.meta && <div className="km">{c.meta}</div>}
       </button>
@@ -373,13 +375,21 @@ function CardForm({ card, projects, areas, area, projectId, agentDefault, onClos
   const [request, setRequest] = useState(card?.request ?? "");
   const [priority, setPriority] = useState<Priority | "">(card?.priority ?? "");
   const [due, setDue] = useState(card?.due ?? "");
+  const [startDate, setStartDate] = useState(card?.start?.slice(0, 10) ?? "");
+  const [startTime, setStartTime] = useState(card?.start?.slice(11, 16) ?? "");
+  const [endDate, setEndDate] = useState(card?.end?.slice(0, 10) ?? "");
+  const [endTime, setEndTime] = useState(card?.end?.slice(11, 16) ?? "");
   const [column, setColumn] = useState<Column>("backlog");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const pickable = projects.filter(x => x.id === p || (x.active && (!a || x.area === a)));
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setErr(null);
+    const at = (d: string, t: string) => (d ? (t ? `${d}T${t}` : d) : null);
+    const start = at(startDate, startTime);
+    const end = at(endDate || (endTime ? startDate : ""), endTime);
     try {
+      if (startTime && !startDate) throw new Error("Give the start a date");
       if (card) {
         const edits: CardEdits = {};
         if (title.trim() !== originalTitle.trim()) edits.title = title;
@@ -389,10 +399,11 @@ function CardForm({ card, projects, areas, area, projectId, agentDefault, onClos
         if (request.trim() !== (card.request ?? "").trim()) edits.request = request;
         if (priority !== (card.priority ?? "")) edits.priority = priority || null;
         if (due !== (card.due ?? "")) edits.due = due || null;
+        if (start !== (card.start ?? null) || end !== (card.end ?? null)) Object.assign(edits, { start, end });
         if (Object.keys(edits).length) await onEdit(card.id, edits);
         else onClose();
       } else {
-        await onCreate({ title, area: a || null, projectId: p || null, agent: agent || null, request: agent ? request : "", column, priority: priority || null, due: due || null });
+        await onCreate({ title, area: a || null, projectId: p || null, agent: agent || null, request: agent ? request : "", column, priority: priority || null, due: due || null, start, end });
       }
     }
     catch (x) { setErr((x as Error).message); setBusy(false); }
@@ -409,6 +420,10 @@ function CardForm({ card, projects, areas, area, projectId, agentDefault, onClos
         <label>Agent <select value={agent} onChange={e => setAgent(AGENTS.find(x => x === e.target.value) ?? "")}><option value="">None (it&apos;s mine)</option>{agent && !AGENTS.includes(agent) && <option>{agent}</option>}{AGENTS.map(x => <option key={x}>{x}</option>)}</select></label>
         <label>Priority <select value={priority} onChange={e => setPriority(PRIORITIES.find(x => x === e.target.value) ?? "")}><option value="">None</option>{PRIORITIES.map(x => <option key={x}>{x}</option>)}</select></label>
         <label>Due <input type="date" value={due} onChange={e => setDue(e.target.value)} /></label>
+        <label>Starts <input type="date" aria-label="Start date" value={startDate} onChange={e => setStartDate(e.target.value)} />
+          <input type="time" aria-label="Start time" value={startTime} onChange={e => setStartTime(e.target.value)} /></label>
+        <label>Ends <input type="date" aria-label="End date" value={endDate} onChange={e => setEndDate(e.target.value)} />
+          <input type="time" aria-label="End time" value={endTime} onChange={e => setEndTime(e.target.value)} /></label>
         {!card && <label>Column <select value={column} onChange={e => setColumn(e.target.value as Column)}><option value="backlog">Backlog</option><option value="week">This week</option><option value="doing">In progress</option></select></label>}
       </div>
       {(agent || card?.request) && <textarea aria-label="Request" placeholder="Details for the agent: what to find or make, and where to save it. It starts only when you press Run." value={request} onChange={e => setRequest(e.target.value)} rows={3} />}
