@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compareWeekCards, isDueDate } from "../src/lib/board-shared.ts";
-import { createCard, editCard, getBoard } from "../src/lib/board.ts";
+import { createCard, editCard, getBoard, setAgentState } from "../src/lib/board.ts";
+import { EMMY_DISPATCH_CONFIRMATION, newEmmyPrMarker } from "../src/lib/emmy-pr.ts";
 
 function useBoardConfig(t, notionToken) {
   const token = process.env.NOTION_TOKEN;
@@ -90,4 +91,98 @@ test("Notion tasks read and write the Priority and Due properties", async t => {
     [{ select: { name: "Medium" } }, { date: { start: "2026-12-20" } }],
     [{ select: null }, { date: null }],
   ]);
+});
+
+test("Notion cards can be created and edited without optional properties", async t => {
+  useBoardConfig(t, "stub-notion-token");
+  const task = {
+    id: "test-task", url: "https://notion.so/test-task", last_edited_time: "2026-12-15T10:00:00.000Z",
+    parent: { data_source_id: "YOUR_TASKS_DATA_SOURCE_ID" },
+    properties: { Name: { title: [{ plain_text: "Old title" }] }, Status: { status: { name: "To-Do's" } } },
+  };
+  const missing = new Set(["Priority", "Due", "Schedule"]);
+  const attempts = [];
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    if (url.endsWith("/query")) {
+      return Response.json({ results: url.includes(task.parent.data_source_id) ? [task] : [], has_more: false });
+    }
+    if (init.method === "GET") {
+      assert.ok(url.endsWith(`/pages/${task.id}`));
+      return Response.json(task);
+    }
+    const { properties } = JSON.parse(init.body);
+    attempts.push(properties);
+    const rejected = Object.keys(properties).filter(name => missing.has(name));
+    if (rejected.length) {
+      return Response.json({ message: rejected.map(name => `${name} is not a property that exists.`).join(" ") }, { status: 400 });
+    }
+    return Response.json(task);
+  });
+  const fields = { priority: "Low", due: "2026-12-19", start: "2026-12-17", end: "2026-12-18", projectId: "project" };
+  await createCard({ title: "New title", area: "Personal", ...fields });
+  assert.deepEqual(attempts.splice(0).map(Object.keys), [
+    ["Name", "Status", "Project", "Linked project", "Priority", "Due", "Schedule"],
+    ["Name", "Status", "Project", "Linked project"],
+  ]);
+
+  const card = (await getBoard()).cards.find(c => c.id === task.id);
+  assert.deepEqual([card.priority, card.due, card.start, card.end, card.projectId], [undefined, undefined, undefined, undefined, null]);
+
+  missing.delete("Due"); // Available now; don't drop it alongside the properties that are still missing.
+  await editCard(task.id, { title: "Edited title", ...fields });
+  assert.deepEqual(attempts.splice(0).map(Object.keys), [
+    ["Name", "Linked project", "Priority", "Due", "Schedule"],
+    ["Name", "Linked project", "Due"],
+  ]);
+
+  await editCard(task.id, { priority: null, start: null, end: null });
+  assert.deepEqual(attempts.splice(0).map(Object.keys), [["Priority", "Schedule"]]);
+});
+
+test("Notion card writes still fail on required properties and other validation errors", async t => {
+  useBoardConfig(t, "stub-notion-token");
+  let message = "Status is not a property that exists. Priority is not a property that exists.";
+  const fetch = t.mock.method(globalThis, "fetch", () => Response.json({ message }, { status: 400 }));
+  await assert.rejects(createCard({ title: "New title", priority: "High" }), /Status is not a property that exists/);
+  assert.equal(fetch.mock.callCount(), 1);
+
+  message = "Priority is not a property that exists. Due is expected to be rich_text.";
+  await assert.rejects(createCard({ title: "New title", priority: "High", due: "2026-12-19" }), /Due is expected to be rich_text/);
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
+test("Notion cards reject writes when an agent property being written is missing", async t => {
+  useBoardConfig(t, "stub-notion-token");
+  const task = {
+    id: "test-agent",
+    parent: { data_source_id: "YOUR_TASKS_DATA_SOURCE_ID" },
+    properties: {
+      Agent: { select: { name: "Emmy" } },
+      Status: { status: { name: "Running" } },
+      "Pull Request": { type: "url", url: "https://github.com/Example/Repo/pull/19" },
+    },
+  };
+  const attempts = [];
+  let missing;
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    if (init.method === "GET") return Response.json(task);
+    const { properties } = JSON.parse(init.body);
+    attempts.push(Object.keys(properties));
+    assert.ok(Object.hasOwn(properties, missing));
+    return Response.json({ message: `${missing} is not a property that exists.` }, { status: 400 });
+  });
+
+  missing = "Agent";
+  await assert.rejects(createCard({ title: "New agent card", agent: "Emmy" }), /Agent is not a property that exists/);
+  assert.deepEqual(attempts.splice(0), [["Name", "Status", "Agent"]]);
+
+  missing = "Request";
+  await assert.rejects(editCard(task.id, { title: "Edited agent card", request: "Instructions" }), /Request is not a property that exists/);
+  assert.deepEqual(attempts.splice(0), [["Name", "Request"]]);
+
+  const result = `${EMMY_DISPATCH_CONFIRMATION}\n${newEmmyPrMarker(task.id)}`;
+  for (missing of ["Result", "Pull Request"]) {
+    await assert.rejects(setAgentState(task.id, "Waiting", result), { message: `Notion 400: ${missing} is not a property that exists.` });
+    assert.deepEqual(attempts.splice(0), [["Status", "Result", "Pull Request"]]);
+  }
 });

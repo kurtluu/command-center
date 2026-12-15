@@ -23,6 +23,7 @@ const STATUS_TO_COLUMN: Record<string, Column> = {
 const COLUMN_TO_STATUS: Record<Column, string> = { backlog: "To-Do's", week: "This week", doing: "In progress", waiting: "Waiting", done: "Done" };
 
 const P = { name: "Name", status: "Status", area: "Project", project: "Linked project", agent: "Agent", request: "Request", result: "Result", completed: "Completed", priority: "Priority", due: "Due", schedule: "Schedule", pullRequest: "Pull Request" };
+const OPTIONAL_CARD_PROPERTIES = [P.priority, P.due, P.schedule];
 
 const INTERRUPTED = "Run interrupted: the Command Center restarted while this was running. Press Run again.";
 const taskStatus = (p: NotionPage) => read.status(p, P.status) || COLUMN_TO_STATUS.backlog;
@@ -297,7 +298,7 @@ export async function createCard(input: NewCard): Promise<void> {
   if (input.priority) props[P.priority] = write.select(input.priority);
   if (input.due) props[P.due] = write.date(input.due);
   if (input.start) props[P.schedule] = writeSchedule(input.start, input.end ?? null, config.timezone);
-  await createPage(config.board!.notion.tasks, props);
+  await createPage(config.board!.notion.tasks, props, OPTIONAL_CARD_PROPERTIES);
 }
 
 export async function editCard(id: string, input: CardEdits): Promise<void> {
@@ -331,7 +332,7 @@ export async function editCard(id: string, input: CardEdits): Promise<void> {
   if (priority !== undefined) props[P.priority] = write.select(priority);
   if (due !== undefined) props[P.due] = write.date(due);
   if (start !== undefined) props[P.schedule] = writeSchedule(start, end ?? null, loadConfig().timezone);
-  if (Object.keys(props).length) await updatePage(page.id, props);
+  await updatePage(page.id, props, OPTIONAL_CARD_PROPERTIES);
 }
 
 export async function deleteCard(id: string): Promise<void> {
