@@ -103,12 +103,18 @@ const g = globalThis as typeof globalThis & { __ccAppIdWrites?: Map<string, Prom
 const appIdWrites = (g.__ccAppIdWrites ??= new Map());
 
 async function initializeAppIds(sheet: AppSheet): Promise<AppRows> {
+  const initial = await readAppRows(sheet);
+  if (initial.apps.every(app => app.id)) return initial;
+  if (initial.idColumn < 0) await ensureGridColumn(sheet, initial.usedColumns);
+
   const current = await readAppRows(sheet);
   const missing = current.apps.filter(app => !app.id);
   if (!missing.length) return current;
 
+  if (current.idColumn < 0 && (initial.idColumn >= 0 || current.usedColumns !== initial.usedColumns)) {
+    throw new Error(`Columns changed in ${sheet.tab}; reload the board to retry`);
+  }
   const column = current.idColumn < 0 ? current.usedColumns : current.idColumn;
-  if (current.idColumn < 0) await ensureGridColumn(sheet, column);
   const target = `${q(sheet.tab)}!${columnLetter(column)}`;
   const assigned = new Set<string>();
   const data = missing.map<AppValueUpdate>(app => {

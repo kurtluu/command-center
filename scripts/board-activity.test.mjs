@@ -106,6 +106,7 @@ test("application activity uses stored IDs through sheet sorts, edits and identi
   let rows = [first, second, third];
   let columnCount = 26;
   let assignments = 0;
+  let readsUntilSort = 0;
   const legacyKey = row => `app:${createHash("sha256").update(JSON.stringify(["test-sheet", "Apps", row[0], row[1], row[4] || ""])).digest("hex")}`;
   recordActivity(legacyKey(first), false, { kind: "comment", text: "Old but attributable" });
   recordActivity(legacyKey(second), false, { kind: "comment", text: "Old and ambiguous" });
@@ -137,7 +138,9 @@ test("application activity uses stored IDs through sheet sorts, edits and identi
       return Response.json({});
     }
     assert.ok(url.endsWith(encodeURIComponent("'Apps'!1:2000")));
-    return Response.json({ values: [header, ...rows].map(row => Array.from(row, cell => cell ?? "")) });
+    const response = Response.json({ values: [header, ...rows].map(row => Array.from(row, cell => cell ?? "")) });
+    if (readsUntilSort > 0 && --readsUntilSort === 0) rows = [rows.at(-1), ...rows.slice(0, -1)];
+    return response;
   });
   const [cards, repeated] = await Promise.all([getAppCards(config), getAppCards(config)]);
   const [firstId, secondId, thirdId] = cards.map(card => card.id);
@@ -162,7 +165,10 @@ test("application activity uses stored IDs through sheet sorts, edits and identi
   assert.equal(assignments, 1, "existing IDs are reused");
   const added = ["New application", "Engineer", "Pending"];
   rows.push(added);
+  const originalIds = [first, second, third].map(row => row[26]);
+  readsUntilSort = 2; // The rows move after initialization reads them, but before it writes.
   await getAppCards(config);
   assert.ok(added[26]);
+  assert.deepEqual([first, second, third].map(row => row[26]), originalIds);
   assert.equal(assignments, 2, "new rows get IDs without replacing existing ones");
 });
