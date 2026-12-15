@@ -5,12 +5,13 @@ export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
 export GIT_TERMINAL_PROMPT=0
 APP_DIR="${APP_DIR:-$HOME/command-center}"
 BRANCH="${BRANCH:-main}"
-LOCK_DIR="${LOCK_DIR:-/tmp/command-center-auto-update.$UID.lock}"
+LOCK_DIR="${LOCK_DIR:-$HOME/.local/state/command-center/auto-update.lock}"
 PLIST_DIR="${PLIST_DIR:-$HOME/Library/LaunchAgents}"
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:4321/api/dashboard}"
 
 fail() { echo "Auto-update: $*" >&2; exit 1; }
 
+mkdir -p -m 700 "$(dirname "$LOCK_DIR")"
 if ! mkdir -m 700 "$LOCK_DIR" 2>/dev/null; then
   [[ -d "$LOCK_DIR" ]] || fail "cannot create lock directory: $LOCK_DIR"
   read -r owner 2>/dev/null < "$LOCK_DIR/pid" || exit 0
