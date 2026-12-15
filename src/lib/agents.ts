@@ -51,10 +51,16 @@ export async function startRun(id: string): Promise<void> {
     const started = Date.now();
     try {
       if (card.agent === "Emmy") {
-        const summary = hasNotion()
-          ? await runEmmy(card)
-          : "Sample run only — connect Notion to send cards to Emmy.";
-        await setAgentState(id, "Waiting", summary);
+        if (!hasNotion()) {
+          await setAgentState(id, "Waiting", "Sample run only — connect Notion to send cards to Emmy.");
+          return;
+        }
+        const summary = await runEmmy(card);
+        try {
+          await setAgentState(id, "Waiting", summary);
+        } catch {
+          console.error("Emmy accepted the card, but Command Center couldn't save the dispatch confirmation.");
+        }
         return;
       }
       // Sample board (no Notion token): pretend, so the page can be tried without running a real agent.

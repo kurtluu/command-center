@@ -40,12 +40,15 @@ test("Emmy dispatch posts the card and leaves delivery or failure in Waiting", a
   // Only Notion is mocked; the webhook request goes over HTTP to the local server.
   const liveFetch = globalThis.fetch;
   const writes = [];
+  let rejectConfirmation = false;
   t.mock.method(globalThis, "fetch", (url, init) => {
     if (!String(url).startsWith("https://api.notion.com/")) return liveFetch(url, init);
     if (init.method === "PATCH") {
       const { properties } = JSON.parse(init.body);
+      const status = properties.Status.status.name;
+      writes.push({ status, result: properties.Result.rich_text[0]?.text.content });
+      if (rejectConfirmation && status === "Waiting") return new Response(secret, { status: 500 });
       Object.assign(card.properties, properties);
-      writes.push({ status: properties.Status.status.name, result: properties.Result.rich_text[0]?.text.content });
       return Response.json(card);
     }
     return Response.json({
@@ -103,4 +106,11 @@ test("Emmy dispatch posts the card and leaves delivery or failure in Waiting", a
   assert.equal(await run("http://example.invalid/secret-webhook"), invalidUrl);
   assert.equal(deliveries.length, 3, "invalid URLs send no request");
   assert.equal(await run(`${base}/disconnect`), "Run failed: Couldn't reach the Emmy webhook. Check EMMY_WEBHOOK_URL and the server's network connection.");
+
+  rejectConfirmation = true;
+  const log = t.mock.method(console, "error", () => {});
+  assert.equal(await run(`${base}/ok`), "Sent to Emmy — results come back via Emmy.");
+  assert.deepEqual(log.mock.calls.map(call => call.arguments), [
+    ["Emmy accepted the card, but Command Center couldn't save the dispatch confirmation."],
+  ]);
 });

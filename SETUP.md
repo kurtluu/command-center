@@ -135,3 +135,4 @@ the **Messages app on the mini**, so that Mac must be signed in to iMessage. Ide
 
 Alerts run only in the production server (`next start`). `next dev` leaves them off unless `ALERTS=on`, and
 `ALERTS=off` turns them off in production too.
+
