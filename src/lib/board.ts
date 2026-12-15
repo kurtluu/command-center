@@ -123,6 +123,28 @@ export async function createProject(input: NewProject): Promise<Project> {
   return projectFrom(page);
 }
 
+export async function deleteProject(id: string): Promise<void> {
+  if (typeof id !== "string" || !id.trim()) throw new Error("No project id");
+  id = id.trim();
+  if (!hasNotion()) return sampleBoard.removeProject(id);
+
+  const { projects, tasks } = loadConfig().board?.notion ?? {};
+  if (!projects) throw new Error("No projects data source configured");
+  if (!tasks) throw new Error("No tasks data source configured");
+  const page = await getPage(id);
+  if (page.parent.data_source_id?.replaceAll("-", "") !== projects.replaceAll("-", "")) throw new Error("Not a board project");
+
+  const projectArea = read.select(page, "Area");
+  const linkedTasks = await queryDataSource(tasks, { property: P.project, relation: { contains: page.id } });
+  for (const task of linkedTasks) {
+    await updatePage(task.id, {
+      [P.project]: write.relation([]),
+      ...(!read.select(task, P.area) && projectArea ? { [P.area]: write.select(projectArea) } : {}),
+    });
+  }
+  await trashPage(page.id);
+}
+
 export async function getBoard(): Promise<Board> {
   const config = loadConfig();
   const b = config.board;
