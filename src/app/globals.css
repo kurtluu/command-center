@@ -261,6 +261,24 @@ button.ghost.kicon { display: inline-grid; place-items: center; width: 32px; hei
 .kactivity-list summary { cursor: pointer; margin-top: 4px; }
 .kcomment { display: grid; justify-items: start; gap: 6px; }
 .kcomment textarea { box-sizing: border-box; width: 100%; resize: vertical; font: inherit; color: var(--ink); background: var(--glass-2); border: 1px solid var(--border); border-radius: 8px; padding: 6px; }
+.kimages { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 8px; }
+.kimages h4 { margin: 0 0 6px; font-size: inherit; }
+.kimage-drop { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px; border: 1px dashed var(--axis); border-radius: 8px; color: var(--ink-2); font-size: 11px; }
+.kimage-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; list-style: none; margin: 0 0 6px; padding: 0; }
+.newcard .kimage-grid { grid-template-columns: repeat(auto-fill, 72px); }
+.kimage-grid li { position: relative; min-width: 0; }
+.kimage-thumb { display: grid; place-items: center; width: 100%; aspect-ratio: 1; border: 1px solid var(--border); border-radius: 8px; background: var(--card-2); color: var(--ink-2); padding: 0; overflow: hidden; }
+button.kimage-thumb { cursor: zoom-in; }
+.kimage-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.kimage-unavailable { padding: 4px; font-size: 11px; text-align: center; }
+button.ghost.kimage-remove { position: absolute; top: 3px; right: 3px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; font-size: 16px; background: var(--card); }
+.kimage-status, .kimage-error { margin: 4px 0; overflow-wrap: anywhere; }
+.kimage-status { color: var(--ink-2); }
+.kimage-error { color: color-mix(in srgb, var(--critical) 75%, var(--ink)); }
+.kimage-dialog { max-width: calc(100% - 24px); max-height: calc(100% - 24px); color: var(--ink); background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+.kimage-dialog::backdrop { background: rgba(0,0,0,.72); }
+.kimage-dialog-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; overflow-wrap: anywhere; }
+.kimage-dialog img { display: block; max-width: 100%; max-height: 78vh; object-fit: contain; margin: auto; }
 button.ghost.danger { color: color-mix(in srgb, var(--critical) 75%, var(--ink)); border-color: color-mix(in srgb, var(--critical) 55%, var(--border)); }
 button.ghost.danger:hover:not(:disabled) { color: var(--ink); background: color-mix(in srgb, var(--critical) 28%, var(--card)); }
 .delete-dialog { width: min(100% - 32px, 380px); color: var(--ink); background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 20px; box-shadow: 0 12px 44px rgba(0,0,0,.4); }
@@ -274,6 +292,7 @@ button.ghost.danger:hover:not(:disabled) { color: var(--ink); background: color-
 a.ghost-link { font-size: 12px; color: var(--ink-2); text-decoration: none; }
 a.ghost-link:hover { color: var(--ink); }
 .newcard { margin-bottom: 14px; display: flex; flex-direction: column; gap: 10px; }
+.nc-fields { display: contents; }
 .newcard input.nc-title, .newcard textarea { font: inherit; color: var(--ink); background: var(--glass-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
 .newcard input.nc-title { font-size: 15px; }
 .nc-row { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--ink-2); }
@@ -306,4 +325,3 @@ a.ghost-link:hover { color: var(--ink); }
 .wake-grid .baseline { background: color-mix(in srgb, var(--ink-3) 35%, transparent); }
 .wake-grid .pending { outline: 1.5px dashed var(--ink-3); outline-offset: -1.5px; background: transparent; }
 .wake-foot { font-size: 11px; color: var(--ink-3); margin-top: 6px; }
-

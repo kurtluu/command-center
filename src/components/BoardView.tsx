@@ -1,10 +1,11 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { findBoardCards, type CardScope } from "@/lib/board-search";
-import { AGENTS, APP_STATUSES, compareWeekCards, localDate, PRIORITIES, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
+import { AGENTS, APP_STATUSES, compareWeekCards, imageFileError, localDate, PRIORITIES, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
 import BoardJump from "./BoardJump";
 import searchStyles from "./BoardSearch.module.css";
 import CardActivity from "./CardActivity";
+import CardImages, { ImagePicker, ImagePreview, pastedImages, uploadCardImage } from "./CardImages";
 import { ago, useTheme, useUrlParam, ViewSwitch } from "./shell";
 
 // One Kanban for Notion tasks, applications and agent cards. Filters: an area, a project, Agents or Applications.
@@ -52,7 +53,7 @@ function useBoard() {
   return { data, setData, error, setError, load };
 }
 
-async function writeBoard(url: string, body: unknown, method = "POST") {
+async function writeBoard<T = unknown>(url: string, body: unknown, method = "POST"): Promise<T> {
   const res = await fetch(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(json.error || res.statusText);
@@ -243,7 +244,11 @@ export default function BoardView() {
       {editor && <CardForm key={editor === "new" ? "new" : editor.id} card={editor === "new" ? undefined : editor}
         projects={data.projects} areas={data.areas.map(a => a.name)} area={filterArea} projectId={filterProject} draftProjectId={draftProjectId}
         agentDefault={filter.kind === "agents"} onClose={closeEditor}
-        onCreate={async c => { await writeBoard("/api/board", c); closeEditor(); load(); }}
+        onCreate={async c => {
+          const { id } = await writeBoard<{ ok: true; id: string }>("/api/board", c);
+          void load();
+          return id;
+        }}
         onEdit={async (id, edits) => { await writeBoard("/api/board", { id, ...edits }, "PATCH"); closeEditor(); load(); }} />}
 
       {pendingDelete && <DeleteConfirmation card={pendingDelete} onCancel={() => setPendingDelete(null)} onConfirm={() => remove(pendingDelete.id)} />}
@@ -269,7 +274,8 @@ export default function BoardView() {
                     onToggle={() => { setJumpTarget(null); setOpen(o => (o === c.id ? null : c.id)); }}
                     onDragStart={() => setDragId(c.id)} onDragEnd={() => { setDragId(null); setOverCol(null); }}
                     onMove={col => move(c, col)} onAppStatus={s => setAppStatus(c, s)} onRun={() => run(c)} onEdit={() => setEditor(c)}
-                    onDelete={() => setPendingDelete(c)} columns={data.columns} fetchedAt={data.fetchedAt} />
+                    onDelete={() => setPendingDelete(c)} columns={data.columns} fetchedAt={data.fetchedAt}
+                    pasteEnabled={!editor && !addingProject && !jumpOpen && !pendingDelete} />
                 ))}
                 {cards.length === 0 && <div className="col-empty">{dragId ? "Drop here" : "Nothing here"}</div>}
               </div>
@@ -290,9 +296,9 @@ function Chip({ on, onClick, label, n, color, small }: { on: boolean; onClick: (
   );
 }
 
-function CardView({ card: c, color, project, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onDelete, columns, fetchedAt }: {
+function CardView({ card: c, color, project, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onDelete, columns, fetchedAt, pasteEnabled }: {
   card: Card; color: string; project?: Project; open: boolean; highlight: boolean; onToggle: () => void; onDragStart: () => void; onDragEnd: () => void;
-  onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: () => void; onEdit: () => void; onDelete: () => void; columns: Board["columns"]; fetchedAt: number;
+  onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: () => void; onEdit: () => void; onDelete: () => void; columns: Board["columns"]; fetchedAt: number; pasteEnabled: boolean;
 }) {
   const [result, setResult] = useState<string | null>(null);
   const draggable = c.source !== "app";
@@ -361,6 +367,7 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
               </button>
             )}
           </div>
+          {c.source !== "app" && <CardImages id={c.id} pasteEnabled={pasteEnabled} />}
           <CardActivity id={c.id} fetchedAt={fetchedAt} />
         </div>
       )}
@@ -426,7 +433,7 @@ function DeleteConfirmation({ card, onCancel, onConfirm }: { card: Card; onCance
 
 function CardForm({ card, projects, areas, area, projectId, draftProjectId, agentDefault, onClose, onCreate, onEdit }: {
   card?: Card; projects: Project[]; areas: string[]; area: string | null; projectId: string | null; draftProjectId: string | null; agentDefault: boolean;
-  onClose: () => void; onCreate: (c: NewCard) => Promise<void>; onEdit: (id: string, edits: CardEdits) => Promise<void>;
+  onClose: () => void; onCreate: (c: NewCard) => Promise<string>; onEdit: (id: string, edits: CardEdits) => Promise<void>;
 }) {
   const originalTitle = card?.fullTitle ?? card?.title ?? "";
   const [title, setTitle] = useState(originalTitle);
@@ -443,9 +450,40 @@ function CardForm({ card, projects, areas, area, projectId, draftProjectId, agen
   const [column, setColumn] = useState<Column>("backlog");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [imageError, setImageError] = useState("");
+  const [createdId, setCreatedId] = useState<string>();
+  const [draftImages, setDraftImages] = useState<{ file: File; url: string }[]>([]);
+  const previewUrls = useRef(new Set<string>());
   const pickable = projects.filter(x => x.id === p || (x.active && (x.id === draftProjectId || !a || x.area === a)));
+
+  useEffect(() => {
+    const urls = previewUrls.current;
+    return () => { urls.forEach(url => URL.revokeObjectURL(url)); urls.clear(); };
+  }, []);
+
+  const addImages = (files: File[]) => {
+    if (!files.length) return;
+    const errors: string[] = [];
+    const drafts = files.flatMap(file => {
+      const error = imageFileError(file.size, file.type);
+      if (error) { errors.push(`${file.name}: ${error}`); return []; }
+      const url = URL.createObjectURL(file);
+      previewUrls.current.add(url);
+      return [{ file, url }];
+    });
+    setDraftImages(current => [...current, ...drafts]);
+    setImageError(errors.join("; "));
+  };
+  const removeImage = (url: string) => {
+    URL.revokeObjectURL(url);
+    previewUrls.current.delete(url);
+    setDraftImages(current => current.filter(image => image.url !== url));
+  };
+
   const submit = async (e: React.FormEvent) => {
-    e.preventDefault(); setBusy(true); setErr(null);
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true); setErr(null);
     const at = (d: string, t: string) => (d ? (t ? `${d}T${t}` : d) : null);
     const start = at(startDate, startTime);
     const end = at(endDate || (endTime ? startDate : ""), endTime);
@@ -465,14 +503,33 @@ function CardForm({ card, projects, areas, area, projectId, draftProjectId, agen
         if (Object.keys(edits).length) await onEdit(card.id, edits);
         else onClose();
       } else {
-        await onCreate({ title, area: a || null, projectId: p || null, agent: agent || null, request: agent ? request : "", column, priority: priority || null, due: due || null, start, end });
+        const id = createdId ?? await onCreate({ title, area: a || null, projectId: p || null, agent: agent || null, request: agent ? request : "", column, priority: priority || null, due: due || null, start, end });
+        setCreatedId(id);
+        const errors: string[] = [];
+        for (const { file, url } of draftImages) {
+          try {
+            await uploadCardImage(id, file);
+            removeImage(url);
+          } catch (err) {
+            errors.push(`${file.name}: ${(err as Error).message}`);
+          }
+        }
+        if (errors.length) throw new Error(`Card created, but some images could not be attached. ${errors.join("; ")}`);
+        onClose();
       }
     }
     catch (x) { setErr((x as Error).message); setBusy(false); }
   };
   return (
-    <form className="card newcard" onSubmit={submit} aria-label={card ? "Edit card" : "New card"}>
+    <form className="card newcard" onSubmit={submit} aria-label={card ? "Edit card" : "New card"} onPaste={event => {
+      if (card || busy) return;
+      const files = pastedImages(event);
+      if (!files.length) return;
+      event.preventDefault();
+      addImages(files);
+    }}>
       {card && <strong>Edit card</strong>}
+      <fieldset className="nc-fields" disabled={!!createdId}>
       {card?.fullTitle
         ? <textarea autoFocus className="nc-title" aria-label="Title" value={title} onChange={e => setTitle(e.target.value)} rows={2} />
         : <input autoFocus className="nc-title" aria-label="Title" placeholder={agent ? "What should the agent do? (short title)" : card ? "Card title" : "New card"} value={title} onChange={e => setTitle(e.target.value)} />}
@@ -489,10 +546,24 @@ function CardForm({ card, projects, areas, area, projectId, draftProjectId, agen
         {!card && <label>Column <select value={column} onChange={e => setColumn(e.target.value as Column)}><option value="backlog">Backlog</option><option value="week">This week</option><option value="doing">In progress</option></select></label>}
       </div>
       {(agent || card?.request) && <textarea aria-label="Request" placeholder="Details for the agent: what to find or make, and where to save it. It starts only when you press Run." value={request} onChange={e => setRequest(e.target.value)} rows={3} />}
+      </fieldset>
+      {!card && <section className="kimages" aria-label="Images">
+        <h4>Images</h4>
+        {!!draftImages.length && <ul className="kimage-grid">
+          {draftImages.map(({ file, url }) => <li key={url}>
+            <div className="kimage-thumb" title={file.name}><ImagePreview src={url} name={file.name} /></div>
+            <button type="button" className="ghost danger kimage-remove" disabled={busy} onClick={() => removeImage(url)} aria-label={`Remove ${file.name}`} title="Remove image">×</button>
+          </li>)}
+        </ul>}
+        <ImagePicker disabled={busy} onFiles={addImages} />
+        {imageError && <p className="kimage-error" role="alert">{imageError}</p>}
+      </section>}
       {err && <div className="sub" role="alert" style={{ color: "var(--critical)" }}>{err}</div>}
       <div className="nc-actions">
-        <button className="primary" disabled={busy || !title.trim()}>{card ? (busy ? "Saving…" : "Save changes") : (busy ? "Adding…" : "Add card")}</button>
-        <button type="button" className="ghost" disabled={busy} onClick={onClose}>Cancel</button>
+        <button className="primary" disabled={busy || !title.trim() || (!!createdId && !draftImages.length)}>
+          {card ? (busy ? "Saving…" : "Save changes") : createdId ? (busy ? "Attaching…" : "Attach remaining images") : (busy ? "Adding…" : "Add card")}
+        </button>
+        <button type="button" className="ghost" disabled={busy} onClick={onClose}>{createdId ? "Done" : "Cancel"}</button>
       </div>
     </form>
   );
