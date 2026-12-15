@@ -1,10 +1,11 @@
 import { getAppCards, setAppStatus } from "./apps.ts";
 import { loadConfig } from "./config.ts";
+import { readActivity, recordActivity, recordTransition } from "./board-activity.ts";
 import { createPage, getPage, hasNotion, type NotionPage, queryDataSource, read, trashPage, updatePage, write } from "./notion.ts";
 import { sampleBoard } from "./board-sample.ts";
 import { isRunning } from "./run-state.ts";
 import type { AppConfig } from "./types.ts";
-import { AGENTS, AREAS, cardTitle, COLUMNS, NOTION_HEX, type Board, type Card, type CardEdits, type Column, type NewCard, type Project } from "./board-shared.ts";
+import { AGENTS, AREAS, cardTitle, COLUMNS, COMMENT_LIMIT, NOTION_HEX, type Board, type Card, type CardEdits, type Column, type NewCard, type Project } from "./board-shared.ts";
 
 // One Kanban for Notion tasks, Apps-sheet applications and agent cards. Each source stays its own source of
 // truth: this module maps its statuses onto the shared columns, and maps a move back to a status.
@@ -21,9 +22,22 @@ const COLUMN_TO_STATUS: Record<Column, string> = { backlog: "To-Do's", week: "Th
 const P = { name: "Name", status: "Status", area: "Project", project: "Linked project", agent: "Agent", request: "Request", result: "Result", completed: "Completed" };
 
 const INTERRUPTED = "Run interrupted: the Command Center restarted while this was running. Press Run again.";
+const taskStatus = (p: NotionPage) => read.status(p, P.status) || COLUMN_TO_STATUS.backlog;
+const taskActivityKey = (id: string) => id.replaceAll("-", "").toLowerCase();
+const sampleStatus = (card: Card) => card.status === card.column ? COLUMN_TO_STATUS[card.column] : card.status;
+
+const g = globalThis as typeof globalThis & { __ccStatusWrites?: Map<string, Promise<void>> };
+const statusWrites = (g.__ccStatusWrites ??= new Map());
+
+async function writeStatusInOrder(id: string, writeStatus: () => Promise<void>) {
+  const write = (statusWrites.get(id) ?? Promise.resolve()).catch(() => {}).then(writeStatus);
+  statusWrites.set(id, write);
+  try { await write; }
+  finally { if (statusWrites.get(id) === write) statusWrites.delete(id); }
+}
 
 function taskCard(p: NotionPage, projects: Map<string, Project>): Card {
-  let status = read.status(p, P.status) || "To-Do's";
+  let status = taskStatus(p);
   // "Running" in Notion but not running in this process: a restart killed the run. Show it as Waiting
   // (getBoard writes that back to Notion) instead of leaving it on Running forever.
   const interrupted = status === "Running" && !isRunning(p.id);
@@ -70,11 +84,15 @@ export async function getBoard(): Promise<Board> {
   const projects = projectPages.map(projectFrom);
   const byId = new Map(projects.map(p => [p.id, p]));
   const cards = taskPages.map(p => taskCard(p, byId));
-  for (const p of taskPages) {
-    if (read.status(p, P.status) === "Running" && !isRunning(p.id)) {
-      updatePage(p.id, { [P.status]: write.status("Waiting"), [P.result]: write.text(INTERRUPTED) }).catch(() => {});
-    }
-  }
+  await Promise.all(taskPages.filter(p => taskStatus(p) === "Running" && !isRunning(p.id)).map(p =>
+    writeStatusInOrder(taskActivityKey(p.id), async () => {
+      const page = await getPage(p.id);
+      if (taskStatus(page) === "Running" && !isRunning(p.id)) {
+        await updatePage(p.id, { [P.status]: write.status("Waiting"), [P.result]: write.text(INTERRUPTED) });
+        recordTransition(taskActivityKey(p.id), false, "Running", "Waiting", { text: INTERRUPTED });
+      }
+    }).catch(() => {})
+  ));
 
   const warnings: string[] = [];
   try { cards.push(...(await getAppCards(config))); }
@@ -86,18 +104,84 @@ export async function getBoard(): Promise<Board> {
 /** Moves a card to a column (tasks, agent cards) or sets an application's status. */
 export async function moveCard(id: string, column: Column | null, appStatus?: string): Promise<void> {
   const config = loadConfig();
+  const sample = !hasNotion();
   if (id.startsWith("app:")) {
-    if (!appStatus) throw new Error("Pick a status for an application");
-    if (!hasNotion()) return sampleBoard.setApp(id, appStatus);
-    return setAppStatus(config, Number(id.slice(4)), appStatus);
+    if (typeof appStatus !== "string" || !(appStatus = appStatus.trim())) throw new Error("Pick a status for an application");
+    const status = appStatus;
+    return writeStatusInOrder(id, async () => {
+      if (sample) {
+        const card = findSampleCard(id);
+        if (card.status === status) return;
+        await sampleBoard.setApp(id, status);
+        recordTransition(id, true, card.status, status);
+      } else {
+        const card = await findAppCard(id, config);
+        if (card.status === status) return;
+        await setAppStatus(config, Number(id.slice(4)), status);
+        recordTransition(card.activityKey, false, card.status, status);
+      }
+    });
   }
   if (!column) throw new Error("No column");
-  if (!hasNotion()) return sampleBoard.move(id, column);
   const status = COLUMN_TO_STATUS[column];
-  await updatePage(id, {
-    [P.status]: write.status(status),
-    ...(column === "done" ? { [P.completed]: write.date(new Date().toISOString().slice(0, 10)) } : {}),
+  const key = sample ? id : taskActivityKey(id);
+  await writeStatusInOrder(key, async () => {
+    if (sample) {
+      const from = sampleStatus(findSampleCard(id));
+      if (from === status) return;
+      await sampleBoard.move(id, column);
+      recordTransition(key, true, from, status);
+    } else {
+      const page = await getBoardTask(id);
+      const from = taskStatus(page);
+      if (from === status) return;
+      await updatePage(page.id, {
+        [P.status]: write.status(status),
+        ...(column === "done" ? { [P.completed]: write.date(new Date().toISOString().slice(0, 10)) } : {}),
+      });
+      recordTransition(key, false, from, status);
+    }
   });
+}
+
+function findSampleCard(id: string) {
+  const card = sampleBoard().cards.find(c => c.id === id);
+  if (!card) throw new Error("No board card found");
+  return card;
+}
+
+async function findAppCard(id: string, config = loadConfig()) {
+  const card = (await getAppCards(config)).find(c => c.id === id);
+  if (!card) throw new Error("No application card found");
+  return card;
+}
+
+async function getBoardTask(id: string) {
+  const tasks = loadConfig().board?.notion.tasks;
+  if (!tasks) throw new Error("No tasks data source configured");
+  const page = await getPage(id);
+  if (page.parent.data_source_id?.replaceAll("-", "") !== tasks.replaceAll("-", "")) throw new Error("Not a board task");
+  return page;
+}
+
+async function activityTarget(id: string) {
+  if (typeof id !== "string" || !id.trim()) throw new Error("No card id");
+  if (!hasNotion()) return { key: findSampleCard(id).id, sample: true };
+  const key = id.startsWith("app:") ? (await findAppCard(id)).activityKey : taskActivityKey((await getBoardTask(id)).id);
+  return { key, sample: false };
+}
+
+export async function getCardActivity(id: string) {
+  const { key, sample } = await activityTarget(id);
+  return readActivity(key, sample);
+}
+
+export async function addCardComment(id: string, text: string) {
+  if (typeof text !== "string" || !(text = text.trim())) throw new Error("Write a comment first");
+  if (text.length > COMMENT_LIMIT) throw new Error(`Comments can be at most ${COMMENT_LIMIT} characters`);
+  const { key, sample } = await activityTarget(id);
+  recordActivity(key, sample, { kind: "comment", text });
+  return readActivity(key, sample);
 }
 
 
@@ -158,9 +242,21 @@ export async function deleteCard(id: string): Promise<void> {
 }
 
 /** Used by the agent runner: status + result text on an agent card. */
-export async function setAgentState(id: string, status: "Running" | "Needs review" | "Waiting", result?: string): Promise<void> {
-  if (!hasNotion()) return sampleBoard.agent(id, status, result);
-  await updatePage(id, { [P.status]: write.status(status), ...(result !== undefined ? { [P.result]: write.text(result) } : {}) });
+export async function setAgentState(id: string, status: "Running" | "Needs review" | "Waiting", result?: string, saved?: { text: string; file?: string }): Promise<void> {
+  const sample = !hasNotion();
+  const key = sample ? id : taskActivityKey(id);
+  await writeStatusInOrder(key, async () => {
+    let from: string;
+    if (sample) {
+      from = sampleStatus(findSampleCard(id));
+      await sampleBoard.agent(id, status, result);
+    } else {
+      const page = await getPage(id);
+      from = taskStatus(page);
+      await updatePage(id, { [P.status]: write.status(status), ...(result !== undefined ? { [P.result]: write.text(result) } : {}) });
+    }
+    recordTransition(key, sample, from, status, saved ?? (result ? { text: result } : undefined));
+  });
 }
 
 /** One agent card, for the runner. */

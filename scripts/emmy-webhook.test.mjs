@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { startRun, isRunning } from "../src/lib/agents.ts";
@@ -51,18 +54,22 @@ test("Emmy dispatch posts the card and leaves delivery or failure in Waiting", a
       Object.assign(card.properties, properties);
       return Response.json(card);
     }
+    if (url.endsWith(`/pages/${card.id}`)) return Response.json(card);
     return Response.json({
       results: url.includes("YOUR_TASKS_DATA_SOURCE_ID") ? [card] : [],
       has_more: false,
     });
   });
-  const vars = ["COMMAND_CENTER_CONFIG", "GOOGLE_TOKEN_PATH", "NOTION_TOKEN", "EMMY_WEBHOOK_URL", "EMMY_WEBHOOK_SECRET"];
+  const vars = ["COMMAND_CENTER_CONFIG", "GOOGLE_TOKEN_PATH", "NOTION_TOKEN", "EMMY_WEBHOOK_URL", "EMMY_WEBHOOK_SECRET", "COMMAND_CENTER_ACTIVITY_DIR"];
   const saved = vars.map(key => process.env[key]);
   t.after(() => vars.forEach((key, i) => {
     if (saved[i] === undefined) delete process.env[key];
     else process.env[key] = saved[i];
   }));
   process.env.COMMAND_CENTER_CONFIG = "config/command-center.example.json";
+  const activity = mkdtempSync(join(tmpdir(), "emmy-activity-"));
+  process.env.COMMAND_CENTER_ACTIVITY_DIR = activity;
+  t.after(() => rmSync(activity, { recursive: true, force: true }));
   delete process.env.GOOGLE_TOKEN_PATH;
   process.env.NOTION_TOKEN = "stub-notion-token";
   process.env.EMMY_WEBHOOK_SECRET = secret;
