@@ -35,7 +35,7 @@ if (!state.n) state.cards = [
   card({ source: "app", title: "Sample Corp", subtitle: "Sales Engineer", column: "done", status: "Rejected", area: "Job Search", meta: "Applied 11/18" }),
 ];
 
-function sampleBoard(): Board {
+function sampleBoard(): Omit<Board, "weekLabel"> {
   const visibleCards = state.cards.map(c => ({ ...c, area: c.area ?? projects.find(p => p.id === c.projectId)?.area ?? null }));
   return { source: "sample", columns: COLUMNS, areas: AREAS, projects, cards: visibleCards, warnings: [], fetchedAt: Date.now() };
 }

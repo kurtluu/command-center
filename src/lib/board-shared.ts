@@ -48,6 +48,7 @@ export type Area = { name: string; color: string };
 export type Board = {
   source: "notion" | "sample";
   columns: typeof COLUMNS;
+  weekLabel: string;
   areas: Area[];
   projects: Project[];
   cards: Card[];

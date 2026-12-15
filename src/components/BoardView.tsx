@@ -188,7 +188,7 @@ export default function BoardView() {
                 setDragId(null);
                 if (card) move(card, col.id);
               }}>
-              <h3>{col.name} <span>{cards.length}</span></h3>
+              <h3>{col.id === "week" ? `${col.name} · ${data.weekLabel}` : col.name} <span>{cards.length}</span></h3>
               <div className="col-cards">
                 {cards.map(c => (
                   <CardView key={c.id} card={c} color={colorOf(c)} project={c.projectId ? projects.get(c.projectId) : undefined}
