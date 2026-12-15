@@ -114,8 +114,8 @@ It doesn't backfill earlier activity or track edits made directly in Notion or S
 
 The board reuses an `Application ID` column in the Apps sheet, or adds one and fills in missing IDs.
 When sorting a range, include that column so IDs move with their rows. When copying a row for a new
-application, leave the copied ID blank. On first assignment, unambiguous existing activity is moved
-to the new ID; old activity shared by indistinguishable rows is left untouched.
+application, leave the copied ID blank. If a card with an ID has no history, the board can adopt its
+older activity when the old key matches just one current row.
 
 To send an agent card to Emmy, copy the HTTPS webhook URL and secret from the
 [Emmy automation settings](https://app.devin.ai/automations/27aff9b3865b4b4d894e253f00aae74e)

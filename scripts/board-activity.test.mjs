@@ -107,6 +107,7 @@ test("application activity uses stored IDs through sheet sorts, edits and identi
   let columnCount = 26;
   let assignments = 0;
   let readsUntilSort = 0;
+  let failVerification = false;
   const legacyKey = row => `app:${createHash("sha256").update(JSON.stringify(["test-sheet", "Apps", row[0], row[1], row[4] || ""])).digest("hex")}`;
   recordActivity(legacyKey(first), false, { kind: "comment", text: "Old but attributable" });
   recordActivity(legacyKey(second), false, { kind: "comment", text: "Old and ambiguous" });
@@ -130,6 +131,7 @@ test("application activity uses stored IDs through sheet sorts, edits and identi
           const index = Number(range.split("!AA")[1]) - 1;
           (index === 0 ? header : rows[index - 1])[26] = value;
         }
+        if (assignments === 1) failVerification = true;
       } else {
         assert.equal(data[0].range, "'Apps'!C4");
         assert.equal(data[1].range, "'Apps'!D4");
@@ -138,10 +140,15 @@ test("application activity uses stored IDs through sheet sorts, edits and identi
       return Response.json({});
     }
     assert.ok(url.endsWith(encodeURIComponent("'Apps'!1:2000")));
+    if (failVerification) {
+      failVerification = false;
+      return new Response("Verification unavailable", { status: 503 });
+    }
     const response = Response.json({ values: [header, ...rows].map(row => Array.from(row, cell => cell ?? "")) });
     if (readsUntilSort > 0 && --readsUntilSort === 0) rows = [rows.at(-1), ...rows.slice(0, -1)];
     return response;
   });
+  await assert.rejects(getAppCards(config), /Sheets API 503/);
   const [cards, repeated] = await Promise.all([getAppCards(config), getAppCards(config)]);
   const [firstId, secondId, thirdId] = cards.map(card => card.id);
   assert.deepEqual(repeated.map(card => card.id), [firstId, secondId, thirdId]);

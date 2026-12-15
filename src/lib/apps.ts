@@ -116,31 +116,28 @@ async function initializeAppIds(sheet: AppSheet): Promise<AppRows> {
   }
   const column = current.idColumn < 0 ? current.usedColumns : current.idColumn;
   const target = `${q(sheet.tab)}!${columnLetter(column)}`;
-  const assigned = new Set<string>();
-  const data = missing.map<AppValueUpdate>(app => {
-    const id = randomUUID();
-    assigned.add(id);
-    return { range: `${target}${app.row}`, values: [[id]] };
-  });
+  const data = missing.map<AppValueUpdate>(app => ({ range: `${target}${app.row}`, values: [[randomUUID()]] }));
   if (current.idColumn < 0) data.unshift({ range: `${target}1`, values: [[ID_HEADER]] });
   await writeAppValues(sheet, data);
 
   const saved = await readAppRows(sheet);
   if (saved.apps.some(app => !app.id)) throw new Error(`Couldn't save every ${ID_HEADER} in ${sheet.tab}; reload the board to retry`);
+  return saved;
+}
+
+function migrateAppActivity(sheet: AppSheet, apps: AppRows["apps"], onlyId?: string) {
   const legacyKey = (get: (name: string) => string) =>
     `app:${hash([sheet.spreadsheetId, sheet.tab, get("company"), get("role"), get("applied")])}`;
-  const legacyCounts = new Map<string, number>();
-  for (const app of saved.apps) {
-    const key = legacyKey(app.get);
-    legacyCounts.set(key, (legacyCounts.get(key) ?? 0) + 1);
+  const matches = new Map<string, string | null>();
+  for (const { id, get } of apps) {
+    const key = legacyKey(get);
+    matches.set(key, matches.has(key) ? null : id);
   }
-  for (const app of saved.apps) {
-    const key = legacyKey(app.get);
-    if (assigned.has(app.id) && legacyCounts.get(key) === 1) {
-      migrateLegacyActivity(key, appCardId(sheet.base, sheet.tab, app.id));
+  for (const [key, id] of matches) {
+    if (id && (!onlyId || id === onlyId)) {
+      migrateLegacyActivity(key, appCardId(sheet.base, sheet.tab, id));
     }
   }
-  return saved;
 }
 
 async function appRowsWithIds(sheet: AppSheet) {
@@ -158,6 +155,7 @@ export async function getAppCards(config: AppConfig, now = Date.now()): Promise<
   const sheet = appSheet(config);
   if (!sheet) return [];
   const { apps } = await appRowsWithIds(sheet);
+  migrateAppActivity(sheet, apps);
   const closedMs = (config.board?.apps?.closedDays ?? 14) * 86_400_000;
   const cards: Card[] = [];
   for (const { id, get } of apps) {
@@ -187,6 +185,7 @@ async function findApp(config: AppConfig, id: string) {
   const { apps, header } = await readAppRows(sheet);
   const app = apps.find(app => app.id && appCardId(sheet.base, sheet.tab, app.id) === id);
   if (!app) throw new Error("No application card found");
+  migrateAppActivity(sheet, apps, app.id);
   return { sheet, app, header };
 }
 
