@@ -3,6 +3,7 @@ import { loadConfig } from "./config.ts";
 import { createPage, getPage, hasNotion, type NotionPage, queryDataSource, read, trashPage, updatePage, write } from "./notion.ts";
 import { sampleBoard } from "./board-sample.ts";
 import { isRunning } from "./run-state.ts";
+import { weekRangeLabel } from "./time.ts";
 import type { AppConfig } from "./types.ts";
 import { AGENTS, AREAS, cardTitle, COLUMNS, NOTION_HEX, type Board, type Card, type CardEdits, type Column, type NewCard, type Project } from "./board-shared.ts";
 
@@ -54,7 +55,8 @@ export async function getBoard(): Promise<Board> {
   const config = loadConfig();
   const b = config.board;
   if (!b) throw new Error("No board section in config/command-center.json");
-  if (!hasNotion()) return sampleBoard();
+  const weekLabel = weekRangeLabel(Date.now(), config.timezone);
+  if (!hasNotion()) return sampleBoard(weekLabel);
 
   const doneDays = b.doneDays ?? 7;
   const since = new Date(Date.now() - doneDays * 86_400_000).toISOString();
@@ -80,7 +82,7 @@ export async function getBoard(): Promise<Board> {
   try { cards.push(...(await getAppCards(config))); }
   catch (e) { warnings.push(`Applications aren't shown: ${(e as Error).message}.`); }
 
-  return { source: "notion", columns: COLUMNS, areas: AREAS, projects, cards, warnings, fetchedAt: Date.now() };
+  return { source: "notion", columns: COLUMNS, weekLabel, areas: AREAS, projects, cards, warnings, fetchedAt: Date.now() };
 }
 
 /** Moves a card to a column (tasks, agent cards) or sets an application's status. */
