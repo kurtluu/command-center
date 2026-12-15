@@ -13,9 +13,9 @@ async function readResponse<T>(res: Response): Promise<T> {
 export default function CardActivity({ id, fetchedAt }: { id: string; fetchedAt: number }) {
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [postError, setPostError] = useState("");
+  const [writeError, setWriteError] = useState("");
   const [text, setText] = useState("");
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useState<"POST" | "DELETE" | null>(null);
   const pendingLoad = useRef<AbortController>(null);
   useEffect(() => {
     const load = new AbortController();
@@ -34,24 +34,31 @@ export default function CardActivity({ id, fetchedAt }: { id: string; fetchedAt:
     return () => load.abort();
   }, [id, fetchedAt]);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!text.trim() || saving) return;
-    setSaving(true);
-    setPostError("");
+  async function write(method: "POST" | "DELETE", body: { text: string } | { entryId: string }) {
+    setSaving(method);
+    setWriteError("");
     try {
       const next = await readResponse<Entry[]>(await fetch("/api/board/activity", {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, text }),
+        method, headers: { "content-type": "application/json" }, body: JSON.stringify({ id, ...body }),
       }));
       pendingLoad.current?.abort();
       setEntries(next);
       setLoadError("");
-      setText("");
+      if (method === "POST") setText("");
     } catch (e) {
-      setPostError((e as Error).message);
+      setWriteError((e as Error).message);
     } finally {
-      setSaving(false);
+      setSaving(null);
     }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (text.trim() && !saving) void write("POST", { text });
+  }
+
+  function remove(entryId: string) {
+    if (!saving && window.confirm("Delete this comment?")) void write("DELETE", { entryId });
   }
 
   return (
@@ -67,6 +74,9 @@ export default function CardActivity({ id, fetchedAt }: { id: string; fetchedAt:
               <b>{entry.kind === "comment" ? "Comment" : entry.kind === "status" ? "Status changed" : "Agent result"}</b>
               <time dateTime={entry.at}>{dateFormat.format(new Date(entry.at))}</time>
               <p className="kreq">{entry.kind === "status" ? `${entry.from} → ${entry.to}` : entry.text}</p>
+              {entry.kind === "comment" && (
+                <button type="button" className="ghost danger" disabled={saving !== null} onClick={() => remove(entry.id)}>Delete comment</button>
+              )}
               {entry.kind === "result" && entry.file && <ArchivedResult id={id} entryId={entry.id} />}
             </li>
           ))}
@@ -74,9 +84,9 @@ export default function CardActivity({ id, fetchedAt }: { id: string; fetchedAt:
       )}
       <form onSubmit={submit} className="kcomment">
         <textarea aria-label="Comment" placeholder="Write a comment…" rows={2} maxLength={COMMENT_LIMIT} value={text}
-          disabled={saving} onChange={event => setText(event.target.value)} />
-        <button type="submit" className="ghost" disabled={saving || !text.trim()}>{saving ? "Adding…" : "Add comment"}</button>
-        {postError && <p className="kreq" role="alert">{postError}</p>}
+          disabled={saving !== null} onChange={event => setText(event.target.value)} />
+        <button type="submit" className="ghost" disabled={saving !== null || !text.trim()}>{saving === "POST" ? "Adding…" : "Add comment"}</button>
+        {writeError && <p className="kreq" role="alert">{writeError}</p>}
       </form>
     </section>
   );
