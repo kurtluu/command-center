@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { getAgentCard, setAgentState } from "./board.ts";
 import type { Card } from "./board-shared.ts";
 import { loadConfig } from "./config.ts";
@@ -68,13 +69,16 @@ export async function startRun(id: string): Promise<void> {
         : card.agent === "Hermes" ? await runHermes(prompt(card))
         : card.agent === "Antigravity" ? await runAntigravity(prompt(card))
         : await runClaude(prompt(card));
-      const file = hasNotion() ? saveResult(card, text, started) : "(sample run, not saved)";
-      const summary = text.trim().slice(-1500); // the summary is asked for last
-      await setAgentState(id, "Needs review", `${summary}\n\nFull result: ${file}`);
+      const file = hasNotion() ? saveResult(card, text, started) : undefined;
+      const summary = text.trim().slice(-1500) || "Agent completed without output."; // the summary is asked for last
+      await setAgentState(id, "Needs review", `${summary}\n\nFull result: ${file ?? "(sample run, not saved)"}`, { text: summary, file });
     } catch (e) {
-      const msg = (e as Error).message;
-      if (hasNotion() && card.agent !== "Emmy") saveResult(card, `Run failed: ${msg}`, started);
-      await setAgentState(id, "Waiting", `Run failed: ${msg}`).catch(() => {});
+      const text = `Run failed: ${(e as Error).message}`;
+      let file: string | undefined;
+      if (hasNotion() && card.agent !== "Emmy") {
+        try { file = saveResult(card, text, started); } catch { /* Keep the failure in card history regardless. */ }
+      }
+      await setAgentState(id, "Waiting", text, { text, file }).catch(() => {});
     } finally {
       running.delete(id);
     }
@@ -205,7 +209,7 @@ function saveResult(card: Card, text: string, started: number): string {
   const dir = expand(loadConfig().board!.agents!.resultsDir);
   mkdirSync(dir, { recursive: true });
   const day = new Date(started).toISOString().slice(0, 10);
-  const name = `${day}-${slug(card.title)}-${shortId(card.id)}.md`;
+  const name = `${day}-${slug(card.title)}-${randomUUID()}-${shortId(card.id)}.md`;
   const body = [
     "---",
     `title: ${JSON.stringify(card.title)}`,
@@ -239,5 +243,15 @@ export function latestResult(id: string): { file: string; text: string } | null 
       newest = info.mtimeMs;
     }
   }
-  return file ? { file, text: readFileSync(join(dir, file), "utf8") } : null;
+  return file ? savedResult(id, file) : null;
+}
+
+export function savedResult(id: string, file: string): { file: string; text: string } | null {
+  const dir = expand(loadConfig().board?.agents?.resultsDir ?? "");
+  if (!dir || basename(file) !== file || !file.endsWith(`-${shortId(id)}.md`)) return null;
+  try { return { file, text: readFileSync(/* turbopackIgnore: true */ join(dir, file), "utf8") }; }
+  catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw e;
+  }
 }

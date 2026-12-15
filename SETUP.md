@@ -108,6 +108,10 @@ board says so and shows tasks only. Agent cards run Claude Code (`~/.local/bin/c
 or Hermes (its API on 127.0.0.1:8642, key read from `~/.hermes/.env`). Results are saved in
 `~/.local/share/command-center/runs/`. Paths are in `config/command-center.json` under `board`.
 
+Open a card to add a comment and view its activity history. Command Center keeps comments, status changes it
+makes, and agent results in the mini's local `fixtures/card-activity/` directory; keep it when migrating the board.
+It doesn't backfill earlier activity or track edits made directly in Notion or Sheets.
+
 To send an agent card to Emmy, copy the HTTPS webhook URL and secret from the
 [Emmy automation settings](https://app.devin.ai/automations/27aff9b3865b4b4d894e253f00aae74e)
 into `EMMY_WEBHOOK_URL` and `EMMY_WEBHOOK_SECRET` in the mini's gitignored
