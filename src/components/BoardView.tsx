@@ -227,7 +227,7 @@ function CardView({ card: c, color, project, open, onToggle, onDragStart, onDrag
           {result && <pre className="kfull">{result}</pre>}
           <div className="kactions">
             {c.source === "agent" && <button className="primary" disabled={running} onClick={onRun}>{running ? "Running…" : c.result ? "Run again" : "Run"}</button>}
-            {c.source === "agent" && (c.result || c.status === "Needs review") && !result && <button className="ghost" onClick={showResult}>Full result</button>}
+            {c.source === "agent" && c.agent !== "Emmy" && (c.result || c.status === "Needs review") && !result && <button className="ghost" onClick={showResult}>Full result</button>}
             {c.source === "app" ? (
               <label className="kselect">Status{" "}
                 <select value={APP_STATUSES.includes(c.status) ? c.status : ""} onChange={e => onAppStatus(e.target.value)}>

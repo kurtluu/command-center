@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { test } from "node:test";
+import { setTimeout } from "node:timers/promises";
+import { startRun, isRunning } from "../src/lib/agents.ts";
+
+test("Emmy dispatch posts the card and leaves delivery or failure in Waiting", async t => {
+  const secret = "stub-secret";
+  const card = {
+    id: "emmy-card",
+    url: "https://www.notion.so/emmy-card",
+    last_edited_time: new Date().toISOString(),
+    properties: {
+      Name: { title: [{ plain_text: "Review outline\nPortfolio" }] },
+      Agent: { select: { name: "Emmy" } },
+      Request: { rich_text: [{ plain_text: "Suggest edits." }] },
+      Status: { status: { name: "To-Do's" } },
+    },
+  };
+  const deliveries = [];
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    deliveries.push({ method: req.method, headers: req.headers, body: JSON.parse(Buffer.concat(chunks)) });
+    if (req.url === "/ok") {
+      res.writeHead(202).end();
+    } else if (req.url === "/redirect") {
+      res.writeHead(307, { location: "/ok" }).end();
+    } else if (req.url === "/disconnect") {
+      req.socket.destroy();
+    } else {
+      res.writeHead(403).end(secret);
+    }
+  }).listen(0, "127.0.0.1");
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  await once(server, "listening");
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  // Only Notion is mocked; the webhook request goes over HTTP to the local server.
+  const liveFetch = globalThis.fetch;
+  const writes = [];
+  let rejectConfirmation = false;
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    if (!String(url).startsWith("https://api.notion.com/")) return liveFetch(url, init);
+    if (init.method === "PATCH") {
+      const { properties } = JSON.parse(init.body);
+      const status = properties.Status.status.name;
+      writes.push({ status, result: properties.Result.rich_text[0]?.text.content });
+      if (rejectConfirmation && status === "Waiting") return new Response(secret, { status: 500 });
+      Object.assign(card.properties, properties);
+      return Response.json(card);
+    }
+    return Response.json({
+      results: url.includes("YOUR_TASKS_DATA_SOURCE_ID") ? [card] : [],
+      has_more: false,
+    });
+  });
+  const vars = ["COMMAND_CENTER_CONFIG", "GOOGLE_TOKEN_PATH", "NOTION_TOKEN", "EMMY_WEBHOOK_URL", "EMMY_WEBHOOK_SECRET"];
+  const saved = vars.map(key => process.env[key]);
+  t.after(() => vars.forEach((key, i) => {
+    if (saved[i] === undefined) delete process.env[key];
+    else process.env[key] = saved[i];
+  }));
+  process.env.COMMAND_CENTER_CONFIG = "config/command-center.example.json";
+  delete process.env.GOOGLE_TOKEN_PATH;
+  process.env.NOTION_TOKEN = "stub-notion-token";
+  process.env.EMMY_WEBHOOK_SECRET = secret;
+
+  async function run(url) {
+    process.env.EMMY_WEBHOOK_URL = url;
+    writes.length = 0;
+    await startRun(card.id);
+    for (let i = 0; i < 100 && isRunning(card.id); i++) await setTimeout(10);
+    assert.equal(isRunning(card.id), false, "the run finished");
+    assert.deepEqual(writes.map(w => w.status), ["Running", "Waiting"]);
+    return writes[1].result;
+  }
+
+  assert.equal(await run(`${base}/ok`), "Sent to Emmy — results come back via Emmy.");
+  const [{ method, headers, body }] = deliveries;
+  assert.equal(method, "POST");
+  assert.equal(headers["content-type"], "application/json");
+  assert.equal(headers["x-webhook-secret"], secret);
+  const { sent_at, ...payload } = body;
+  assert.equal(new Date(sent_at).toISOString(), sent_at);
+  assert.deepEqual(payload, {
+    card_id: card.id,
+    title: "Review outline",
+    subtitle: "Portfolio",
+    request: "Suggest edits.",
+    agent: "Emmy",
+    metadata: { notion_url: card.url, area: null, project_id: null },
+  });
+
+  assert.equal(await run(`${base}/reject`), "Run failed: Emmy webhook returned HTTP 403. Check the webhook settings in Devin.");
+  assert.match(await run(`${base}/redirect`), /HTTP 307/);
+  assert.equal(deliveries.length, 3, "redirects are not followed");
+  assert.match(await run(""), /Emmy isn't configured/);
+  delete process.env.EMMY_WEBHOOK_SECRET;
+  assert.match(await run(`${base}/ok`), /Emmy isn't configured/);
+  assert.equal(deliveries.length, 3, "missing configuration sends no request");
+  process.env.EMMY_WEBHOOK_SECRET = secret;
+  const invalidUrl = "Run failed: Set EMMY_WEBHOOK_URL to a valid HTTPS URL.";
+  assert.equal(await run("not-a-url"), invalidUrl);
+  assert.equal(await run("http://example.invalid/secret-webhook"), invalidUrl);
+  assert.equal(deliveries.length, 3, "invalid URLs send no request");
+  assert.equal(await run(`${base}/disconnect`), "Run failed: Couldn't reach the Emmy webhook. Check EMMY_WEBHOOK_URL and the server's network connection.");
+
+  rejectConfirmation = true;
+  const log = t.mock.method(console, "error", () => {});
+  assert.equal(await run(`${base}/ok`), "Sent to Emmy — results come back via Emmy.");
+  assert.deepEqual(log.mock.calls.map(call => call.arguments), [
+    ["Emmy accepted the card, but Command Center couldn't save the dispatch confirmation."],
+  ]);
+});
