@@ -27,6 +27,8 @@ test("Emmy dispatch posts the card and leaves delivery or failure in Waiting", a
       res.writeHead(202).end();
     } else if (req.url === "/redirect") {
       res.writeHead(307, { location: "/ok" }).end();
+    } else if (req.url === "/disconnect") {
+      req.socket.destroy();
     } else {
       res.writeHead(403).end(secret);
     }
@@ -39,7 +41,7 @@ test("Emmy dispatch posts the card and leaves delivery or failure in Waiting", a
   const liveFetch = globalThis.fetch;
   const writes = [];
   t.mock.method(globalThis, "fetch", (url, init) => {
-    if (!url.startsWith("https://api.notion.com/")) return liveFetch(url, init);
+    if (!String(url).startsWith("https://api.notion.com/")) return liveFetch(url, init);
     if (init.method === "PATCH") {
       const { properties } = JSON.parse(init.body);
       Object.assign(card.properties, properties);
@@ -96,5 +98,9 @@ test("Emmy dispatch posts the card and leaves delivery or failure in Waiting", a
   assert.match(await run(`${base}/ok`), /Emmy isn't configured/);
   assert.equal(deliveries.length, 3, "missing configuration sends no request");
   process.env.EMMY_WEBHOOK_SECRET = secret;
-  assert.equal(await run("not-a-url"), "Run failed: Couldn't reach the Emmy webhook. Check EMMY_WEBHOOK_URL and the server's network connection.");
+  const invalidUrl = "Run failed: Set EMMY_WEBHOOK_URL to a valid HTTPS URL.";
+  assert.equal(await run("not-a-url"), invalidUrl);
+  assert.equal(await run("http://example.invalid/secret-webhook"), invalidUrl);
+  assert.equal(deliveries.length, 3, "invalid URLs send no request");
+  assert.equal(await run(`${base}/disconnect`), "Run failed: Couldn't reach the Emmy webhook. Check EMMY_WEBHOOK_URL and the server's network connection.");
 });

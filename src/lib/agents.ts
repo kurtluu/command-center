@@ -76,9 +76,13 @@ export async function startRun(id: string): Promise<void> {
 }
 
 async function runEmmy(card: Card): Promise<string> {
-  const url = process.env.EMMY_WEBHOOK_URL?.trim();
+  const configuredUrl = process.env.EMMY_WEBHOOK_URL?.trim();
   const secret = process.env.EMMY_WEBHOOK_SECRET?.trim();
-  if (!url || !secret) throw new Error("Emmy isn't configured: set EMMY_WEBHOOK_URL and EMMY_WEBHOOK_SECRET in .env.local.");
+  if (!configuredUrl || !secret) throw new Error("Emmy isn't configured: set EMMY_WEBHOOK_URL and EMMY_WEBHOOK_SECRET in .env.local.");
+  const url = URL.canParse(configuredUrl) ? new URL(configuredUrl) : null;
+  if (!url || (url.protocol !== "https:" && !(url.protocol === "http:" && url.hostname === "127.0.0.1"))) {
+    throw new Error("Set EMMY_WEBHOOK_URL to a valid HTTPS URL.");
+  }
 
   let res: Response;
   try {

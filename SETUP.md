@@ -85,7 +85,7 @@ board says so and shows tasks only. Agent cards run Claude Code (`~/.local/bin/c
 or Hermes (its API on 127.0.0.1:8642, key read from `~/.hermes/.env`). Results are saved in
 `~/.local/share/command-center/runs/`. Paths are in `config/command-center.json` under `board`.
 
-To send an agent card to Emmy, copy the webhook URL and secret from the
+To send an agent card to Emmy, copy the HTTPS webhook URL and secret from the
 [Emmy automation settings](https://app.devin.ai/automations/27aff9b3865b4b4d894e253f00aae74e)
 into `EMMY_WEBHOOK_URL` and `EMMY_WEBHOOK_SECRET` in the mini's gitignored
 `~/command-center/.env.local`, then restart the service. Select **Emmy** when
@@ -135,4 +135,3 @@ the **Messages app on the mini**, so that Mac must be signed in to iMessage. Ide
 
 Alerts run only in the production server (`next start`). `next dev` leaves them off unless `ALERTS=on`, and
 `ALERTS=off` turns them off in production too.
-
