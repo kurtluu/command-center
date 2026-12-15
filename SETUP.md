@@ -47,6 +47,29 @@ This copies the code (never `fixtures/` or `.env*.local`), runs `npm ci` + `next
 
 Changed only rules/targets? `deploy/deploy-mini.sh --no-build`. Config is re-read on every request.
 
+### Auto-update on pushes to `main` (once, on the mini)
+
+After this change lands on `main`, run the following as the logged-in Mac mini user. Use a
+GitHub URL that the mini can fetch without an interactive prompt for subsequent updates.
+
+```bash
+setup="$(mktemp -d)"
+git clone --depth 1 --branch main https://github.com/kurtluu/command-center.git "$setup"
+"$setup/deploy/install-auto-update.sh"
+```
+
+For a different clone URL (for example, SSH), use it in the clone command and set `REPO_URL`
+when running the installer. The installer converts the old rsynced `~/command-center` to a Git
+checkout: it replaces tracked files with `main`, keeping the mini's `.env.local`,
+`config/command-center.json`, and `fixtures/`. Back up any local edits to tracked files first.
+
+While that user is logged in, the updater checks GitHub every minute and builds and restarts
+Command Center when there is a new commit. No inbound connection or Tailscale change is needed.
+See `~/Library/Logs/command-center-updater.log` and `~/Library/Logs/command-center-updater.err.log`
+for results. After enabling it, stop using the MacBook rsync deploy so it cannot dirty the mini's
+checkout; push tracked changes to `main` instead. To disable automatic updates without stopping
+Command Center, run `~/command-center/deploy/install-auto-update.sh --uninstall` on the mini.
+
 ## 4. Tailscale (once, on the mini)
 
 ```bash
@@ -123,7 +146,8 @@ the **Messages app on the mini**, so that Mac must be signed in to iMessage. Ide
 1. In `config/command-center.json`, set `alerts.imessage.to` to your phone number (`+15551234567`) or Apple ID email.
    Empty means dry run: alerts are logged but not sent. Tune the rest of `alerts` (caps, quiet hours, checkpoints)
    to taste. `npm run alerts:preview -- --sweep 2026-11-30 7` shows what a past week would have sent.
-2. Deploy (`deploy/deploy-mini.sh --no-build` if only the config changed).
+2. If auto-update is enabled, edit that local config on the mini rather than redeploying from the MacBook.
+   Otherwise, deploy as above (`deploy/deploy-mini.sh --no-build` if only the config changed).
 3. Send a test **on the mini** while you can see its screen (Screen Sharing works):
    ```bash
    curl -X POST http://127.0.0.1:4321/api/alerts/test
