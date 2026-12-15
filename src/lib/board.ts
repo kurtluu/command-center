@@ -384,7 +384,7 @@ export async function createCard(input: NewCard): Promise<string> {
   return (await createPage(config.board!.notion.tasks, props, OPTIONAL_CARD_PROPERTIES)).id;
 }
 
-export async function editCard(id: string, input: CardEdits): Promise<void> {
+export async function editCard(id: string, input: CardEdits): Promise<string> {
   if (typeof id !== "string" || !id.trim() || id.startsWith("app:")) throw new Error("Pick a task or agent card to edit");
   const { area, projectId, request, priority, due, start, end } = input;
   const agent = normalizeAgent(input.agent);
@@ -400,7 +400,10 @@ export async function editCard(id: string, input: CardEdits): Promise<void> {
   checkSchedule({ priority, due, start, end });
 
   if (isRunning(id)) throw new Error("Wait for the run to finish before editing this card");
-  if (!hasNotion()) return sampleBoard.edit(id, { title, area, projectId, agent, request, priority, due, start, end });
+  if (!hasNotion()) {
+    await sampleBoard.edit(id, { title, area, projectId, agent, request, priority, due, start, end });
+    return id;
+  }
   const tasks = loadConfig().board?.notion.tasks;
   if (!tasks) throw new Error("No tasks data source configured");
   const page = await getPage(id);
@@ -417,6 +420,7 @@ export async function editCard(id: string, input: CardEdits): Promise<void> {
   if (due !== undefined) props[P.due] = write.date(due);
   if (start !== undefined) props[P.schedule] = writeSchedule(start, end ?? null, loadConfig().timezone);
   await updatePage(page.id, props, OPTIONAL_CARD_PROPERTIES);
+  return page.id;
 }
 
 export async function deleteCard(id: string): Promise<void> {

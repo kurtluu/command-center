@@ -235,3 +235,53 @@ test("POST /api/board/dispatch fails before mutating Notion when a local agent i
   assert.match((await res.json()).error, /Antigravity isn't configured/);
   assert.equal(fetchMock.mock.callCount(), 0);
 });
+
+test("POST /api/board/dispatch canonicalizes hyphenless Notion page IDs before starting a run", async t => {
+  restoreEnv(t, ["COMMAND_CENTER_CONFIG", "GOOGLE_TOKEN_PATH", "NOTION_TOKEN", "BOARD_API_SECRET", "COMMAND_CENTER_ACTIVITY_DIR"]);
+  const activity = mkdtempSync(join(tmpdir(), "cc-dispatch-hyphen-"));
+  t.after(() => rmSync(activity, { recursive: true, force: true }));
+  process.env.COMMAND_CENTER_CONFIG = "config/command-center.example.json";
+  process.env.COMMAND_CENTER_ACTIVITY_DIR = activity;
+  delete process.env.GOOGLE_TOKEN_PATH;
+  process.env.NOTION_TOKEN = "stub-notion";
+  process.env.BOARD_API_SECRET = "dispatch-secret";
+
+  const canonicalId = "12345678-1234-1234-1234-1234567890ab";
+  const hyphenlessId = canonicalId.replaceAll("-", "");
+  const page = {
+    id: canonicalId,
+    url: `https://www.notion.so/${hyphenlessId}`,
+    last_edited_time: new Date().toISOString(),
+    properties: {
+      Name: { title: [{ plain_text: "Route hyphenless id" }] },
+      Agent: { select: { name: "Auto" } },
+      Status: { status: { name: "This week" } },
+    },
+    parent: { data_source_id: "YOUR_TASKS_DATA_SOURCE_ID" },
+  };
+
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    const u = String(url);
+    if (u.startsWith("https://api.notion.com/v1/pages/")) {
+      if (init?.method === "PATCH") {
+        Object.assign(page.properties, JSON.parse(init.body).properties);
+      }
+      return Response.json(page);
+    }
+    if (u.includes("/query")) {
+      return Response.json({
+        results: u.includes("YOUR_TASKS_DATA_SOURCE_ID") ? [page] : [],
+        has_more: false,
+      });
+    }
+    return new Response("unexpected", { status: 500 });
+  });
+
+  const res = await handleBoardDispatch(
+    dispatchRequest({ id: hyphenlessId, agent: "Linus", run: true }, { authorization: "Bearer dispatch-secret" }),
+  );
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true, id: canonicalId, agent: "Linus", started: true });
+  for (let i = 0; i < 100 && isRunning(canonicalId); i++) await setTimeout(10);
+  assert.equal(isRunning(canonicalId), false);
+});

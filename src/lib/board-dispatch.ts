@@ -33,9 +33,9 @@ export async function dispatchCard(input: { id: string; agent: RoutableAgentName
   if (!id || id.startsWith("app:")) throw new Error("Pick a task or agent card to dispatch");
   const shouldRun = input.run ?? input.agent !== "Linus";
   if (shouldRun) assertAgentConfigured(input.agent);
-  await editCard(id, { agent: input.agent });
-  if (shouldRun) await startRun(id);
-  return { ok: true, id, agent: input.agent, started: shouldRun };
+  const cardId = await editCard(id, { agent: input.agent });
+  if (shouldRun) await startRun(cardId);
+  return { ok: true, id: cardId, agent: input.agent, started: shouldRun };
 }
 
 export async function handleBoardDispatch(request: Request): Promise<Response> {
