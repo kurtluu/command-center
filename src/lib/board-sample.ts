@@ -1,19 +1,23 @@
-import { AREAS, cardTitle, COLUMNS, localDate, NOTION_HEX, type Board, type Card, type CardEdits, type CardImage, type Column, type NewCard, type Project } from "./board-shared.ts";
+import { AREAS, cardTitle, COLUMNS, localDate, NOTION_HEX, type Board, type Card, type CardEdits, type CardImage, type Column, type NewCard, type NewProject, type Project } from "./board-shared.ts";
 import { appColumn } from "./apps.ts";
 
 // In-memory board for development without NOTION_TOKEN. Changes last until the server restarts.
 
-const projects: Project[] = [
+const g = globalThis as typeof globalThis & {
+  __ccSampleCards?: { cards: Card[]; n: number };
+  __ccSampleProjects?: Project[];
+  __ccSampleImages?: Map<string, CardImage[]>;
+};
+const projects = (g.__ccSampleProjects ??= [
   { id: "p-cc", name: "Command Center", area: "Side Projects", color: NOTION_HEX.purple, active: true, link: null, url: "#" },
   { id: "p-ns", name: "Nightshift", area: "Vault / AI", color: NOTION_HEX.blue, active: true, link: null, url: "#" },
   { id: "p-hm", name: "Home agent (Hermes)", area: "Vault / AI", color: NOTION_HEX.pink, active: true, link: null, url: "#" },
   { id: "p-pf", name: "Portfolio site", area: "Portfolio", color: NOTION_HEX.green, active: true, link: null, url: "#" },
   { id: "p-dj", name: "DJ Tool", area: "Side Projects", color: NOTION_HEX.orange, active: false, link: null, url: "#" },
-];
+]);
 
 const inDays = (n: number) => localDate(new Date(Date.now() + n * 86_400_000));
 
-const g = globalThis as typeof globalThis & { __ccSampleCards?: { cards: Card[]; n: number }; __ccSampleImages?: Map<string, CardImage[]> };
 const state = (g.__ccSampleCards ??= { cards: [], n: 0 });
 const images = (g.__ccSampleImages ??= new Map<string, CardImage[]>());
 const card = (c: Partial<Card> & Pick<Card, "title" | "column" | "source">): Card =>
@@ -42,7 +46,7 @@ if (!state.n) state.cards = [
 
 function sampleBoard(): Omit<Board, "weekLabel"> {
   const visibleCards = state.cards.map(c => ({ ...c, area: c.area ?? projects.find(p => p.id === c.projectId)?.area ?? null }));
-  return { source: "sample", columns: COLUMNS, areas: AREAS, projects, cards: visibleCards, warnings: [], fetchedAt: Date.now() };
+  return { source: "sample", columns: COLUMNS, areas: AREAS, projects: projects.map(p => ({ ...p })), cards: visibleCards, warnings: [], fetchedAt: Date.now() };
 }
 
 const touch = (id: string, f: (c: Card) => Card) => { state.cards = state.cards.map(c => (c.id === id ? { ...f(c), sort: -Date.now() } : c)); };
@@ -86,6 +90,11 @@ sampleBoard.remove = async (id: string) => {
   if (!state.cards.some(c => c.id === id && c.source !== "app")) throw new Error("Not a board task");
   state.cards = state.cards.filter(c => c.id !== id);
   images.delete(id);
+};
+sampleBoard.addProject = ({ name, area }: NewProject): Project => {
+  const project = { id: `p-${crypto.randomUUID()}`, name, area: area ?? null, color: NOTION_HEX.gray, active: true, link: null, url: "#" };
+  projects.push(project);
+  return project;
 };
 sampleBoard.agent = async (id: string, status: string, result?: string) =>
   touch(id, c => ({

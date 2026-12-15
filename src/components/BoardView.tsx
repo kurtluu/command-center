@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { findBoardCards, type CardScope } from "@/lib/board-search";
-import { AGENTS, APP_STATUSES, compareWeekCards, imageFileError, localDate, PRIORITIES, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type Priority, type Project } from "@/lib/board-shared";
+import { AGENTS, APP_STATUSES, compareWeekCards, imageFileError, localDate, PRIORITIES, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
 import BoardJump from "./BoardJump";
 import searchStyles from "./BoardSearch.module.css";
 import CardActivity from "./CardActivity";
@@ -72,9 +72,16 @@ export default function BoardView() {
   const [jumpTarget, setJumpTarget] = useState<{ id: string } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [editor, setEditor] = useState<"new" | Card | null>(null);
+  const [addingProject, setAddingProject] = useState(false);
+  const [draftProjectId, setDraftProjectId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<Card | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [overCol, setOverCol] = useState<Column | null>(null);
+
+  const closeEditor = () => {
+    setEditor(null);
+    setDraftProjectId(null);
+  };
 
   const boardReady = !!data;
   useEffect(() => {
@@ -89,11 +96,14 @@ export default function BoardView() {
       if (e.key === "w") window.location.href = "/";
       if (e.key === "d") window.location.href = "/day";
       if (e.key === "n") { e.preventDefault(); setEditor("new"); } // keep the "n" out of the new title box
-      if (e.key === "Escape") { setEditor(null); setOpen(null); }
+      if (e.key === "Escape") {
+        if (addingProject) setAddingProject(false);
+        else { closeEditor(); setOpen(null); }
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [boardReady, jumpOpen, pendingDelete]);
+  }, [boardReady, jumpOpen, pendingDelete, addingProject]);
 
   useEffect(() => {
     if (!jumpTarget) return;
@@ -142,7 +152,7 @@ export default function BoardView() {
   const remove = async (id: string) => {
     setPendingDelete(null);
     setOpen(null);
-    setEditor(e => (e && e !== "new" && e.id === id ? null : e));
+    if (editor && editor !== "new" && editor.id === id) closeEditor();
     const card = data.cards.find(c => c.id === id);
     if (!card) return;
     setData(board => board && { ...board, cards: board.cards.filter(c => c.id !== id) });
@@ -190,6 +200,7 @@ export default function BoardView() {
         <Chip on={filter.kind === "agents"} label="Agents" n={count(c => c.source === "agent")} onClick={() => setFilter({ kind: "agents" })} />
         <Chip on={filter.kind === "apps"} label="Applications" n={count(c => c.source === "app")} onClick={() => setFilter({ kind: "apps" })} />
         <span className="spacer" />
+        <button className="ghost" onClick={() => setAddingProject(true)}>+ New project</button>
         <button className="primary add-btn" onClick={() => setEditor("new")} title="New card (n)">+ New card</button>
       </div>
       {chipProjects.length > 0 && (
@@ -220,15 +231,25 @@ export default function BoardView() {
       {jumpOpen && <BoardJump cards={data.cards} columns={data.columns} projects={projects}
         onClose={() => setJumpOpen(false)} onJump={jumpTo} />}
 
+      {addingProject && <NewProjectForm areas={data.areas.map(a => a.name)} area={filterArea}
+        onClose={() => setAddingProject(false)}
+        onCreate={async input => {
+          const project: Project = await writeBoard("/api/board/projects", input);
+          setData(d => d && (d.projects.some(p => p.id === project.id) ? d : { ...d, projects: [...d.projects, project] }));
+          if (editor) setDraftProjectId(project.id);
+          else setFilter({ kind: "project", value: project.id });
+          setAddingProject(false);
+        }} />}
+
       {editor && <CardForm key={editor === "new" ? "new" : editor.id} card={editor === "new" ? undefined : editor}
-        projects={data.projects} areas={data.areas.map(a => a.name)} area={filterArea} projectId={filterProject}
-        agentDefault={filter.kind === "agents"} onClose={() => setEditor(null)}
+        projects={data.projects} areas={data.areas.map(a => a.name)} area={filterArea} projectId={filterProject} draftProjectId={draftProjectId}
+        agentDefault={filter.kind === "agents"} onClose={closeEditor}
         onCreate={async c => {
           const { id } = await writeBoard<{ ok: true; id: string }>("/api/board", c);
           void load();
           return id;
         }}
-        onEdit={async (id, edits) => { await writeBoard("/api/board", { id, ...edits }, "PATCH"); setEditor(null); load(); }} />}
+        onEdit={async (id, edits) => { await writeBoard("/api/board", { id, ...edits }, "PATCH"); closeEditor(); load(); }} />}
 
       {pendingDelete && <DeleteConfirmation card={pendingDelete} onCancel={() => setPendingDelete(null)} onConfirm={() => remove(pendingDelete.id)} />}
 
@@ -254,7 +275,7 @@ export default function BoardView() {
                     onDragStart={() => setDragId(c.id)} onDragEnd={() => { setDragId(null); setOverCol(null); }}
                     onMove={col => move(c, col)} onAppStatus={s => setAppStatus(c, s)} onRun={() => run(c)} onEdit={() => setEditor(c)}
                     onDelete={() => setPendingDelete(c)} columns={data.columns} fetchedAt={data.fetchedAt}
-                    pasteEnabled={!editor && !jumpOpen && !pendingDelete} />
+                    pasteEnabled={!editor && !addingProject && !jumpOpen && !pendingDelete} />
                 ))}
                 {cards.length === 0 && <div className="col-empty">{dragId ? "Drop here" : "Nothing here"}</div>}
               </div>
@@ -354,6 +375,33 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
   );
 }
 
+function NewProjectForm({ areas, area, onClose, onCreate }: {
+  areas: string[]; area: string | null; onClose: () => void; onCreate: (project: NewProject) => Promise<void>;
+}) {
+  const [name, setName] = useState("");
+  const [selectedArea, setSelectedArea] = useState(area && areas.includes(area) ? area : "");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setErr(null);
+    try { await onCreate({ name, area: selectedArea || null }); }
+    catch (x) { setErr((x as Error).message); setBusy(false); }
+  };
+  return (
+    <form className="card newcard" aria-label="New project" onSubmit={submit}>
+      <input autoFocus className="nc-title" aria-label="Project name" placeholder="Project name" value={name} onChange={e => setName(e.target.value)} />
+      <div className="nc-row">
+        <label>Area <select value={selectedArea} onChange={e => setSelectedArea(e.target.value)}><option value="">None</option>{areas.map(a => <option key={a}>{a}</option>)}</select></label>
+      </div>
+      {err && <div className="sub" role="alert" style={{ color: "var(--critical)" }}>{err}</div>}
+      <div className="nc-actions">
+        <button className="primary" disabled={busy || !name.trim()}>{busy ? "Adding…" : "Add project"}</button>
+        <button type="button" className="ghost" disabled={busy} onClick={onClose}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
 function DeleteConfirmation({ card, onCancel, onConfirm }: { card: Card; onCancel: () => void; onConfirm: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -383,8 +431,8 @@ function DeleteConfirmation({ card, onCancel, onConfirm }: { card: Card; onCance
   );
 }
 
-function CardForm({ card, projects, areas, area, projectId, agentDefault, onClose, onCreate, onEdit }: {
-  card?: Card; projects: Project[]; areas: string[]; area: string | null; projectId: string | null; agentDefault: boolean;
+function CardForm({ card, projects, areas, area, projectId, draftProjectId, agentDefault, onClose, onCreate, onEdit }: {
+  card?: Card; projects: Project[]; areas: string[]; area: string | null; projectId: string | null; draftProjectId: string | null; agentDefault: boolean;
   onClose: () => void; onCreate: (c: NewCard) => Promise<string>; onEdit: (id: string, edits: CardEdits) => Promise<void>;
 }) {
   const originalTitle = card?.fullTitle ?? card?.title ?? "";
@@ -406,7 +454,7 @@ function CardForm({ card, projects, areas, area, projectId, agentDefault, onClos
   const [createdId, setCreatedId] = useState<string>();
   const [draftImages, setDraftImages] = useState<{ file: File; url: string }[]>([]);
   const previewUrls = useRef(new Set<string>());
-  const pickable = projects.filter(x => x.id === p || (x.active && (!a || x.area === a)));
+  const pickable = projects.filter(x => x.id === p || (x.active && (x.id === draftProjectId || !a || x.area === a)));
 
   useEffect(() => {
     const urls = previewUrls.current;

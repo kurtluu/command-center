@@ -94,6 +94,7 @@ export type NewCard = {
   priority?: Priority | null; due?: string | null;
   start?: string | null; end?: string | null;
 };
+export type NewProject = { name: string; area?: string | null };
 export type CardEdits = Partial<Omit<NewCard, "column">>;
 
 export function isDueDate(s: unknown): s is string {

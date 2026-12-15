@@ -9,7 +9,7 @@ import { sampleBoard } from "./board-sample.ts";
 import { isRunning } from "./run-state.ts";
 import { localParts, parseIsoDate, weekRangeLabel, zonedToUtc } from "./time.ts";
 import type { AppConfig } from "./types.ts";
-import { AGENTS, AREAS, cardTitle, COLUMNS, COMMENT_LIMIT, imageFileError, isDueDate, NOTION_HEX, PRIORITIES, scheduleError, type Board, type Card, type CardEdits, type Column, type NewCard, type Project } from "./board-shared.ts";
+import { AGENTS, AREAS, cardTitle, COLUMNS, COMMENT_LIMIT, imageFileError, isDueDate, NOTION_HEX, PRIORITIES, scheduleError, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Project } from "./board-shared.ts";
 
 // One Kanban for Notion tasks, Apps-sheet applications and agent cards. Each source stays its own source of
 // truth: this module maps its statuses onto the shared columns, and maps a move back to a status.
@@ -102,6 +102,25 @@ function projectFrom(p: NotionPage): Project {
     color: NOTION_HEX[(read.select(p, "Color") || "gray").toLowerCase()] ?? NOTION_HEX.gray,
     active: read.checkbox(p, "Active"), link: read.url(p, "Link"), url: p.url,
   };
+}
+
+export async function createProject(input: NewProject): Promise<Project> {
+  const name = typeof input?.name === "string" ? input.name.trim() : "";
+  if (!name) throw new Error("A project needs a name");
+  const area = input.area ?? null;
+  if (area !== null && !AREAS.some(a => a.name === area)) throw new Error("Pick a board area or leave it blank");
+
+  const board = loadConfig().board;
+  if (!board) throw new Error("No board section in config/command-center.json");
+  if (!hasNotion()) return sampleBoard.addProject({ name, area });
+
+  const page = await createPage(board.notion.projects, {
+    Name: write.title(name),
+    Active: { checkbox: true },
+    ...(area ? { Area: write.select(area) } : {}),
+  });
+  if (!page) throw new Error("Notion did not return the new project");
+  return projectFrom(page);
 }
 
 export async function getBoard(): Promise<Board> {
