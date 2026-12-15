@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { getAgentCard, setAgentState } from "./board.ts";
@@ -228,7 +228,16 @@ export function latestResult(id: string): { file: string; text: string } | null 
   const dir = expand(loadConfig().board?.agents?.resultsDir ?? "");
   let files: string[];
   try { files = readdirSync(dir); } catch { return null; }
-  const mine = files.filter(f => f.endsWith(`-${shortId(id)}.md`)).sort();
-  const file = mine[mine.length - 1];
+  const suffix = `-${shortId(id)}.md`;
+  let file: string | undefined;
+  let newest = -Infinity;
+  for (const name of files) {
+    if (!name.endsWith(suffix)) continue;
+    const info = statSync(join(dir, name), { throwIfNoEntry: false });
+    if (info?.isFile() && info.mtimeMs > newest) {
+      file = name;
+      newest = info.mtimeMs;
+    }
+  }
   return file ? { file, text: readFileSync(join(dir, file), "utf8") } : null;
 }
