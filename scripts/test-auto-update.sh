@@ -29,6 +29,13 @@ STUB
 cat > "$scratch/bin/curl" <<'STUB'
 #!/bin/bash
 echo "curl $*" >> "$CALLS"
+if [[ "${HTTP_STATUS:-200}" == 500 ]]; then
+  for arg in "$@"; do
+    case "$arg" in
+      -f|-fsS|--fail|--fail-with-body) exit 22 ;;
+    esac
+  done
+fi
 STUB
 chmod +x "$scratch/bin/"*
 
@@ -100,6 +107,15 @@ update || { cat "$scratch/output"; fail "retry failed"; }
 called "npm run build"
 called "launchctl bootstrap"
 echo "PASS: build failure does not restart and is retried"
+
+push_file example.txt calendar-unavailable
+HTTP_STATUS=500 update || { cat "$scratch/output"; fail "HTTP 500 prevented deployment"; }
+called "launchctl bootstrap"
+called "$HEALTH_URL"
+[[ ! -e "$APP_DIR/.git/command-center-update-pending" ]] || fail "HTTP 500 left the deployment pending"
+HTTP_STATUS=500 update || { cat "$scratch/output"; fail "poll after HTTP 500 failed"; }
+[[ ! -s "$CALLS" && ! -s "$scratch/output" ]] || fail "poll after HTTP 500 retriggered deployment"
+echo "PASS: HTTP 500 confirms startup without causing a restart loop"
 
 push_file example.txt locked
 mkdir -p "$LOCK_DIR/owner-$$"

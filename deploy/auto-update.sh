@@ -85,10 +85,10 @@ if [[ "${SKIP_RESTART:-0}" != 1 ]]; then
     sleep 2
   done
   for _ in $(seq 1 30); do
-    curl -fsS --max-time 1 -o /dev/null "$HEALTH_URL" 2>/dev/null && break
+    curl -sS --max-time 1 -o /dev/null "$HEALTH_URL" 2>/dev/null && break
     sleep 1
   done
-  curl -fsS --max-time 5 -o /dev/null "$HEALTH_URL" ||
+  curl -sS --max-time 5 -o /dev/null "$HEALTH_URL" ||
     fail "service not answering; see ~/Library/Logs/command-center.err.log"
 fi
 
