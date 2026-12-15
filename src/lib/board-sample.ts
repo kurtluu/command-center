@@ -39,7 +39,7 @@ if (!state.n) state.cards = [
   card({ source: "task", title: "Renew passport", column: "week", area: "Personal", priority: "Low" }),
 ];
 
-function sampleBoard(): Board {
+function sampleBoard(): Omit<Board, "weekLabel"> {
   const visibleCards = state.cards.map(c => ({ ...c, area: c.area ?? projects.find(p => p.id === c.projectId)?.area ?? null }));
   return { source: "sample", columns: COLUMNS, areas: AREAS, projects, cards: visibleCards, warnings: [], fetchedAt: Date.now() };
 }

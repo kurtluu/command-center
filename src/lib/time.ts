@@ -72,6 +72,11 @@ export function shortDate(date: LocalDate): string {
   return `${date.m}/${date.d}`;
 }
 
+export function weekRangeLabel(now: number, tz: string): string {
+  const monday = mondayOf(localDateOf(now, tz));
+  return `${shortDate(monday)} – ${shortDate(addDays(monday, 6))}`;
+}
+
 /** Instants of local midnight for `days` consecutive days starting at `start`, plus the end boundary. */
 export function dayBoundaries(start: LocalDate, days: number, tz: string): number[] {
   const out: number[] = [];
