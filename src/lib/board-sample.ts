@@ -58,6 +58,10 @@ sampleBoard.edit = async (id: string, { title, area, projectId, agent, request }
     ...(request !== undefined ? { request: request || undefined } : {}),
   }));
 };
+sampleBoard.remove = async (id: string) => {
+  if (!cards.some(c => c.id === id && c.source !== "app")) throw new Error("Not a board task");
+  cards = cards.filter(c => c.id !== id);
+};
 sampleBoard.agent = async (id: string, status: string, result?: string) =>
   touch(id, c => ({
     ...c, status, column: status === "Running" ? "doing" : "waiting",
