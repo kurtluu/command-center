@@ -51,19 +51,29 @@ test("editing a sample task assigns, changes and removes its agent without movin
 test("editing a Notion task only patches changed properties in the board data source", async t => {
   useBoardConfig(t, "stub-notion-token");
   const writes = [];
-  const page = { id: "test-task", parent: { data_source_id: "YOUR_TASKS_DATA_SOURCE_ID" } };
+  const page = {
+    id: "test-task",
+    parent: { data_source_id: "YOUR_TASKS_DATA_SOURCE_ID" },
+    properties: {
+      Name: { title: [{ type: "text", plain_text: "Review", href: "https://example.com" }] },
+      Request: { rich_text: [{ type: "mention", plain_text: "Spec" }] },
+    },
+  };
   t.mock.method(globalThis, "fetch", (url, init) => {
     assert.equal(url, "https://api.notion.com/v1/pages/test-task");
     if (init.method === "PATCH") writes.push(JSON.parse(init.body).properties);
     return Response.json(page);
   });
 
-  await editCard(page.id, { agent: "Emmy" });
+  await editCard(page.id, { title: " Review ", agent: "Emmy", request: " Spec " });
+  await editCard(page.id, { title: "Review", request: "Spec" });
+  await editCard(page.id, { title: "Updated title", request: "Updated request" });
   await editCard(page.id, { area: null, projectId: null, agent: null, request: "" });
   page.parent.data_source_id = "other-source";
   await assert.rejects(editCard(page.id, { title: "Not a board task" }), /Not a board task/);
   assert.deepEqual(writes, [
     { Agent: { select: { name: "Emmy" } } },
+    { Name: { title: [{ type: "text", text: { content: "Updated title" } }] }, Request: { rich_text: [{ type: "text", text: { content: "Updated request" } }] } },
     { Project: { select: null }, "Linked project": { relation: [] }, Agent: { select: null }, Request: { rich_text: [] } },
   ]);
 });

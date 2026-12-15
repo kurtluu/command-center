@@ -136,11 +136,11 @@ export async function editCard(id: string, input: CardEdits): Promise<void> {
   if (isRunning(page.id)) throw new Error("Wait for the run to finish before editing this card");
 
   const props: Record<string, unknown> = {};
-  if (title !== undefined) props[P.name] = write.title(title);
+  if (title !== undefined && title !== read.title(page, P.name)) props[P.name] = write.title(title);
   if (area !== undefined) props[P.area] = write.select(area);
   if (projectId !== undefined) props[P.project] = write.relation(projectId ? [projectId] : []);
   if (agent !== undefined) props[P.agent] = write.select(agent);
-  if (request !== undefined) props[P.request] = write.text(request);
+  if (request !== undefined && request.trim() !== read.text(page, P.request)) props[P.request] = write.text(request);
   if (Object.keys(props).length) await updatePage(page.id, props);
 }
 
