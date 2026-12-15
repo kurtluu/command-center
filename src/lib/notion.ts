@@ -1,6 +1,8 @@
 // Minimal Notion REST client: query a data source, create a page, update page properties.
 // Needs NOTION_TOKEN (an internal integration secret) with the databases shared to that integration.
 
+import type { CardImage } from "./board-shared.ts";
+
 const API = "https://api.notion.com/v1";
 const VERSION = "2025-09-03"; // data-source endpoints
 
@@ -9,10 +11,11 @@ export const hasNotion = () => Boolean(process.env.NOTION_TOKEN);
 async function call<T>(path: string, init: { method: string; body?: unknown }): Promise<T> {
   const token = process.env.NOTION_TOKEN;
   if (!token) throw new Error("NOTION_TOKEN is not set");
+  const multipart = init.body instanceof FormData ? init.body : undefined;
   const res = await fetch(`${API}${path}`, {
     method: init.method,
-    headers: { authorization: `Bearer ${token}`, "notion-version": VERSION, "content-type": "application/json" },
-    body: init.body ? JSON.stringify(init.body) : undefined,
+    headers: { authorization: `Bearer ${token}`, "notion-version": VERSION, ...(!multipart && { "content-type": "application/json" }) },
+    body: multipart ?? (init.body ? JSON.stringify(init.body) : undefined),
     cache: "no-store",
     signal: AbortSignal.timeout(15_000),
   });
@@ -72,8 +75,66 @@ export const updatePage = (id: string, properties: Record<string, unknown>, opti
 export const trashPage = (id: string) =>
   call<NotionPage>(`/pages/${encodeURIComponent(id)}`, { method: "PATCH", body: { in_trash: true } });
 
-export const createPage = (dataSourceId: string, properties: Record<string, unknown>, optional: readonly string[] = []) =>
-  writePageProperties("/pages", "POST", properties, optional, { type: "data_source_id", data_source_id: dataSourceId });
+export async function createPage(dataSourceId: string, properties: Record<string, unknown>, optional: readonly string[] = []) {
+  const page = await writePageProperties("/pages", "POST", properties, optional, { type: "data_source_id", data_source_id: dataSourceId });
+  if (!page) throw new Error("Notion did not return a new page");
+  return page;
+}
+
+type NotionBlock = {
+  id: string; type: string; archived?: boolean; in_trash?: boolean; created_time?: string;
+  image?: { file?: { url: string }; external?: { url: string }; caption?: { plain_text?: string; text?: { content: string } }[] };
+};
+
+const blockChildren = (id: string) => `/blocks/${encodeURIComponent(id)}/children`;
+
+function imageName(url: string) {
+  try {
+    return decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "") || "Image";
+  } catch {
+    return "Image";
+  }
+}
+
+export async function listImageBlocks(pageId: string): Promise<CardImage[]> {
+  const images: CardImage[] = [];
+  let cursor: string | undefined;
+  do {
+    const query = new URLSearchParams({ page_size: "100" });
+    if (cursor) query.set("start_cursor", cursor);
+    const page = await call<{ results: NotionBlock[]; has_more: boolean; next_cursor: string | null }>(`${blockChildren(pageId)}?${query}`, { method: "GET" });
+    for (const block of page.results) {
+      if (block.type !== "image" || block.archived || block.in_trash) continue;
+      const url = block.image?.file?.url ?? block.image?.external?.url;
+      if (!url) continue;
+      images.push({ id: block.id, url, name: plain(block.image?.caption).trim() || imageName(url), createdAt: block.created_time });
+    }
+    cursor = page.has_more ? page.next_cursor ?? undefined : undefined;
+  } while (cursor);
+  return images;
+}
+
+export async function uploadImageBlock(pageId: string, file: { name: string; type: string; data: Uint8Array }) {
+  const { id } = await call<{ id: string }>("/file_uploads", {
+    method: "POST",
+    body: { mode: "single_part", filename: file.name, content_type: file.type },
+  });
+  const data = new FormData();
+  data.append("file", new Blob([new Uint8Array(file.data)], { type: file.type }), file.name);
+  await call(`/file_uploads/${encodeURIComponent(id)}/send`, { method: "POST", body: data });
+  await call(blockChildren(pageId), {
+    method: "PATCH",
+    body: {
+      children: [{
+        object: "block", type: "image",
+        image: { type: "file_upload", file_upload: { id }, caption: [{ type: "text", text: { content: file.name } }] },
+      }],
+    },
+  });
+}
+
+export const deleteBlock = (id: string) =>
+  call<NotionBlock>(`/blocks/${encodeURIComponent(id)}`, { method: "DELETE" });
 
 // ── property readers / writers ──────────────────────────────────────────────
 
