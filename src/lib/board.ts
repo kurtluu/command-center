@@ -1,6 +1,7 @@
 import { getAppActivityId, getAppCards, setAppStatus } from "./apps.ts";
 import { loadConfig } from "./config.ts";
 import { deleteActivityComment, readActivity, recordActivity, recordTransition } from "./board-activity.ts";
+import { githubPullPath, isGithubPullMerged } from "./github-pr.ts";
 import { createPage, getPage, hasNotion, type NotionPage, queryDataSource, read, trashPage, updatePage, write } from "./notion.ts";
 import { sampleBoard } from "./board-sample.ts";
 import { isRunning } from "./run-state.ts";
@@ -20,14 +21,14 @@ const STATUS_TO_COLUMN: Record<string, Column> = {
 };
 const COLUMN_TO_STATUS: Record<Column, string> = { backlog: "To-Do's", week: "This week", doing: "In progress", waiting: "Waiting", done: "Done" };
 
-const P = { name: "Name", status: "Status", area: "Project", project: "Linked project", agent: "Agent", request: "Request", result: "Result", completed: "Completed", priority: "Priority", due: "Due", schedule: "Schedule" };
+const P = { name: "Name", status: "Status", area: "Project", project: "Linked project", agent: "Agent", request: "Request", result: "Result", completed: "Completed", priority: "Priority", due: "Due", schedule: "Schedule", pullRequest: "Pull Request" };
 
 const INTERRUPTED = "Run interrupted: the Command Center restarted while this was running. Press Run again.";
 const taskStatus = (p: NotionPage) => read.status(p, P.status) || COLUMN_TO_STATUS.backlog;
 const taskActivityKey = (id: string) => id.replaceAll("-", "").toLowerCase();
 const sampleStatus = (card: Card) => card.status === card.column ? COLUMN_TO_STATUS[card.column] : card.status;
 
-const g = globalThis as typeof globalThis & { __ccStatusWrites?: Map<string, Promise<void>> };
+const g = globalThis as typeof globalThis & { __ccStatusWrites?: Map<string, Promise<void>>; __ccPrMergeLoop?: boolean };
 const statusWrites = (g.__ccStatusWrites ??= new Map());
 
 async function writeStatusInOrder(id: string, writeStatus: () => Promise<void>) {
@@ -168,15 +169,55 @@ export async function moveCard(id: string, column: Column | null, appStatus?: st
       recordTransition(key, true, from, status);
     } else {
       const page = await getBoardTask(id);
-      const from = taskStatus(page);
-      if (from === status) return;
-      await updatePage(page.id, {
-        [P.status]: write.status(status),
-        ...(column === "done" ? { [P.completed]: write.date(new Date().toISOString().slice(0, 10)) } : {}),
-      });
-      recordTransition(key, false, from, status);
+      await moveNotionTask(page, status);
     }
   });
+}
+
+async function moveNotionTask(page: NotionPage, status: string) {
+  const from = taskStatus(page);
+  if (from === status) return;
+  await updatePage(page.id, {
+    [P.status]: write.status(status),
+    ...(status === COLUMN_TO_STATUS.done ? { [P.completed]: write.date(new Date().toISOString().slice(0, 10)) } : {}),
+  });
+  recordTransition(taskActivityKey(page.id), false, from, status);
+}
+
+const REVIEW_STATUSES = ["Waiting", "Needs review"];
+const pullAwaitingReview = (page: NotionPage) =>
+  REVIEW_STATUSES.includes(taskStatus(page)) ? githubPullPath(read.url(page, P.pullRequest)) : null;
+
+export async function syncMergedPullRequests(token: string) {
+  const tasks = loadConfig().board?.notion.tasks;
+  if (!tasks || !hasNotion()) return;
+  const pages = await queryDataSource(tasks, {
+    or: REVIEW_STATUSES.map(equals => ({ property: P.status, status: { equals } })),
+  });
+  for (const page of pages) {
+    const pull = pullAwaitingReview(page);
+    if (!pull) continue;
+    try {
+      if (!await isGithubPullMerged(pull, token)) continue;
+      await writeStatusInOrder(taskActivityKey(page.id), async () => {
+        const current = await getBoardTask(page.id);
+        if (pullAwaitingReview(current) === pull) await moveNotionTask(current, COLUMN_TO_STATUS.done);
+      });
+    } catch (err) {
+      console.error(`[pr-sync] Could not check ${page.id} (${pull}):`, err);
+    }
+  }
+}
+
+export function startPrMergeLoop(token: string) {
+  if (g.__ccPrMergeLoop || !hasNotion()) return;
+  g.__ccPrMergeLoop = true;
+  const tick = async () => {
+    try { await syncMergedPullRequests(token); }
+    catch (err) { console.error("[pr-sync] Check failed:", err); }
+    setTimeout(tick, 5 * 60_000).unref();
+  };
+  void tick();
 }
 
 function findSampleCard(id: string) {

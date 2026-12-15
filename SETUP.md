@@ -130,6 +130,21 @@ creating a card and press **Run** to send it. After Devin accepts it, the card
 moves to **Waiting** with a dispatch confirmation; results come back via Emmy,
 not through the board.
 
+### Move cards to Done when their pull request merges
+
+1. Add a URL property named `Pull Request` to **To-Do's Kanban** in Notion.
+   Paste the GitHub PR URL on each existing card you want to track. For future runs,
+   have the PR author or Emmy's workflow fill in that same property when opening the PR.
+   The webhook dispatch alone does not link the PR.
+2. On the mini, set `GITHUB_TOKEN` in `~/command-center/.env.local` to a GitHub token
+   with read-only **Pull requests** permission for the repositories being tracked,
+   then restart the service as above.
+
+The production server checks linked **Waiting / Needs review** cards every five minutes,
+even when the board is closed. It only moves a card when GitHub confirms its PR merged;
+open, closed-but-unmerged, or inaccessible PRs leave the card where it is.
+No inbound webhook or Tailscale change is needed.
+
 **Notes folder inside ~/Documents, ~/Desktop or iCloud Drive?** macOS doesn't let a background service open
 those folders, so a Claude Code run hangs before it starts. Either give the service's `node` Full Disk Access
 (System Settings → Privacy & Security, on the mini's screen), or have it start Claude Code over SSH to itself,
