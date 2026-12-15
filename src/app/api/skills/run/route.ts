@@ -7,8 +7,22 @@ export async function GET() {
   return Response.json(skillRunStatus(), { headers: { "cache-control": "no-store" } });
 }
 
+function allowedOrigin(headers: Headers): boolean {
+  const origin = headers.get("origin");
+  if (origin === null) return true;
+  try {
+    return new URL(origin).host === headers.get("host")?.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 /** { name }: starts that skill (it must have "run": true in config) and returns right away. */
 export async function POST(request: NextRequest) {
+  if (!allowedOrigin(request.headers)) return Response.json({ error: "Origin does not match the request host" }, { status: 403 });
+  const contentType = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  if (contentType !== "application/json") return Response.json({ error: "Expected application/json" }, { status: 415 });
+
   try {
     const { name } = (await request.json()) as { name?: unknown };
     if (typeof name !== "string" || !/^[\w:-]{1,64}$/.test(name)) throw new Error("Bad skill name");
