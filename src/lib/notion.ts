@@ -43,6 +43,9 @@ export async function queryDataSource(id: string, filter?: unknown, sorts?: unkn
   return out;
 }
 
+export const getPage = (id: string) =>
+  call<NotionPage & { parent: { data_source_id?: string } }>(`/pages/${encodeURIComponent(id)}`, { method: "GET" });
+
 export const updatePage = (id: string, properties: Record<string, unknown>) =>
   call<NotionPage>(`/pages/${id}`, { method: "PATCH", body: { properties } });
 
