@@ -11,11 +11,12 @@ const projects: Project[] = [
   { id: "p-dj", name: "DJ Tool", area: "Side Projects", color: NOTION_HEX.orange, active: false, link: null, url: "#" },
 ];
 
-let n = 0;
+const g = globalThis as typeof globalThis & { __ccSampleCards?: { cards: Card[]; n: number } };
+const state = (g.__ccSampleCards ??= { cards: [], n: 0 });
 const card = (c: Partial<Card> & Pick<Card, "title" | "column" | "source">): Card =>
-  ({ id: c.source === "app" ? `app:s${++n}` : `s${++n}`, status: c.status ?? c.column, area: null, projectId: null, sort: n, url: "#", ...c });
+  ({ id: c.source === "app" ? `app:s${++state.n}` : `s${++state.n}`, status: c.status ?? c.column, area: null, projectId: null, sort: state.n, url: "#", ...c });
 
-let cards: Card[] = [
+if (!state.n) state.cards = [
   card({ source: "task", title: "Mock interview: system design", column: "week", area: "Job Search" }),
   card({ source: "task", ...cardTitle("Read debriefs\nthree companies"), column: "backlog", area: "Job Search" }),
   card({ source: "task", title: "Board tab: drag and drop", column: "doing", area: "Side Projects", projectId: "p-cc" }),
@@ -34,21 +35,21 @@ let cards: Card[] = [
   card({ source: "app", title: "Sample Corp", subtitle: "Sales Engineer", column: "done", status: "Rejected", area: "Job Search", meta: "Applied 11/18" }),
 ];
 
-function sampleBoard(weekLabel: string): Board {
-  const visibleCards = cards.map(c => ({ ...c, area: c.area ?? projects.find(p => p.id === c.projectId)?.area ?? null }));
-  return { source: "sample", columns: COLUMNS, weekLabel, areas: AREAS, projects, cards: visibleCards, warnings: [], fetchedAt: Date.now() };
+function sampleBoard(): Omit<Board, "weekLabel"> {
+  const visibleCards = state.cards.map(c => ({ ...c, area: c.area ?? projects.find(p => p.id === c.projectId)?.area ?? null }));
+  return { source: "sample", columns: COLUMNS, areas: AREAS, projects, cards: visibleCards, warnings: [], fetchedAt: Date.now() };
 }
 
-const touch = (id: string, f: (c: Card) => Card) => { cards = cards.map(c => (c.id === id ? { ...f(c), sort: -Date.now() } : c)); };
+const touch = (id: string, f: (c: Card) => Card) => { state.cards = state.cards.map(c => (c.id === id ? { ...f(c), sort: -Date.now() } : c)); };
 
 sampleBoard.move = async (id: string, column: Column) => touch(id, c => ({ ...c, column, status: column }));
 sampleBoard.setApp = async (id: string, status: string) => touch(id, c => ({ ...c, status, column: appColumn(status, 0) ?? "waiting" }));
 sampleBoard.add = async (c: NewCard & { column: Column }) => {
-  cards.push(card({ source: c.agent ? "agent" : "task", ...cardTitle(c.title), column: c.column, area: c.area ?? null, projectId: c.projectId ?? null, agent: c.agent ?? undefined, request: c.request }));
-  cards[cards.length - 1].sort = -Date.now();
+  state.cards.push(card({ source: c.agent ? "agent" : "task", ...cardTitle(c.title), column: c.column, area: c.area ?? null, projectId: c.projectId ?? null, agent: c.agent ?? undefined, request: c.request }));
+  state.cards[state.cards.length - 1].sort = -Date.now();
 };
 sampleBoard.edit = async (id: string, { title, area, projectId, agent, request }: CardEdits) => {
-  if (!cards.some(c => c.id === id && c.source !== "app")) throw new Error("Not a board task");
+  if (!state.cards.some(c => c.id === id && c.source !== "app")) throw new Error("Not a board task");
   touch(id, c => ({
     ...c,
     ...(title !== undefined ? cardTitle(title) : {}),
@@ -59,8 +60,8 @@ sampleBoard.edit = async (id: string, { title, area, projectId, agent, request }
   }));
 };
 sampleBoard.remove = async (id: string) => {
-  if (!cards.some(c => c.id === id && c.source !== "app")) throw new Error("Not a board task");
-  cards = cards.filter(c => c.id !== id);
+  if (!state.cards.some(c => c.id === id && c.source !== "app")) throw new Error("Not a board task");
+  state.cards = state.cards.filter(c => c.id !== id);
 };
 sampleBoard.agent = async (id: string, status: string, result?: string) =>
   touch(id, c => ({

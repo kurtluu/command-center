@@ -242,6 +242,15 @@ button.kmain:focus-visible { outline: 2px solid var(--accent); outline-offset: -
 .kfull { white-space: pre-wrap; font: 12px/1.45 ui-monospace, SFMono-Regular, monospace; background: var(--glass-2); border-radius: 8px; padding: 8px; max-height: 320px; overflow: auto; margin: 0 0 8px; }
 .kactions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .kactions button.primary { margin: 0; }
+.kactivity { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 8px; }
+.kactivity h4 { margin: 0 0 6px; font-size: inherit; }
+.kactivity-list { list-style: none; padding: 0; margin: 0 0 8px; max-height: 300px; overflow: auto; }
+.kactivity-list li { border-bottom: 1px solid var(--border); padding: 6px 0; overflow-wrap: anywhere; }
+.kactivity-list time { display: block; color: var(--ink-2); font-size: 11px; }
+.kactivity-list .kreq { margin: 3px 0 0; }
+.kactivity-list summary { cursor: pointer; margin-top: 4px; }
+.kcomment { display: grid; justify-items: start; gap: 6px; }
+.kcomment textarea { box-sizing: border-box; width: 100%; resize: vertical; font: inherit; color: var(--ink); background: var(--glass-2); border: 1px solid var(--border); border-radius: 8px; padding: 6px; }
 button.ghost.danger { color: color-mix(in srgb, var(--critical) 75%, var(--ink)); border-color: color-mix(in srgb, var(--critical) 55%, var(--border)); }
 button.ghost.danger:hover:not(:disabled) { color: var(--ink); background: color-mix(in srgb, var(--critical) 28%, var(--card)); }
 .delete-dialog { width: min(100% - 32px, 380px); color: var(--ink); background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 20px; box-shadow: 0 12px 44px rgba(0,0,0,.4); }

@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AGENTS, APP_STATUSES, type Board, type Card, type CardEdits, type Column, type NewCard, type Project } from "@/lib/board-shared";
+import CardActivity from "./CardActivity";
 import { ago, useTheme, useUrlParam, ViewSwitch } from "./shell";
 
 // One Kanban for Notion tasks, applications and agent cards. Filters: an area, a project, Agents or Applications.
@@ -194,7 +195,7 @@ export default function BoardView() {
                     open={open === c.id} onToggle={() => setOpen(o => (o === c.id ? null : c.id))}
                     onDragStart={() => setDragId(c.id)} onDragEnd={() => { setDragId(null); setOverCol(null); }}
                     onMove={col => move(c, col)} onAppStatus={s => setAppStatus(c, s)} onRun={() => run(c)} onEdit={() => setEditor(c)}
-                    onDelete={() => setPendingDelete(c)} columns={data.columns} />
+                    onDelete={() => setPendingDelete(c)} columns={data.columns} fetchedAt={data.fetchedAt} />
                 ))}
                 {cards.length === 0 && <div className="col-empty">{dragId ? "Drop here" : "Nothing here"}</div>}
               </div>
@@ -215,9 +216,9 @@ function Chip({ on, onClick, label, n, color, small }: { on: boolean; onClick: (
   );
 }
 
-function CardView({ card: c, color, project, open, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onDelete, columns }: {
+function CardView({ card: c, color, project, open, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onDelete, columns, fetchedAt }: {
   card: Card; color: string; project?: Project; open: boolean; onToggle: () => void; onDragStart: () => void; onDragEnd: () => void;
-  onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: () => void; onEdit: () => void; onDelete: () => void; columns: Board["columns"];
+  onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: () => void; onEdit: () => void; onDelete: () => void; columns: Board["columns"]; fetchedAt: number;
 }) {
   const [result, setResult] = useState<string | null>(null);
   const draggable = c.source !== "app";
@@ -269,6 +270,7 @@ function CardView({ card: c, color, project, open, onToggle, onDragStart, onDrag
             {c.url && c.url !== "#" && <a className="ghost-link" href={c.url} target="_blank" rel="noreferrer">Open in Notion ↗</a>}
             {c.source !== "app" && <button className="ghost danger" disabled={running} onClick={onDelete}>Delete</button>}
           </div>
+          <CardActivity id={c.id} fetchedAt={fetchedAt} />
         </div>
       )}
     </article>
