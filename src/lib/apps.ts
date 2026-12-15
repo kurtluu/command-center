@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { googleFetch, hasGoogleCredentials } from "./google/auth.ts";
 import type { AppConfig } from "./types.ts";
 import type { Card, Column } from "./board-shared.ts";
@@ -31,7 +32,9 @@ function parseMd(md: string, now: number): number | null {
   return t;
 }
 
-export async function getAppCards(config: AppConfig, now = Date.now()): Promise<Card[]> {
+type AppCard = Card & { activityKey: string };
+
+export async function getAppCards(config: AppConfig, now = Date.now()): Promise<AppCard[]> {
   const tab = config.board?.apps?.tab;
   if (!config.sheet || !tab) return [];
   if (!hasGoogleCredentials()) throw new Error("no Google token");
@@ -45,7 +48,7 @@ export async function getAppCards(config: AppConfig, now = Date.now()): Promise<
   const col = (name: string) => header.indexOf(name);
   const c = { company: col("company"), role: col("role"), applied: col("applied"), update: col("update"), status: col("status"), next: col("next action"), nextDate: col("next action date"), notes: col("notes") };
   const closedMs = (config.board?.apps?.closedDays ?? 14) * 86_400_000;
-  const cards: Card[] = [];
+  const cards: AppCard[] = [];
   for (let i = 1; i < rows.length; i++) {
     const r = rows[i];
     const get = (k: number) => (k >= 0 ? (r[k] || "").trim() : "");
@@ -60,6 +63,7 @@ export async function getAppCards(config: AppConfig, now = Date.now()): Promise<
     const next = [get(c.next), get(c.nextDate)].filter(Boolean).join(" · ");
     cards.push({
       id: `app:${i + 1}`, source: "app", title: company, subtitle: get(c.role), column, status,
+      activityKey: `app:${createHash("sha256").update(JSON.stringify([config.sheet.spreadsheetId, tab, company, get(c.role), get(c.applied)])).digest("hex")}`,
       area: "Job Search", projectId: null,
       meta: next ? `Next: ${next}` : get(c.applied) ? `Applied ${get(c.applied)}` : undefined,
       notes: get(c.notes) || undefined,

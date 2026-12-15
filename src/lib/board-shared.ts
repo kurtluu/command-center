@@ -9,11 +9,26 @@ export const COLUMNS = [
 ] as const;
 export type Column = (typeof COLUMNS)[number]["id"];
 
+export const AGENTS = ["Claude Code", "Antigravity", "Hermes", "Emmy"] as const;
+export type AgentName = (typeof AGENTS)[number];
+
+export type CardActivity = {
+  id: string;
+  at: string;
+} & (
+  | { kind: "comment"; text: string }
+  | { kind: "status"; from: string; to: string }
+  | { kind: "result"; text: string; file?: string }
+);
+
+export const COMMENT_LIMIT = 4000;
+
 export type Card = {
   id: string; // notion page id, or "app:<row>"
   source: "task" | "agent" | "app";
   title: string;
   subtitle?: string;
+  fullTitle?: string;
   column: Column;
   status: string; // the source's own status text
   area: string | null;
@@ -21,7 +36,7 @@ export type Card = {
   meta?: string;
   notes?: string;
   url?: string; // open in Notion
-  agent?: "Claude Code" | "Hermes";
+  agent?: AgentName;
   request?: string;
   result?: string;
   sort: number; // lower first within a column
@@ -55,6 +70,12 @@ export const AREAS: Area[] = [
 ];
 
 export type NewCard = { title: string; area?: string | null; projectId?: string | null; agent?: Card["agent"] | null; request?: string; column?: Column };
+export type CardEdits = Partial<Omit<NewCard, "column">>;
+
+export function cardTitle(fullTitle: string) {
+  const [title, ...rest] = fullTitle.split("\n");
+  return { title, subtitle: rest.join(" · ") || undefined, fullTitle: rest.length ? fullTitle : undefined };
+}
 
 /** Status options offered on application cards, in pipeline order. */
 export const APP_STATUSES = ["Pending", "Recruiter Screen", "HM Interview", "Final Round", "Offer", "Rejected", "Withdrew"];

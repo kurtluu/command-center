@@ -47,6 +47,29 @@ This copies the code (never `fixtures/` or `.env*.local`), runs `npm ci` + `next
 
 Changed only rules/targets? `deploy/deploy-mini.sh --no-build`. Config is re-read on every request.
 
+### Auto-update on pushes to `main` (once, on the mini)
+
+After this change lands on `main`, run the following as the logged-in Mac mini user. Use a
+GitHub URL that the mini can fetch without an interactive prompt for subsequent updates.
+
+```bash
+setup="$(mktemp -d)"
+git clone --depth 1 --branch main https://github.com/kurtluu/command-center.git "$setup"
+"$setup/deploy/install-auto-update.sh"
+```
+
+For a different clone URL (for example, SSH), use it in the clone command and set `REPO_URL`
+when running the installer. The installer converts the old rsynced `~/command-center` to a Git
+checkout: it replaces tracked files with `main`, keeping the mini's `.env.local`,
+`config/command-center.json`, and `fixtures/`. Back up any local edits to tracked files first.
+
+While that user is logged in, the updater checks GitHub every minute and builds and restarts
+Command Center when there is a new commit. No inbound connection or Tailscale change is needed.
+See `~/Library/Logs/command-center-updater.log` and `~/Library/Logs/command-center-updater.err.log`
+for results. After enabling it, stop using the MacBook rsync deploy so it cannot dirty the mini's
+checkout; push tracked changes to `main` instead. To disable automatic updates without stopping
+Command Center, run `~/command-center/deploy/install-auto-update.sh --uninstall` on the mini.
+
 ## 4. Tailscale (once, on the mini)
 
 ```bash
@@ -85,6 +108,18 @@ board says so and shows tasks only. Agent cards run Claude Code (`~/.local/bin/c
 or Hermes (its API on 127.0.0.1:8642, key read from `~/.hermes/.env`). Results are saved in
 `~/.local/share/command-center/runs/`. Paths are in `config/command-center.json` under `board`.
 
+Open a card to add a comment and view its activity history. Command Center keeps comments, status changes it
+makes, and agent results in the mini's local `fixtures/card-activity/` directory; keep it when migrating the board.
+It doesn't backfill earlier activity or track edits made directly in Notion or Sheets.
+
+To send an agent card to Emmy, copy the HTTPS webhook URL and secret from the
+[Emmy automation settings](https://app.devin.ai/automations/27aff9b3865b4b4d894e253f00aae74e)
+into `EMMY_WEBHOOK_URL` and `EMMY_WEBHOOK_SECRET` in the mini's gitignored
+`~/command-center/.env.local`, then restart the service. Select **Emmy** when
+creating a card and press **Run** to send it. After Devin accepts it, the card
+moves to **Waiting** with a dispatch confirmation; results come back via Emmy,
+not through the board.
+
 **Notes folder inside ~/Documents, ~/Desktop or iCloud Drive?** macOS doesn't let a background service open
 those folders, so a Claude Code run hangs before it starts. Either give the service's `node` Full Disk Access
 (System Settings → Privacy & Security, on the mini's screen), or have it start Claude Code over SSH to itself,
@@ -115,7 +150,8 @@ the **Messages app on the mini**, so that Mac must be signed in to iMessage. Ide
 1. In `config/command-center.json`, set `alerts.imessage.to` to your phone number (`+15551234567`) or Apple ID email.
    Empty means dry run: alerts are logged but not sent. Tune the rest of `alerts` (caps, quiet hours, checkpoints)
    to taste. `npm run alerts:preview -- --sweep 2026-11-30 7` shows what a past week would have sent.
-2. Deploy (`deploy/deploy-mini.sh --no-build` if only the config changed).
+2. If auto-update is enabled, edit that local config on the mini rather than redeploying from the MacBook.
+   Otherwise, deploy as above (`deploy/deploy-mini.sh --no-build` if only the config changed).
 3. Send a test **on the mini** while you can see its screen (Screen Sharing works):
    ```bash
    curl -X POST http://127.0.0.1:4321/api/alerts/test

@@ -43,8 +43,14 @@ export async function queryDataSource(id: string, filter?: unknown, sorts?: unkn
   return out;
 }
 
+export const getPage = (id: string) =>
+  call<NotionPage & { parent: { data_source_id?: string } }>(`/pages/${encodeURIComponent(id)}`, { method: "GET" });
+
 export const updatePage = (id: string, properties: Record<string, unknown>) =>
   call<NotionPage>(`/pages/${id}`, { method: "PATCH", body: { properties } });
+
+export const trashPage = (id: string) =>
+  call<NotionPage>(`/pages/${encodeURIComponent(id)}`, { method: "PATCH", body: { in_trash: true } });
 
 export const createPage = (dataSourceId: string, properties: Record<string, unknown>) =>
   call<NotionPage>("/pages", { method: "POST", body: { parent: { type: "data_source_id", data_source_id: dataSourceId }, properties } });

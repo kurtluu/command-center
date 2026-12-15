@@ -1,0 +1,45 @@
+import { createHash, randomUUID } from "node:crypto";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { CardActivity } from "./board-shared.ts";
+
+type ActivityInput<T = CardActivity> = T extends CardActivity ? Omit<T, "id" | "at"> : never;
+
+const g = globalThis as typeof globalThis & { __ccSampleActivity?: Map<string, CardActivity[]> };
+const sampleActivity = (g.__ccSampleActivity ??= new Map());
+
+function activityFile(key: string) {
+  const name = createHash("sha256").update(key).digest("hex");
+  return join(process.env.COMMAND_CENTER_ACTIVITY_DIR || "fixtures/card-activity", `${name}.jsonl`);
+}
+
+export function readActivity(key: string, sample: boolean): CardActivity[] {
+  if (sample) return (sampleActivity.get(key) ?? []).slice().reverse();
+  try {
+    const lines = readFileSync(/* turbopackIgnore: true */ activityFile(key), "utf8").trim();
+    return lines ? lines.split("\n").reverse().map(line => JSON.parse(line) as CardActivity) : [];
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw e;
+  }
+}
+
+export function recordActivity(key: string, sample: boolean, ...changes: ActivityInput[]) {
+  if (!changes.length) return;
+  const at = new Date().toISOString();
+  const entries = changes.map(change => ({ ...change, at, id: randomUUID() }));
+  if (sample) {
+    sampleActivity.set(key, [...(sampleActivity.get(key) ?? []), ...entries]);
+    return;
+  }
+  const file = activityFile(key);
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  appendFileSync(file, entries.map(entry => JSON.stringify(entry) + "\n").join(""), { mode: 0o600 });
+}
+
+export function recordTransition(key: string, sample: boolean, from: string, to: string, result?: { text: string; file?: string }) {
+  const changes: ActivityInput[] = [];
+  if (from !== to) changes.push({ kind: "status", from, to });
+  if (result?.text) changes.push({ kind: "result", ...result });
+  recordActivity(key, sample, ...changes);
+}
