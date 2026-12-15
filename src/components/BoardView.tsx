@@ -390,6 +390,7 @@ function CardForm({ card, projects, areas, area, projectId, agentDefault, onClos
     const end = at(endDate || (endTime ? startDate : ""), endTime);
     try {
       if (startTime && !startDate) throw new Error("Give the start a date");
+      if ((endDate || endTime) && !startDate) throw new Error("Give a start before an end");
       if (card) {
         const edits: CardEdits = {};
         if (title.trim() !== originalTitle.trim()) edits.title = title;
