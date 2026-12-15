@@ -1,16 +1,16 @@
 import { getAppCards, setAppStatus } from "./apps.ts";
 import { loadConfig } from "./config.ts";
-import { createPage, hasNotion, type NotionPage, queryDataSource, read, updatePage, write } from "./notion.ts";
+import { createPage, getPage, hasNotion, type NotionPage, queryDataSource, read, updatePage, write } from "./notion.ts";
 import { sampleBoard } from "./board-sample.ts";
 import { isRunning } from "./run-state.ts";
 import type { AppConfig } from "./types.ts";
-import { AREAS, COLUMNS, NOTION_HEX, type Board, type Card, type Column, type NewCard, type Project } from "./board-shared.ts";
+import { AGENTS, AREAS, cardTitle, COLUMNS, NOTION_HEX, type Board, type Card, type CardEdits, type Column, type NewCard, type Project } from "./board-shared.ts";
 
 // One Kanban for Notion tasks, Apps-sheet applications and agent cards. Each source stays its own source of
 // truth: this module maps its statuses onto the shared columns, and maps a move back to a status.
 
 export { AREAS, COLUMNS, NOTION_HEX } from "./board-shared.ts";
-export type { Area, Board, Card, Column, NewCard, Project } from "./board-shared.ts";
+export type { Area, Board, Card, CardEdits, Column, NewCard, Project } from "./board-shared.ts";
 
 // Task status ⇄ column. "Running" and "Needs review" belong to agent runs.
 const STATUS_TO_COLUMN: Record<string, Column> = {
@@ -30,10 +30,8 @@ function taskCard(p: NotionPage, projects: Map<string, Project>): Card {
   if (interrupted) status = "Waiting";
   const projectId = read.relation(p, P.project)[0] ?? null;
   const agent = read.select(p, P.agent) as Card["agent"] | null;
-  const title = read.title(p, P.name);
-  const [first, ...rest] = (title || "(untitled)").split("\n");
   return {
-    id: p.id, source: agent ? "agent" : "task", title: first, subtitle: rest.join(" · ") || undefined,
+    id: p.id, source: agent ? "agent" : "task", ...cardTitle(read.title(p, P.name) || "(untitled)"),
     column: STATUS_TO_COLUMN[status] ?? "backlog", status,
     area: read.select(p, P.area) ?? (projectId ? projects.get(projectId)?.area ?? null : null),
     projectId, url: p.url,
@@ -115,6 +113,35 @@ export async function createCard(input: NewCard): Promise<void> {
   if (input.agent) props[P.agent] = write.select(input.agent);
   if (input.request) props[P.request] = write.text(input.request);
   await createPage(config.board!.notion.tasks, props);
+}
+
+export async function editCard(id: string, input: CardEdits): Promise<void> {
+  if (typeof id !== "string" || !id.trim() || id.startsWith("app:")) throw new Error("Pick a task or agent card to edit");
+  const { area, projectId, agent, request } = input;
+  let { title } = input;
+  if (title !== undefined) {
+    if (typeof title !== "string" || !(title = title.trim())) throw new Error("A card needs a title");
+  }
+  if (agent != null && !AGENTS.some(name => name === agent)) throw new Error("Pick a supported agent");
+  if (area != null && typeof area !== "string") throw new Error("Invalid area");
+  if (projectId != null && typeof projectId !== "string") throw new Error("Invalid project");
+  if (request !== undefined && typeof request !== "string") throw new Error("Invalid request");
+
+  if (isRunning(id)) throw new Error("Wait for the run to finish before editing this card");
+  if (!hasNotion()) return sampleBoard.edit(id, { title, area, projectId, agent, request });
+  const tasks = loadConfig().board?.notion.tasks;
+  if (!tasks) throw new Error("No tasks data source configured");
+  const page = await getPage(id);
+  if (page.parent.data_source_id?.replaceAll("-", "") !== tasks.replaceAll("-", "")) throw new Error("Not a board task");
+  if (isRunning(page.id)) throw new Error("Wait for the run to finish before editing this card");
+
+  const props: Record<string, unknown> = {};
+  if (title !== undefined) props[P.name] = write.title(title);
+  if (area !== undefined) props[P.area] = write.select(area);
+  if (projectId !== undefined) props[P.project] = write.relation(projectId ? [projectId] : []);
+  if (agent !== undefined) props[P.agent] = write.select(agent);
+  if (request !== undefined) props[P.request] = write.text(request);
+  if (Object.keys(props).length) await updatePage(page.id, props);
 }
 
 /** Used by the agent runner: status + result text on an agent card. */

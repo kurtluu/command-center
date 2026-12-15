@@ -17,6 +17,7 @@ export type Card = {
   source: "task" | "agent" | "app";
   title: string;
   subtitle?: string;
+  fullTitle?: string;
   column: Column;
   status: string; // the source's own status text
   area: string | null;
@@ -58,6 +59,12 @@ export const AREAS: Area[] = [
 ];
 
 export type NewCard = { title: string; area?: string | null; projectId?: string | null; agent?: Card["agent"] | null; request?: string; column?: Column };
+export type CardEdits = Partial<Omit<NewCard, "column">>;
+
+export function cardTitle(fullTitle: string) {
+  const [title, ...rest] = fullTitle.split("\n");
+  return { title, subtitle: rest.join(" · ") || undefined, fullTitle: rest.length ? fullTitle : undefined };
+}
 
 /** Status options offered on application cards, in pipeline order. */
 export const APP_STATUSES = ["Pending", "Recruiter Screen", "HM Interview", "Final Round", "Offer", "Rejected", "Withdrew"];
