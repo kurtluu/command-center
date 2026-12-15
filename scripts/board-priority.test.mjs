@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { compareWeekCards, isDueDate } from "../src/lib/board-shared.ts";
+import { createCard, editCard, getBoard } from "../src/lib/board.ts";
+
+function useBoardConfig(t, notionToken) {
+  const token = process.env.NOTION_TOKEN;
+  const config = process.env.COMMAND_CENTER_CONFIG;
+  t.after(() => {
+    if (token === undefined) delete process.env.NOTION_TOKEN;
+    else process.env.NOTION_TOKEN = token;
+    if (config === undefined) delete process.env.COMMAND_CENTER_CONFIG;
+    else process.env.COMMAND_CENTER_CONFIG = config;
+  });
+  if (notionToken === undefined) delete process.env.NOTION_TOKEN;
+  else process.env.NOTION_TOKEN = notionToken;
+  process.env.COMMAND_CENTER_CONFIG = "config/command-center.example.json";
+}
+
+test("This week sorts by priority, then the earliest due date, then the most recent change", () => {
+  const card = (id, sort, priority, due) => ({ id, sort, priority, due });
+  const cards = [
+    card("none-recent", 1),
+    card("low", 2, "Low"),
+    card("high-later", 3, "High", "2026-12-20"),
+    card("due-only", 4, undefined, "2026-12-16"),
+    card("high-sooner", 5, "High", "2026-12-17"),
+    card("high-undated", 6, "High"),
+    card("medium", 7, "Medium", "2026-12-30"),
+    card("none-older", 8),
+  ];
+  assert.deepEqual(cards.sort(compareWeekCards).map(c => c.id),
+    ["high-sooner", "high-later", "high-undated", "medium", "low", "due-only", "none-recent", "none-older"]);
+});
+
+test("due dates must be real calendar dates", () => {
+  assert.ok(isDueDate("2026-12-18"));
+  assert.ok(!isDueDate("2026-02-30"));
+  assert.ok(!isDueDate("12/18/2026"));
+  assert.ok(!isDueDate(null));
+});
+
+test("sample cards keep, change and clear their priority and due date", async t => {
+  useBoardConfig(t);
+  await createCard({ title: "Prioritize me", column: "week", priority: "Medium", due: "2026-12-18" });
+  const { id } = (await getBoard()).cards.find(c => c.title === "Prioritize me");
+  const find = async () => (await getBoard()).cards.find(c => c.id === id);
+  assert.deepEqual(await find().then(c => [c.priority, c.due, c.column]), ["Medium", "2026-12-18", "week"]);
+
+  await editCard(id, { priority: "High" });
+  assert.deepEqual(await find().then(c => [c.priority, c.due]), ["High", "2026-12-18"]);
+  await editCard(id, { priority: null, due: null });
+  assert.deepEqual(await find().then(c => [c.priority, c.due]), [undefined, undefined]);
+
+  await assert.rejects(editCard(id, { priority: "Urgent" }), /High, Medium or Low/);
+  await assert.rejects(editCard(id, { due: "tomorrow" }), /YYYY-MM-DD/);
+  await assert.rejects(createCard({ title: "Bad", due: "2026-13-01" }), /YYYY-MM-DD/);
+});
+
+test("Notion tasks read and write the Priority and Due properties", async t => {
+  useBoardConfig(t, "stub-notion-token");
+  const writes = [];
+  const task = {
+    id: "test-task", url: "https://notion.so/test-task", last_edited_time: "2026-12-15T10:00:00.000Z",
+    parent: { data_source_id: "YOUR_TASKS_DATA_SOURCE_ID" },
+    properties: {
+      Name: { title: [{ plain_text: "Ship it" }] }, Status: { status: { name: "This week" } },
+      Priority: { select: { name: "high" } }, Due: { date: { start: "2026-12-18T09:00:00.000-08:00" } },
+    },
+  };
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    if (url.endsWith("/data_sources/YOUR_TASKS_DATA_SOURCE_ID/query")) return Response.json({ results: [task], has_more: false });
+    if (url.endsWith("/query")) return Response.json({ results: [], has_more: false });
+    if (url === "https://api.notion.com/v1/pages") { writes.push(JSON.parse(init.body).properties); return Response.json(task); }
+    if (url === "https://api.notion.com/v1/pages/test-task") {
+      if (init.method === "PATCH") writes.push(JSON.parse(init.body).properties);
+      return Response.json(task);
+    }
+    return new Response("not found", { status: 404 });
+  });
+
+  const card = (await getBoard()).cards.find(c => c.id === "test-task");
+  assert.deepEqual([card.priority, card.due], ["High", "2026-12-18"]);
+
+  await createCard({ title: "New", column: "week", priority: "Low", due: "2026-12-19" });
+  await editCard(task.id, { priority: "Medium", due: "2026-12-20" });
+  await editCard(task.id, { priority: null, due: null });
+  assert.deepEqual(writes.map(w => [w.Priority, w.Due]), [
+    [{ select: { name: "Low" } }, { date: { start: "2026-12-19" } }],
+    [{ select: { name: "Medium" } }, { date: { start: "2026-12-20" } }],
+    [{ select: null }, { date: null }],
+  ]);
+});

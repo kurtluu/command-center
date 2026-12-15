@@ -5,13 +5,13 @@ import { createPage, getPage, hasNotion, type NotionPage, queryDataSource, read,
 import { sampleBoard } from "./board-sample.ts";
 import { isRunning } from "./run-state.ts";
 import type { AppConfig } from "./types.ts";
-import { AGENTS, AREAS, cardTitle, COLUMNS, COMMENT_LIMIT, NOTION_HEX, type Board, type Card, type CardEdits, type Column, type NewCard, type Project } from "./board-shared.ts";
+import { AGENTS, AREAS, cardTitle, COLUMNS, COMMENT_LIMIT, isDueDate, NOTION_HEX, PRIORITIES, type Board, type Card, type CardEdits, type Column, type NewCard, type Project } from "./board-shared.ts";
 
 // One Kanban for Notion tasks, Apps-sheet applications and agent cards. Each source stays its own source of
 // truth: this module maps its statuses onto the shared columns, and maps a move back to a status.
 
 export { AREAS, COLUMNS, NOTION_HEX } from "./board-shared.ts";
-export type { Area, Board, Card, CardEdits, Column, NewCard, Project } from "./board-shared.ts";
+export type { Area, Board, Card, CardEdits, Column, NewCard, Priority, Project } from "./board-shared.ts";
 
 // Task status ⇄ column. "Running" and "Needs review" belong to agent runs.
 const STATUS_TO_COLUMN: Record<string, Column> = {
@@ -19,7 +19,7 @@ const STATUS_TO_COLUMN: Record<string, Column> = {
 };
 const COLUMN_TO_STATUS: Record<Column, string> = { backlog: "To-Do's", week: "This week", doing: "In progress", waiting: "Waiting", done: "Done" };
 
-const P = { name: "Name", status: "Status", area: "Project", project: "Linked project", agent: "Agent", request: "Request", result: "Result", completed: "Completed" };
+const P = { name: "Name", status: "Status", area: "Project", project: "Linked project", agent: "Agent", request: "Request", result: "Result", completed: "Completed", priority: "Priority", due: "Due" };
 
 const INTERRUPTED = "Run interrupted: the Command Center restarted while this was running. Press Run again.";
 const taskStatus = (p: NotionPage) => read.status(p, P.status) || COLUMN_TO_STATUS.backlog;
@@ -34,6 +34,13 @@ async function writeStatusInOrder(id: string, writeStatus: () => Promise<void>) 
   statusWrites.set(id, write);
   try { await write; }
   finally { if (statusWrites.get(id) === write) statusWrites.delete(id); }
+}
+
+const priorityOf = (name: string | null) => PRIORITIES.find(x => x.toLowerCase() === name?.trim().toLowerCase());
+
+function checkSchedule({ priority, due }: Pick<NewCard, "priority" | "due">) {
+  if (priority != null && !PRIORITIES.includes(priority)) throw new Error("Pick High, Medium or Low priority");
+  if (due != null && !isDueDate(due)) throw new Error("Due date must be YYYY-MM-DD");
 }
 
 function taskCard(p: NotionPage, projects: Map<string, Project>): Card {
@@ -52,6 +59,7 @@ function taskCard(p: NotionPage, projects: Map<string, Project>): Card {
     agent: agent ?? undefined, request: read.text(p, P.request) || undefined, result: interrupted ? INTERRUPTED : read.text(p, P.result) || undefined,
     meta: status === "Running" ? "Agent running…" : status === "Needs review" ? "Agent finished · review the result"
       : interrupted ? "Run interrupted · press Run again" : undefined,
+    priority: priorityOf(read.select(p, P.priority)), due: read.date(p, P.due)?.slice(0, 10) || undefined,
     sort: -Date.parse(p.last_edited_time),
   };
 }
@@ -190,18 +198,21 @@ export async function createCard(input: NewCard): Promise<void> {
   const title = input.title.trim();
   if (!title) throw new Error("A card needs a title");
   const column = input.column ?? "backlog";
+  checkSchedule(input);
   if (!hasNotion()) return sampleBoard.add({ ...input, title, column });
   const props: Record<string, unknown> = { [P.name]: write.title(title), [P.status]: write.status(COLUMN_TO_STATUS[column]) };
   if (input.area) props[P.area] = write.select(input.area);
   if (input.projectId) props[P.project] = write.relation([input.projectId]);
   if (input.agent) props[P.agent] = write.select(input.agent);
   if (input.request) props[P.request] = write.text(input.request);
+  if (input.priority) props[P.priority] = write.select(input.priority);
+  if (input.due) props[P.due] = write.date(input.due);
   await createPage(config.board!.notion.tasks, props);
 }
 
 export async function editCard(id: string, input: CardEdits): Promise<void> {
   if (typeof id !== "string" || !id.trim() || id.startsWith("app:")) throw new Error("Pick a task or agent card to edit");
-  const { area, projectId, agent, request } = input;
+  const { area, projectId, agent, request, priority, due } = input;
   let { title } = input;
   if (title !== undefined) {
     if (typeof title !== "string" || !(title = title.trim())) throw new Error("A card needs a title");
@@ -210,9 +221,10 @@ export async function editCard(id: string, input: CardEdits): Promise<void> {
   if (area != null && typeof area !== "string") throw new Error("Invalid area");
   if (projectId != null && typeof projectId !== "string") throw new Error("Invalid project");
   if (request !== undefined && typeof request !== "string") throw new Error("Invalid request");
+  checkSchedule({ priority, due });
 
   if (isRunning(id)) throw new Error("Wait for the run to finish before editing this card");
-  if (!hasNotion()) return sampleBoard.edit(id, { title, area, projectId, agent, request });
+  if (!hasNotion()) return sampleBoard.edit(id, { title, area, projectId, agent, request, priority, due });
   const tasks = loadConfig().board?.notion.tasks;
   if (!tasks) throw new Error("No tasks data source configured");
   const page = await getPage(id);
@@ -225,6 +237,8 @@ export async function editCard(id: string, input: CardEdits): Promise<void> {
   if (projectId !== undefined) props[P.project] = write.relation(projectId ? [projectId] : []);
   if (agent !== undefined) props[P.agent] = write.select(agent);
   if (request !== undefined && request.trim() !== read.text(page, P.request)) props[P.request] = write.text(request);
+  if (priority !== undefined) props[P.priority] = write.select(priority);
+  if (due !== undefined) props[P.due] = write.date(due);
   if (Object.keys(props).length) await updatePage(page.id, props);
 }
 
