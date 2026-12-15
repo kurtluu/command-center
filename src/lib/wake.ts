@@ -100,13 +100,14 @@ export function computeWake(fm: Record<string, unknown>, tz: string, now: number
 
   const todayRow: WakeDay = byDate.get(todayIso) ?? { date: todayIso, woke: null, target: started ? target : null, result: started ? "pending" : "none" };
 
-  // Past days after the start with no row were days without a morning brief: misses.
+  // Past days with no score are misses once the streak has started.
   const days: WakeDay[] = [];
   for (let i = 13; i >= 0; i--) {
     const iso = isoDate(addDays(today, -i));
     const row = byDate.get(iso);
     if (iso === todayIso) days.push(todayRow);
-    else if (row) days.push(row);
+    else if (row && row.result !== "pending") days.push(row);
+    else if (row) days.push({ ...row, result: iso >= startDate ? "miss" : "none" });
     else days.push({ date: iso, woke: null, target: null, result: iso >= startDate ? "miss" : "none" });
   }
 

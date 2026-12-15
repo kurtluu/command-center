@@ -100,8 +100,10 @@ function savedRun(name: string): SkillRun | null {
   if (!file) return null;
   try {
     const raw = readFileSync(join(dir, file), "utf8");
-    const fm = Object.fromEntries([...raw.matchAll(/^(\w+): (.*)$/gm)].map(m => [m[1], m[2]]));
-    const body = raw.replace(/^---\n[\s\S]*?\n---\n\n?/, "").trim();
+    const header = raw.match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
+    const metadata = header?.[1] ?? "";
+    const fm = Object.fromEntries([...metadata.matchAll(/^(\w+): (.*)$/gm)].map(m => [m[1], m[2]]));
+    const body = raw.slice(header?.[0].length ?? 0).trim();
     const started = Date.parse(fm.started) || statSync(join(dir, file)).mtimeMs;
     return { name, state: fm.state === "failed" ? "failed" : "done", started, finished: Date.parse(fm.finished) || undefined, text: body, file };
   } catch {
