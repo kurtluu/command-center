@@ -102,6 +102,8 @@ The Board reads and writes Notion's `To-Do's Kanban` and `Projects`. Without a t
    echo "NOTION_TOKEN=paste_secret_here" >> ~/command-center/.env.local
    launchctl kickstart -k gui/$(id -u)/local.command-center
    ```
+4. For card priority and due dates, add two properties to **To-Do's Kanban**: `Priority` (Select: High, Medium, Low)
+   and `Due` (Date). The This week column sorts by priority, then the earliest due date, then the most recently changed.
 
 Applications come from the `Apps` tab and need a Google token with the Sheets scope (see § 1); until then the
 board says so and shows tasks only. Agent cards run Claude Code (`~/.local/bin/claude`, in your notes folder: `board.agents.vaultDir`)

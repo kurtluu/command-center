@@ -66,6 +66,7 @@ export const read = {
   status: (p: NotionPage, name: string): string | null => p.properties[name]?.status?.name ?? null,
   checkbox: (p: NotionPage, name: string): boolean => Boolean(p.properties[name]?.checkbox),
   url: (p: NotionPage, name: string): string | null => p.properties[name]?.url ?? null,
+  date: (p: NotionPage, name: string): string | null => p.properties[name]?.date?.start ?? null,
   relation: (p: NotionPage, name: string): string[] => (p.properties[name]?.relation || []).map((r: { id: string }) => r.id),
 };
 

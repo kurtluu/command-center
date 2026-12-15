@@ -12,6 +12,9 @@ export type Column = (typeof COLUMNS)[number]["id"];
 export const AGENTS = ["Claude Code", "Antigravity", "Hermes", "Emmy"] as const;
 export type AgentName = (typeof AGENTS)[number];
 
+export const PRIORITIES = ["High", "Medium", "Low"] as const;
+export type Priority = (typeof PRIORITIES)[number];
+
 export type CardActivity = {
   id: string;
   at: string;
@@ -39,6 +42,8 @@ export type Card = {
   agent?: AgentName;
   request?: string;
   result?: string;
+  priority?: Priority;
+  due?: string; // YYYY-MM-DD
   sort: number; // lower first within a column
 };
 
@@ -70,8 +75,28 @@ export const AREAS: Area[] = [
   { name: "Personal", color: NOTION_HEX.gray },
 ];
 
-export type NewCard = { title: string; area?: string | null; projectId?: string | null; agent?: Card["agent"] | null; request?: string; column?: Column };
+export type NewCard = {
+  title: string; area?: string | null; projectId?: string | null; agent?: Card["agent"] | null; request?: string; column?: Column;
+  priority?: Priority | null; due?: string | null;
+};
 export type CardEdits = Partial<Omit<NewCard, "column">>;
+
+export function isDueDate(s: unknown): s is string {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const t = Date.parse(`${s}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === s;
+}
+
+const priorityRank = (c: Card) => (c.priority ? PRIORITIES.indexOf(c.priority) : PRIORITIES.length);
+/** This week's order: highest priority first, then the earliest due date, then the most recently changed. */
+export function compareWeekCards(a: Card, b: Card) {
+  return priorityRank(a) - priorityRank(b) || (a.due ?? "9999-12-31").localeCompare(b.due ?? "9999-12-31") || a.sort - b.sort;
+}
+
+/** Today as YYYY-MM-DD in the browser's (or server's) local time. */
+export function localDate(now = new Date()) {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
 
 export function cardTitle(fullTitle: string) {
   const [title, ...rest] = fullTitle.split("\n");

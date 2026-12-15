@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { findBoardCards, type CardScope } from "@/lib/board-search";
-import { AGENTS, APP_STATUSES, type Board, type Card, type CardEdits, type Column, type NewCard, type Project } from "@/lib/board-shared";
+import { AGENTS, APP_STATUSES, compareWeekCards, localDate, PRIORITIES, type Board, type Card, type CardEdits, type Column, type NewCard, type Priority, type Project } from "@/lib/board-shared";
 import BoardJump from "./BoardJump";
 import searchStyles from "./BoardSearch.module.css";
 import CardActivity from "./CardActivity";
@@ -17,6 +17,17 @@ const parseFilter = (s: string | null): CardScope => {
   const [k, ...v] = s.split(":");
   return k === "area" || k === "project" ? { kind: k, value: v.join(":") } : { kind: "all" };
 };
+const byRecent = (a: Card, b: Card) => a.sort - b.sort;
+
+function dueTag(c: Card) {
+  if (!c.due) return null;
+  const [, m, d] = c.due.split("-").map(Number);
+  const today = localDate();
+  if (c.column !== "done" && c.due < today) return { label: `Overdue · ${m}/${d}`, state: "overdue" };
+  if (c.column !== "done" && c.due === today) return { label: "Due today", state: "today" };
+  return { label: `Due ${m}/${d}`, state: "" };
+}
+
 const filterKey = (f: CardScope) => (f.kind === "area" || f.kind === "project" ? `${f.kind}:${f.value}` : f.kind === "all" ? null : f.kind);
 
 function useBoard() {
@@ -217,7 +228,7 @@ export default function BoardView() {
 
       <div className="board">
         {data.columns.map(col => {
-          const cards = visible.filter(c => c.column === col.id).sort((a, b) => a.sort - b.sort);
+          const cards = visible.filter(c => c.column === col.id).sort(col.id === "week" ? compareWeekCards : byRecent);
           return (
             <section key={col.id} className={`col ${overCol === col.id && dragId ? "over" : ""}`}
               onDragOver={e => { if (dragId) { e.preventDefault(); setOverCol(col.id); } }}
@@ -264,6 +275,7 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
   const [result, setResult] = useState<string | null>(null);
   const draggable = c.source !== "app";
   const running = c.status === "Running";
+  const due = dueTag(c);
   const showResult = async () => {
     const res = await fetch(`/api/board/result?id=${encodeURIComponent(c.id)}`);
     const json = await res.json();
@@ -281,6 +293,8 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
           {!project && c.area && c.source !== "app" && <span className="ktag">{c.area}</span>}
           {c.agent && <span className="ktag agent">{running ? "⟳ " : "⚙ "}{c.agent}</span>}
           {c.source === "app" && <span className="ktag app">{c.status}</span>}
+          {c.priority && <span className={`ktag prio-${c.priority.toLowerCase()}`} title="Priority">{c.priority}</span>}
+          {due && <span className={`ktag due ${due.state}`} title={`Due ${c.due}`}>{due.label}</span>}
         </div>
         {c.meta && <div className="km">{c.meta}</div>}
       </button>
@@ -357,6 +371,8 @@ function CardForm({ card, projects, areas, area, projectId, agentDefault, onClos
   const [p, setP] = useState((card ? card.projectId : projectId) ?? "");
   const [agent, setAgent] = useState<NonNullable<Card["agent"]> | "">(card ? card.agent ?? "" : agentDefault ? "Claude Code" : "");
   const [request, setRequest] = useState(card?.request ?? "");
+  const [priority, setPriority] = useState<Priority | "">(card?.priority ?? "");
+  const [due, setDue] = useState(card?.due ?? "");
   const [column, setColumn] = useState<Column>("backlog");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -371,10 +387,12 @@ function CardForm({ card, projects, areas, area, projectId, agentDefault, onClos
         if (p !== (card.projectId ?? "")) edits.projectId = p || null;
         if (agent !== (card.agent ?? "")) edits.agent = agent || null;
         if (request.trim() !== (card.request ?? "").trim()) edits.request = request;
+        if (priority !== (card.priority ?? "")) edits.priority = priority || null;
+        if (due !== (card.due ?? "")) edits.due = due || null;
         if (Object.keys(edits).length) await onEdit(card.id, edits);
         else onClose();
       } else {
-        await onCreate({ title, area: a || null, projectId: p || null, agent: agent || null, request: agent ? request : "", column });
+        await onCreate({ title, area: a || null, projectId: p || null, agent: agent || null, request: agent ? request : "", column, priority: priority || null, due: due || null });
       }
     }
     catch (x) { setErr((x as Error).message); setBusy(false); }
@@ -389,6 +407,8 @@ function CardForm({ card, projects, areas, area, projectId, agentDefault, onClos
         <label>Area <select value={a} onChange={e => { setA(e.target.value); setP(""); }}><option value="">None</option>{a && !areas.includes(a) && <option>{a}</option>}{areas.map(x => <option key={x}>{x}</option>)}</select></label>
         <label>Project <select value={p} onChange={e => { setP(e.target.value); const pr = projects.find(x => x.id === e.target.value); if (pr?.area) setA(pr.area); }}><option value="">None</option>{p && !projects.some(x => x.id === p) && <option value={p}>Current project</option>}{pickable.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
         <label>Agent <select value={agent} onChange={e => setAgent(AGENTS.find(x => x === e.target.value) ?? "")}><option value="">None (it&apos;s mine)</option>{agent && !AGENTS.includes(agent) && <option>{agent}</option>}{AGENTS.map(x => <option key={x}>{x}</option>)}</select></label>
+        <label>Priority <select value={priority} onChange={e => setPriority(PRIORITIES.find(x => x === e.target.value) ?? "")}><option value="">None</option>{PRIORITIES.map(x => <option key={x}>{x}</option>)}</select></label>
+        <label>Due <input type="date" value={due} onChange={e => setDue(e.target.value)} /></label>
         {!card && <label>Column <select value={column} onChange={e => setColumn(e.target.value as Column)}><option value="backlog">Backlog</option><option value="week">This week</option><option value="doing">In progress</option></select></label>}
       </div>
       {(agent || card?.request) && <textarea aria-label="Request" placeholder="Details for the agent: what to find or make, and where to save it. It starts only when you press Run." value={request} onChange={e => setRequest(e.target.value)} rows={3} />}
