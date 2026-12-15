@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { getCardActivity, syncMergedPullRequests } from "../src/lib/board.ts";
-import { EMMY_DISPATCH_CONFIRMATION, newEmmyPrMarker } from "../src/lib/emmy-pr.ts";
+import { EMMY_DISPATCH_CONFIRMATION, LINUS_DISPATCH_CONFIRMATION, newEmmyPrMarker } from "../src/lib/emmy-pr.ts";
 
 test("only a verified merge moves a still-linked review card to Done", async t => {
   const tasks = "YOUR_TASKS_DATA_SOURCE_ID";
@@ -55,6 +55,8 @@ test("only a verified merge moves a still-linked review card to Done", async t =
   ];
   const autoOpen = emmyPage("emmy-open");
   const autoMerged = emmyPage("emmy-merged", "Needs review");
+  autoMerged.properties.Agent.select.name = "Linus";
+  autoMerged.properties.Result.rich_text[0].plain_text = `${LINUS_DISPATCH_CONFIRMATION}\n${autoMerged.marker}`;
   const autoAmbiguous = emmyPage("emmy-ambiguous");
   const autoPartial = emmyPage("emmy-partial");
   const autoStale = emmyPage("emmy-stale");

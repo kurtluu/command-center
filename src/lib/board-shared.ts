@@ -9,8 +9,11 @@ export const COLUMNS = [
 ] as const;
 export type Column = (typeof COLUMNS)[number]["id"];
 
-export const AGENTS = ["Claude Code", "Antigravity", "Hermes", "Emmy"] as const;
+export const AGENTS = ["Claude Code", "Antigravity", "Hermes", "Linus"] as const;
 export type AgentName = (typeof AGENTS)[number];
+
+export const normalizeAgent = <T extends string | null | undefined>(agent: T) =>
+  agent === "Emmy" ? "Linus" as const : agent;
 
 export const PRIORITIES = ["High", "Medium", "Low"] as const;
 export type Priority = (typeof PRIORITIES)[number];

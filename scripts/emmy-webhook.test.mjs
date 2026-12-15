@@ -7,8 +7,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { startRun, isRunning } from "../src/lib/agents.ts";
+import { getAgentCard, getCardActivity, setAgentState } from "../src/lib/board.ts";
 
-test("Emmy dispatch posts the card and leaves delivery or failure in Waiting", async t => {
+test("Linus dispatch works for both Notion agent names using the Emmy webhook settings", async t => {
   const secret = "stub-secret";
   const card = {
     id: "emmy-card",
@@ -20,6 +21,7 @@ test("Emmy dispatch posts the card and leaves delivery or failure in Waiting", a
       Request: { rich_text: [{ plain_text: "Suggest edits." }] },
       Status: { status: { name: "To-Do's" } },
     },
+    parent: { data_source_id: "YOUR_TASKS_DATA_SOURCE_ID" },
   };
   const deliveries = [];
   const server = createServer(async (req, res) => {
@@ -89,6 +91,12 @@ test("Emmy dispatch posts the card and leaves delivery or failure in Waiting", a
   }
 
   const oldPull = { type: "url", url: "https://github.com/example/repo/pull/1" };
+  const oldResult = "Sent to Emmy — results come back via Emmy.\nCard: historical";
+  const displayResult = "Sent to Linus — results come back via Linus.\nCard: historical";
+  await setAgentState(card.id, "Waiting", oldResult);
+  assert.equal((await getAgentCard(card.id)).agent, "Linus");
+  assert.equal((await getAgentCard(card.id)).result, displayResult);
+  assert.equal((await getCardActivity(card.id)).find(entry => entry.kind === "result").text, displayResult);
   card.properties["Pull Request"] = oldPull;
   const confirmation = await run(`${base}/ok`);
   assert.equal(card.properties["Pull Request"].url, null, "an accepted run clears the old PR");
@@ -98,7 +106,7 @@ test("Emmy dispatch posts the card and leaves delivery or failure in Waiting", a
   assert.equal(headers["x-webhook-secret"], secret);
   const { sent_at, ...payload } = body;
   assert.match(payload.pull_request_marker, /^Card: ccpremmycard[a-f0-9]{32}$/);
-  assert.equal(confirmation, `Sent to Emmy — results come back via Emmy.\n${payload.pull_request_marker}`);
+  assert.equal(confirmation, `Sent to Linus — results come back via Linus.\n${payload.pull_request_marker}`);
   assert.equal(new Date(sent_at).toISOString(), sent_at);
   assert.deepEqual(payload, {
     card_id: card.id,
@@ -111,20 +119,21 @@ test("Emmy dispatch posts the card and leaves delivery or failure in Waiting", a
   });
 
   card.properties["Pull Request"] = oldPull;
-  assert.equal(await run(`${base}/reject`), "Run failed: Emmy webhook returned HTTP 403. Check the webhook settings in Devin.");
+  card.properties.Agent.select.name = "Linus";
+  assert.equal(await run(`${base}/reject`), "Run failed: Linus webhook returned HTTP 403. Check the webhook settings in Devin.");
   assert.equal(card.properties["Pull Request"].url, oldPull.url, "a rejected rerun keeps the linked PR");
   assert.match(await run(`${base}/redirect`), /HTTP 307/);
   assert.equal(deliveries.length, 3, "redirects are not followed");
-  assert.match(await run(""), /Emmy isn't configured/);
+  assert.match(await run(""), /Linus isn't configured/);
   delete process.env.EMMY_WEBHOOK_SECRET;
-  assert.match(await run(`${base}/ok`), /Emmy isn't configured/);
+  assert.match(await run(`${base}/ok`), /Linus isn't configured/);
   assert.equal(deliveries.length, 3, "missing configuration sends no request");
   process.env.EMMY_WEBHOOK_SECRET = secret;
   const invalidUrl = "Run failed: Set EMMY_WEBHOOK_URL to a valid HTTPS URL.";
   assert.equal(await run("not-a-url"), invalidUrl);
   assert.equal(await run("http://example.invalid/secret-webhook"), invalidUrl);
   assert.equal(deliveries.length, 3, "invalid URLs send no request");
-  assert.equal(await run(`${base}/disconnect`), "Run failed: Couldn't reach the Emmy webhook. Check EMMY_WEBHOOK_URL and the server's network connection.");
+  assert.equal(await run(`${base}/disconnect`), "Run failed: Couldn't reach the Linus webhook. Check EMMY_WEBHOOK_URL and the server's network connection.");
 
   rejectConfirmation = true;
   const log = t.mock.method(console, "error", () => {});
@@ -132,8 +141,8 @@ test("Emmy dispatch posts the card and leaves delivery or failure in Waiting", a
   const nextMarker = deliveries.at(-1).body.pull_request_marker;
   assert.match(nextMarker, /^Card: ccpremmycard[a-f0-9]{32}$/);
   assert.notEqual(nextMarker, payload.pull_request_marker);
-  assert.equal(nextConfirmation, `Sent to Emmy — results come back via Emmy.\n${nextMarker}`);
+  assert.equal(nextConfirmation, `Sent to Linus — results come back via Linus.\n${nextMarker}`);
   assert.deepEqual(log.mock.calls.map(call => call.arguments), [
-    ["Emmy accepted the card, but Command Center couldn't save the dispatch confirmation."],
+    ["Linus accepted the card, but Command Center couldn't save the dispatch confirmation."],
   ]);
 });
