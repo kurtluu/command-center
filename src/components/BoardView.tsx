@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { findBoardCards, type CardScope } from "@/lib/board-search";
-import { AGENTS, APP_STATUSES, compareWeekCards, imageFileError, localDate, PRIORITIES, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
+import { AGENTS, APP_STATUSES, compareWeekCards, imageFileError, isLinusWebhookAgent, localDate, PRIORITIES, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
 import BoardJump from "./BoardJump";
 import searchStyles from "./BoardSearch.module.css";
 import CardActivity from "./CardActivity";
@@ -396,7 +396,7 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
                 </svg>
               </button>
             )}
-            {c.source === "agent" && c.agent !== "Linus" && (c.result || c.status === "Needs review") && !result && <button className="ghost" onClick={showResult}>Full result</button>}
+            {c.source === "agent" && !isLinusWebhookAgent(c.agent) && (c.result || c.status === "Needs review") && !result && <button className="ghost" onClick={showResult}>Full result</button>}
             {c.source === "app" ? (
               <label className="kselect">Status{" "}
                 <select value={APP_STATUSES.includes(c.status) ? c.status : ""} onChange={e => onAppStatus(e.target.value)}>

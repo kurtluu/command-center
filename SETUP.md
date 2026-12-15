@@ -125,11 +125,51 @@ older activity when the old key matches just one current row.
 To send an agent card to Linus, copy the HTTPS webhook URL and secret from the
 [Linus automation settings](https://app.devin.ai/automations/27aff9b3865b4b4d894e253f00aae74e)
 into `EMMY_WEBHOOK_URL` and `EMMY_WEBHOOK_SECRET` in the mini's gitignored
-`~/command-center/.env.local`, then restart the service. Select **Linus** when
-creating a card and press **Run** to send it. After Devin accepts it, the card
+`~/command-center/.env.local`, then restart the service. Select **Linus** (or **Auto** to let Linus pick the agent)
+when creating a card and press **Run** to send it. After Devin accepts it, the card
 moves to **Waiting** with a dispatch confirmation; results come back via Linus,
 not through the board. Existing Notion cards assigned to Emmy display as Linus
 and use the same webhook.
+
+For **Auto** cards, the webhook payload sets `routing: "auto"`, `requested_agent: "Auto"`,
+and `available_agents`, and tells Linus to pick between Hermes, Claude Code, Antigravity,
+or Linus.
+
+### Board dispatch API (let Linus route cards to local agents)
+
+`POST /api/board/dispatch` lets Linus reassign a board card's agent and trigger its **Run** on the Mac mini.
+
+1. Generate a random secret and add it only to the mini's gitignored `~/command-center/.env.local` (never commit it):
+   ```bash
+   echo "BOARD_API_SECRET=$(openssl rand -hex 32)" >> ~/command-center/.env.local
+   launchctl kickstart -k gui/$(id -u)/local.command-center
+   ```
+   Store the same secret in Linus's Devin secrets. If `BOARD_API_SECRET` is unset, the endpoint returns `503`.
+2. Authenticate every request with `Authorization: Bearer <BOARD_API_SECRET>` (or `X-Board-Api-Secret: <BOARD_API_SECRET>`).
+   Missing or invalid credentials return `401`.
+3. Send a JSON body:
+   ```json
+   {
+     "id": "<notion-card-id>",
+     "agent": "Hermes",
+     "run": true
+   }
+   ```
+   - `id` (or `card_id`): the board card's Notion page ID (the same `card_id` sent in the webhook payload).
+   - `agent`: one of `Hermes`, `Claude` (or `Claude Code`), `Antigravity`, or `Linus` (case-insensitive). `Auto` is rejected here.
+   - `run` (optional boolean): whether to trigger **Run** after setting the agent. Defaults to `true` for local agents (`Hermes`, `Claude Code`, `Antigravity`) and `false` for `Linus` so Linus can claim a card without re-triggering its own webhook.
+4. Response (`200 OK`):
+   ```json
+   { "ok": true, "id": "<notion-card-id>", "agent": "Hermes", "started": true }
+   ```
+   Example:
+   ```bash
+   curl -X POST http://127.0.0.1:4321/api/board/dispatch \
+     -H "Authorization: Bearer $BOARD_API_SECRET" \
+     -H "Content-Type: application/json" \
+     -d '{"id":"<notion-card-id>","agent":"Claude"}'
+   ```
+   If Linus reaches the mini from outside your tailnet, expose only `/api/board/dispatch` through a reverse proxy — do not put the full dashboard on Tailscale Funnel.
 
 ### Move cards to Done when their pull request merges
 

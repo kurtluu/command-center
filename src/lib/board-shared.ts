@@ -9,11 +9,30 @@ export const COLUMNS = [
 ] as const;
 export type Column = (typeof COLUMNS)[number]["id"];
 
-export const AGENTS = ["Claude Code", "Antigravity", "Hermes", "Linus"] as const;
+export const ROUTABLE_AGENTS = ["Claude Code", "Antigravity", "Hermes", "Linus"] as const;
+export type RoutableAgentName = (typeof ROUTABLE_AGENTS)[number];
+
+export const AGENTS = ["Auto", ...ROUTABLE_AGENTS] as const;
 export type AgentName = (typeof AGENTS)[number];
 
 export const normalizeAgent = <T extends string | null | undefined>(agent: T) =>
   agent === "Emmy" ? "Linus" as const : agent;
+
+export const isLinusWebhookAgent = (agent: string | null | undefined): boolean =>
+  agent === "Linus" || agent === "Auto";
+
+const ROUTABLE_AGENT_ALIASES: Record<string, RoutableAgentName> = {
+  claude: "Claude Code",
+  "claude code": "Claude Code",
+  antigravity: "Antigravity",
+  hermes: "Hermes",
+  linus: "Linus",
+};
+
+export function resolveRoutableAgent(input: unknown): RoutableAgentName | null {
+  if (typeof input !== "string") return null;
+  return ROUTABLE_AGENT_ALIASES[input.trim().toLowerCase()] ?? null;
+}
 
 export const PRIORITIES = ["High", "Medium", "Low"] as const;
 export type Priority = (typeof PRIORITIES)[number];

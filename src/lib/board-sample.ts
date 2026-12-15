@@ -1,4 +1,4 @@
-import { AREAS, cardTitle, COLUMNS, localDate, NOTION_HEX, type Board, type Card, type CardEdits, type CardImage, type Column, type NewCard, type NewProject, type Project } from "./board-shared.ts";
+import { AREAS, cardTitle, COLUMNS, isLinusWebhookAgent, localDate, NOTION_HEX, type Board, type Card, type CardEdits, type CardImage, type Column, type NewCard, type NewProject, type Project } from "./board-shared.ts";
 import { appColumn } from "./apps.ts";
 
 // In-memory board for development without NOTION_TOKEN. Changes last until the server restarts.
@@ -42,6 +42,7 @@ if (!state.n) state.cards = [
   card({ source: "app", title: "Sample Corp", subtitle: "Sales Engineer", column: "done", status: "Rejected", area: "Job Search", meta: "Applied 11/18" }),
   card({ source: "task", title: "Send thank-you notes", column: "week", area: "Job Search", priority: "High", due: inDays(-1) }),
   card({ source: "task", title: "Renew passport", column: "week", area: "Personal", priority: "Low" }),
+  card({ source: "agent", title: "Triage weekly backlog and pick an agent", column: "week", area: "Vault / AI", projectId: "p-cc", agent: "Auto", request: "Pick whether Hermes, Claude Code, Antigravity, or Linus should handle this task and run it." }),
 ];
 
 function sampleBoard(): Omit<Board, "weekLabel"> {
@@ -107,7 +108,7 @@ sampleBoard.agent = async (id: string, status: string, result?: string) =>
   touch(id, c => ({
     ...c, status, column: status === "Running" ? "doing" : "waiting",
     meta: status === "Running" ? "Agent running…" : status === "Needs review" ? "Agent finished · review the result"
-      : c.agent === "Linus" ? undefined : "Agent run failed",
+      : isLinusWebhookAgent(c.agent) ? undefined : "Agent run failed",
     result: result ?? c.result,
   }));
 

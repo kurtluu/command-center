@@ -1,0 +1,288 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { setTimeout } from "node:timers/promises";
+import { configuredRoutableAgents, isRunning, startRun } from "../src/lib/agents.ts";
+import { handleBoardDispatch } from "../src/lib/board-dispatch.ts";
+import { AGENTS, resolveRoutableAgent, ROUTABLE_AGENTS } from "../src/lib/board-shared.ts";
+import { createCard, getAgentCard, getBoard } from "../src/lib/board.ts";
+import { AUTO_DISPATCH_CONFIRMATION, emmyPrMarker } from "../src/lib/emmy-pr.ts";
+import { running } from "../src/lib/run-state.ts";
+
+function restoreEnv(t, keys) {
+  const saved = keys.map(key => [key, process.env[key]]);
+  t.after(() => {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+}
+
+function dispatchRequest(body, headers = {}) {
+  return new Request("http://127.0.0.1:4321/api/board/dispatch", {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+}
+
+test("Auto is offered in the agent list and routable agent resolution accepts aliases", () => {
+  assert.ok(AGENTS.includes("Auto"));
+  assert.deepEqual(ROUTABLE_AGENTS, ["Claude Code", "Antigravity", "Hermes", "Linus"]);
+  assert.equal(resolveRoutableAgent("Claude"), "Claude Code");
+  assert.equal(resolveRoutableAgent("  claude code "), "Claude Code");
+  assert.equal(resolveRoutableAgent("hermes"), "Hermes");
+  assert.equal(resolveRoutableAgent("Antigravity"), "Antigravity");
+  assert.equal(resolveRoutableAgent("LINUS"), "Linus");
+  assert.equal(resolveRoutableAgent("Auto"), null);
+  assert.equal(resolveRoutableAgent("Emmy"), null);
+  assert.equal(resolveRoutableAgent(null), null);
+});
+
+test("Auto cards go to the Linus webhook with routing metadata and instructions", async t => {
+  restoreEnv(t, [
+    "COMMAND_CENTER_CONFIG",
+    "GOOGLE_TOKEN_PATH",
+    "NOTION_TOKEN",
+    "EMMY_WEBHOOK_URL",
+    "EMMY_WEBHOOK_SECRET",
+    "COMMAND_CENTER_ACTIVITY_DIR",
+  ]);
+  const secret = "auto-webhook-secret";
+  const activity = mkdtempSync(join(tmpdir(), "cc-auto-activity-"));
+  t.after(() => rmSync(activity, { recursive: true, force: true }));
+  process.env.COMMAND_CENTER_CONFIG = "config/command-center.example.json";
+  process.env.COMMAND_CENTER_ACTIVITY_DIR = activity;
+  delete process.env.GOOGLE_TOKEN_PATH;
+  process.env.NOTION_TOKEN = "stub-notion-token";
+  process.env.EMMY_WEBHOOK_SECRET = secret;
+
+  const card = {
+    id: "auto-card-1",
+    url: "https://www.notion.so/auto-card-1",
+    last_edited_time: new Date().toISOString(),
+    properties: {
+      Name: { title: [{ plain_text: "Triage weekly backlog" }] },
+      Agent: { select: { name: "Auto" } },
+      Request: { rich_text: [{ plain_text: "Sort the backlog and execute the top item." }] },
+      Status: { status: { name: "This week" } },
+    },
+    parent: { data_source_id: "YOUR_TASKS_DATA_SOURCE_ID" },
+  };
+
+  const deliveries = [];
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    deliveries.push({ headers: req.headers, body: JSON.parse(Buffer.concat(chunks)) });
+    res.writeHead(202).end();
+  }).listen(0, "127.0.0.1");
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  await once(server, "listening");
+  process.env.EMMY_WEBHOOK_URL = `http://127.0.0.1:${server.address().port}/hook`;
+
+  const liveFetch = globalThis.fetch;
+  const writes = [];
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    if (!String(url).startsWith("https://api.notion.com/")) return liveFetch(url, init);
+    if (init?.method === "PATCH") {
+      const { properties } = JSON.parse(init.body);
+      writes.push({ status: properties.Status.status.name, result: properties.Result.rich_text[0]?.text.content });
+      Object.assign(card.properties, properties);
+      return Response.json(card);
+    }
+    if (String(url).endsWith(`/pages/${card.id}`)) return Response.json(card);
+    return Response.json({
+      results: String(url).includes("YOUR_TASKS_DATA_SOURCE_ID") ? [card] : [],
+      has_more: false,
+    });
+  });
+
+  await startRun(card.id);
+  for (let i = 0; i < 100 && isRunning(card.id); i++) await setTimeout(10);
+  assert.equal(isRunning(card.id), false);
+  assert.equal(deliveries.length, 1);
+  assert.equal(deliveries[0].headers["x-webhook-secret"], secret);
+
+  const { sent_at, ...payload } = deliveries[0].body;
+  assert.equal(new Date(sent_at).toISOString(), sent_at);
+  assert.equal(payload.agent, "Emmy");
+  assert.equal(payload.routing, "auto");
+  assert.equal(payload.requested_agent, "Auto");
+  assert.deepEqual(payload.available_agents, ["Claude Code", "Antigravity", "Hermes", "Linus"]);
+  assert.match(payload.request, /assigned to Auto: pick the best agent/);
+  assert.match(payload.request, /Sort the backlog and execute the top item\./);
+  assert.match(payload.request, new RegExp(payload.pull_request_marker));
+
+  assert.deepEqual(writes.map(w => w.status), ["Running", "Waiting"]);
+  assert.equal(writes[1].result, `${AUTO_DISPATCH_CONFIRMATION}\n${payload.pull_request_marker}`);
+  assert.equal(emmyPrMarker(card.id, writes[1].result), payload.pull_request_marker);
+});
+
+test("POST /api/board/dispatch enforces auth, validates input, sets agent, and triggers Run", async t => {
+  restoreEnv(t, ["COMMAND_CENTER_CONFIG", "NOTION_TOKEN", "BOARD_API_SECRET", "COMMAND_CENTER_ACTIVITY_DIR"]);
+  const activity = mkdtempSync(join(tmpdir(), "cc-dispatch-activity-"));
+  t.after(() => rmSync(activity, { recursive: true, force: true }));
+  process.env.COMMAND_CENTER_CONFIG = "config/command-center.example.json";
+  process.env.COMMAND_CENTER_ACTIVITY_DIR = activity;
+  delete process.env.NOTION_TOKEN;
+  delete process.env.BOARD_API_SECRET;
+
+  const id = await createCard({ title: "Route me", agent: "Auto", request: "Handle this task." });
+
+  // 503 when secret is not configured.
+  const unconfigured = await handleBoardDispatch(dispatchRequest({ id, agent: "Hermes" }));
+  assert.equal(unconfigured.status, 503);
+
+  process.env.BOARD_API_SECRET = "top-secret-dispatch-token";
+
+  // 401 when missing or wrong secret.
+  assert.equal((await handleBoardDispatch(dispatchRequest({ id, agent: "Hermes" }))).status, 401);
+  assert.equal(
+    (await handleBoardDispatch(dispatchRequest({ id, agent: "Hermes" }, { authorization: "Bearer wrong-token" }))).status,
+    401,
+  );
+  assert.equal(
+    (await handleBoardDispatch(dispatchRequest({ id, agent: "Hermes" }, { "x-board-api-secret": "wrong" }))).status,
+    401,
+  );
+
+  const auth = { authorization: "Bearer top-secret-dispatch-token" };
+
+  // 400 validation errors.
+  assert.equal((await handleBoardDispatch(dispatchRequest("{bad json", auth))).status, 400);
+  assert.equal((await handleBoardDispatch(dispatchRequest({ agent: "Hermes" }, auth))).status, 400);
+  assert.equal((await handleBoardDispatch(dispatchRequest({ id, agent: "Auto" }, auth))).status, 400);
+  assert.equal((await handleBoardDispatch(dispatchRequest({ id, agent: "Hermes", run: "yes" }, auth))).status, 400);
+  assert.equal((await handleBoardDispatch(dispatchRequest({ id: "app:s14", agent: "Hermes" }, auth))).status, 400);
+
+  // Linus defaults to run: false (sets agent without triggering webhook loop), accepting card_id + X-Board-Api-Secret.
+  const linusRes = await handleBoardDispatch(
+    dispatchRequest({ card_id: id, agent: "Linus" }, { "x-board-api-secret": "top-secret-dispatch-token" }),
+  );
+  assert.equal(linusRes.status, 200);
+  assert.deepEqual(await linusRes.json(), { ok: true, id, agent: "Linus", started: false });
+  assert.equal((await getAgentCard(id)).agent, "Linus");
+  assert.equal(isRunning(id), false);
+
+  // Local agent with run: false only updates the agent.
+  const claudeNoRun = await handleBoardDispatch(dispatchRequest({ id, agent: "Claude", run: false }, auth));
+  assert.equal(claudeNoRun.status, 200);
+  assert.deepEqual(await claudeNoRun.json(), { ok: true, id, agent: "Claude Code", started: false });
+  assert.equal((await getAgentCard(id)).agent, "Claude Code");
+  assert.equal(isRunning(id), false);
+
+  // Refuses to dispatch while already running.
+  running.set(id, Date.now());
+  try {
+    const busyRes = await handleBoardDispatch(dispatchRequest({ id, agent: "Hermes", run: false }, auth));
+    assert.equal(busyRes.status, 400);
+    assert.match((await busyRes.json()).error, /run to finish/);
+  } finally {
+    running.delete(id);
+  }
+
+  // Local agent with default run: true updates the agent and starts the run.
+  const hermesRun = await handleBoardDispatch(dispatchRequest({ id, agent: "Hermes" }, auth));
+  assert.equal(hermesRun.status, 200);
+  assert.deepEqual(await hermesRun.json(), { ok: true, id, agent: "Hermes", started: true });
+  assert.equal(isRunning(id), true);
+  assert.equal((await getBoard()).cards.find(c => c.id === id)?.agent, "Hermes");
+
+  // Wait for sample fakeRun or clear running state cleanly.
+  for (let i = 0; i < 60 && isRunning(id); i++) await setTimeout(100);
+  assert.equal(isRunning(id), false);
+});
+
+test("POST /api/board/dispatch fails before mutating Notion when a local agent is not configured", async t => {
+  restoreEnv(t, ["COMMAND_CENTER_CONFIG", "NOTION_TOKEN", "BOARD_API_SECRET"]);
+  const dir = mkdtempSync(join(tmpdir(), "cc-dispatch-cfg-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cfgPath = join(dir, "config.json");
+  writeFileSync(
+    cfgPath,
+    JSON.stringify({
+      timezone: "America/Los_Angeles",
+      sleep: { plannedBedtime: "00:00", targetHours: 8, titlePattern: "sleep" },
+      calendarDefaultColor: null,
+      groups: [],
+      categories: [],
+      rules: [],
+      friendStopwords: [],
+      board: {
+        notion: { tasks: "tasks-ds", projects: "projects-ds" },
+        agents: { vaultDir: dir, resultsDir: dir },
+      },
+    }),
+  );
+  process.env.COMMAND_CENTER_CONFIG = cfgPath;
+  process.env.NOTION_TOKEN = "stub-notion";
+  process.env.BOARD_API_SECRET = "dispatch-secret";
+
+  const fetchMock = t.mock.method(globalThis, "fetch", () => {
+    throw new Error("Notion should not be called when the target agent isn't configured");
+  });
+
+  const res = await handleBoardDispatch(
+    dispatchRequest({ id: "card-1", agent: "Antigravity" }, { authorization: "Bearer dispatch-secret" }),
+  );
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error, /Antigravity isn't configured/);
+  assert.equal(fetchMock.mock.callCount(), 0);
+  assert.deepEqual(configuredRoutableAgents(), ["Linus"]);
+});
+
+test("POST /api/board/dispatch canonicalizes hyphenless Notion page IDs before starting a run", async t => {
+  restoreEnv(t, ["COMMAND_CENTER_CONFIG", "GOOGLE_TOKEN_PATH", "NOTION_TOKEN", "BOARD_API_SECRET", "COMMAND_CENTER_ACTIVITY_DIR"]);
+  const activity = mkdtempSync(join(tmpdir(), "cc-dispatch-hyphen-"));
+  t.after(() => rmSync(activity, { recursive: true, force: true }));
+  process.env.COMMAND_CENTER_CONFIG = "config/command-center.example.json";
+  process.env.COMMAND_CENTER_ACTIVITY_DIR = activity;
+  delete process.env.GOOGLE_TOKEN_PATH;
+  process.env.NOTION_TOKEN = "stub-notion";
+  process.env.BOARD_API_SECRET = "dispatch-secret";
+
+  const canonicalId = "12345678-1234-1234-1234-1234567890ab";
+  const hyphenlessId = canonicalId.replaceAll("-", "");
+  const page = {
+    id: canonicalId,
+    url: `https://www.notion.so/${hyphenlessId}`,
+    last_edited_time: new Date().toISOString(),
+    properties: {
+      Name: { title: [{ plain_text: "Route hyphenless id" }] },
+      Agent: { select: { name: "Auto" } },
+      Status: { status: { name: "This week" } },
+    },
+    parent: { data_source_id: "YOUR_TASKS_DATA_SOURCE_ID" },
+  };
+
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    const u = String(url);
+    if (u.startsWith("https://api.notion.com/v1/pages/")) {
+      if (init?.method === "PATCH") {
+        Object.assign(page.properties, JSON.parse(init.body).properties);
+      }
+      return Response.json(page);
+    }
+    if (u.includes("/query")) {
+      return Response.json({
+        results: u.includes("YOUR_TASKS_DATA_SOURCE_ID") ? [page] : [],
+        has_more: false,
+      });
+    }
+    return new Response("unexpected", { status: 500 });
+  });
+
+  const res = await handleBoardDispatch(
+    dispatchRequest({ id: hyphenlessId, agent: "Linus", run: true }, { authorization: "Bearer dispatch-secret" }),
+  );
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true, id: canonicalId, agent: "Linus", started: true });
+  for (let i = 0; i < 100 && isRunning(canonicalId); i++) await setTimeout(10);
+  assert.equal(isRunning(canonicalId), false);
+});

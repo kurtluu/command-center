@@ -4,9 +4,9 @@ import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "n
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { getAgentCard, setAgentState } from "./board.ts";
-import type { Card } from "./board-shared.ts";
+import { isLinusWebhookAgent, type AgentName, type Card, type RoutableAgentName } from "./board-shared.ts";
 import { loadConfig } from "./config.ts";
-import { LINUS_DISPATCH_CONFIRMATION, newEmmyPrMarker } from "./emmy-pr.ts";
+import { AUTO_DISPATCH_CONFIRMATION, LINUS_DISPATCH_CONFIRMATION, newEmmyPrMarker } from "./emmy-pr.ts";
 import { hasNotion } from "./notion.ts";
 import { running } from "./run-state.ts";
 
@@ -30,16 +30,29 @@ function prompt(card: Card): string {
   ].join("\n");
 }
 
+export function configuredRoutableAgents(): RoutableAgentName[] {
+  const cfg = loadConfig().board?.agents;
+  const available: RoutableAgentName[] = [];
+  if (cfg?.claude) available.push("Claude Code");
+  if (cfg?.antigravity) available.push("Antigravity");
+  if (cfg?.hermes) available.push("Hermes");
+  available.push("Linus");
+  return available;
+}
+
+export function assertAgentConfigured(agent: AgentName): void {
+  if (isLinusWebhookAgent(agent)) return;
+  const cfg = loadConfig().board?.agents;
+  if (!cfg) throw new Error("No board.agents section in config/command-center.json");
+  if (agent === "Claude Code" && !cfg.claude) throw new Error("Claude Code isn't configured");
+  if (agent === "Antigravity" && !cfg.antigravity) throw new Error("Antigravity isn't configured");
+  if (agent === "Hermes" && !cfg.hermes) throw new Error("Hermes isn't configured");
+}
+
 export async function startRun(id: string): Promise<void> {
   if (running.has(id)) throw new Error("This card is already running");
   const card = await getAgentCard(id);
-  if (card.agent !== "Linus") {
-    const cfg = loadConfig().board?.agents;
-    if (!cfg) throw new Error("No board.agents section in config/command-center.json");
-    if (card.agent === "Claude Code" && !cfg.claude) throw new Error("Claude Code isn't configured");
-    if (card.agent === "Antigravity" && !cfg.antigravity) throw new Error("Antigravity isn't configured");
-    if (card.agent === "Hermes" && !cfg.hermes) throw new Error("Hermes isn't configured");
-  }
+  assertAgentConfigured(card.agent!);
 
   if (running.has(id)) throw new Error("This card is already running");
   running.set(id, Date.now());
@@ -52,9 +65,12 @@ export async function startRun(id: string): Promise<void> {
   void (async () => {
     const started = Date.now();
     try {
-      if (card.agent === "Linus") {
+      if (isLinusWebhookAgent(card.agent)) {
         if (!hasNotion()) {
-          await setAgentState(id, "Waiting", "Sample run only — connect Notion to send cards to Linus.");
+          const sampleMessage = card.agent === "Auto"
+            ? "Sample run only — connect Notion to send Auto cards to Linus for routing."
+            : "Sample run only — connect Notion to send cards to Linus.";
+          await setAgentState(id, "Waiting", sampleMessage);
           return;
         }
         const summary = await runLinus(card);
@@ -76,7 +92,7 @@ export async function startRun(id: string): Promise<void> {
     } catch (e) {
       const text = `Run failed: ${(e as Error).message}`;
       let file: string | undefined;
-      if (hasNotion() && card.agent !== "Linus") {
+      if (hasNotion() && !isLinusWebhookAgent(card.agent)) {
         try { file = saveResult(card, text, started); } catch { /* Keep the failure in card history regardless. */ }
       }
       await setAgentState(id, "Waiting", text, { text, file }).catch(() => {});
@@ -95,8 +111,13 @@ async function runLinus(card: Card): Promise<string> {
     throw new Error("Set EMMY_WEBHOOK_URL to a valid HTTPS URL.");
   }
 
+  const auto = card.agent === "Auto";
   const marker = newEmmyPrMarker(card.id);
-  const request = [card.request, `If you open a GitHub pull request for this run, include this exact line in its PR body:\n\n${marker}`]
+  const availableAgents = auto ? configuredRoutableAgents() : null;
+  const routingInstruction = availableAgents
+    ? `This card is assigned to Auto: pick the best agent (${availableAgents.join(", ")}). To route it to a local agent on the Mac mini, call POST /api/board/dispatch with card_id and your chosen agent; if you handle it yourself, set agent to Linus.`
+    : null;
+  const request = [routingInstruction, card.request, `If you open a GitHub pull request for this run, include this exact line in its PR body:\n\n${marker}`]
     .filter(Boolean).join("\n\n");
   let res: Response;
   try {
@@ -110,6 +131,7 @@ async function runLinus(card: Card): Promise<string> {
         request,
         pull_request_marker: marker,
         agent: "Emmy", // Preserve the value sent to existing webhook automations.
+        ...(availableAgents ? { routing: "auto", requested_agent: "Auto", available_agents: availableAgents } : {}),
         metadata: {
           notion_url: card.url ?? null,
           area: card.area,
@@ -125,7 +147,7 @@ async function runLinus(card: Card): Promise<string> {
   }
   void res.body?.cancel().catch(() => {});
   if (!res.ok) throw new Error(`Linus webhook returned HTTP ${res.status}. Check the webhook settings in Devin.`);
-  return `${LINUS_DISPATCH_CONFIRMATION}\n${marker}`;
+  return `${auto ? AUTO_DISPATCH_CONFIRMATION : LINUS_DISPATCH_CONFIRMATION}\n${marker}`;
 }
 
 const fakeRun = (card: Card) =>
