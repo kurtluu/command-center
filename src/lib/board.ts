@@ -4,9 +4,9 @@ import { deleteActivityComment, readActivity, recordActivity, recordTransition }
 import { createPage, getPage, hasNotion, type NotionPage, queryDataSource, read, trashPage, updatePage, write } from "./notion.ts";
 import { sampleBoard } from "./board-sample.ts";
 import { isRunning } from "./run-state.ts";
-import { weekRangeLabel } from "./time.ts";
+import { localParts, parseIsoDate, weekRangeLabel, zonedToUtc } from "./time.ts";
 import type { AppConfig } from "./types.ts";
-import { AGENTS, AREAS, cardTitle, COLUMNS, COMMENT_LIMIT, isDueDate, NOTION_HEX, PRIORITIES, type Board, type Card, type CardEdits, type Column, type NewCard, type Project } from "./board-shared.ts";
+import { AGENTS, AREAS, cardTitle, COLUMNS, COMMENT_LIMIT, isDueDate, NOTION_HEX, PRIORITIES, scheduleError, type Board, type Card, type CardEdits, type Column, type NewCard, type Project } from "./board-shared.ts";
 
 // One Kanban for Notion tasks, Apps-sheet applications and agent cards. Each source stays its own source of
 // truth: this module maps its statuses onto the shared columns, and maps a move back to a status.
@@ -20,7 +20,7 @@ const STATUS_TO_COLUMN: Record<string, Column> = {
 };
 const COLUMN_TO_STATUS: Record<Column, string> = { backlog: "To-Do's", week: "This week", doing: "In progress", waiting: "Waiting", done: "Done" };
 
-const P = { name: "Name", status: "Status", area: "Project", project: "Linked project", agent: "Agent", request: "Request", result: "Result", completed: "Completed", priority: "Priority", due: "Due" };
+const P = { name: "Name", status: "Status", area: "Project", project: "Linked project", agent: "Agent", request: "Request", result: "Result", completed: "Completed", priority: "Priority", due: "Due", schedule: "Schedule" };
 
 const INTERRUPTED = "Run interrupted: the Command Center restarted while this was running. Press Run again.";
 const taskStatus = (p: NotionPage) => read.status(p, P.status) || COLUMN_TO_STATUS.backlog;
@@ -39,12 +39,38 @@ async function writeStatusInOrder(id: string, writeStatus: () => Promise<void>) 
 
 const priorityOf = (name: string | null) => PRIORITIES.find(x => x.toLowerCase() === name?.trim().toLowerCase());
 
-function checkSchedule({ priority, due }: Pick<NewCard, "priority" | "due">) {
+function checkSchedule({ priority, due, start, end }: Pick<NewCard, "priority" | "due" | "start" | "end">) {
   if (priority != null && !PRIORITIES.includes(priority)) throw new Error("Pick High, Medium or Low priority");
   if (due != null && !isDueDate(due)) throw new Error("Due date must be YYYY-MM-DD");
+  const err = scheduleError(start, end);
+  if (err) throw new Error(err);
 }
 
-function taskCard(p: NotionPage, projects: Map<string, Project>): Card {
+const pad = (n: number) => String(n).padStart(2, "0");
+/** A Notion date as the card keeps it: YYYY-MM-DD, or YYYY-MM-DDTHH:mm wall time in the board's zone. */
+function wallTime(iso: string | null | undefined, zone: string | null, tz: string): string | undefined {
+  if (!iso) return undefined;
+  if (iso.length === 10) return iso;
+  const hasOffset = /(Z|[+-]\d{2}:\d{2})$/.test(iso);
+  if (!hasOffset && (!zone || zone === tz)) return iso.slice(0, 16);
+  const day = parseIsoDate(iso.slice(0, 10));
+  const ms = hasOffset ? Date.parse(iso) : day ? zonedToUtc(day, zone!, Number(iso.slice(11, 13)), Number(iso.slice(14, 16))) : NaN;
+  if (Number.isNaN(ms)) return undefined;
+  const p = localParts(ms, tz);
+  return `${p.y}-${pad(p.m)}-${pad(p.d)}T${pad(p.h)}:${pad(p.mi)}`;
+}
+
+function scheduleOf(p: NotionPage, tz: string): Pick<Card, "start" | "end"> {
+  const range = read.dateRange(p, P.schedule);
+  const start = wallTime(range?.start, range?.time_zone ?? null, tz);
+  return { start, end: start ? wallTime(range?.end, range?.time_zone ?? null, tz) : undefined };
+}
+
+const notionTime = (s: string | null) => (s?.includes("T") ? `${s}:00` : s);
+const writeSchedule = (start: string | null, end: string | null, tz: string) =>
+  write.dateRange(notionTime(start), start ? notionTime(end) : null, start?.includes("T") ? tz : null);
+
+function taskCard(p: NotionPage, projects: Map<string, Project>, tz: string): Card {
   let status = taskStatus(p);
   // "Running" in Notion but not running in this process: a restart killed the run. Show it as Waiting
   // (getBoard writes that back to Notion) instead of leaving it on Running forever.
@@ -61,6 +87,7 @@ function taskCard(p: NotionPage, projects: Map<string, Project>): Card {
     meta: status === "Running" ? "Agent running…" : status === "Needs review" ? "Agent finished · review the result"
       : interrupted ? "Run interrupted · press Run again" : undefined,
     priority: priorityOf(read.select(p, P.priority)), due: read.date(p, P.due)?.slice(0, 10) || undefined,
+    ...scheduleOf(p, tz),
     sort: -Date.parse(p.last_edited_time),
   };
 }
@@ -93,7 +120,7 @@ export async function getBoard(): Promise<Board> {
   ]);
   const projects = projectPages.map(projectFrom);
   const byId = new Map(projects.map(p => [p.id, p]));
-  const cards = taskPages.map(p => taskCard(p, byId));
+  const cards = taskPages.map(p => taskCard(p, byId, config.timezone));
   await Promise.all(taskPages.filter(p => taskStatus(p) === "Running" && !isRunning(p.id)).map(p =>
     writeStatusInOrder(taskActivityKey(p.id), async () => {
       const page = await getPage(p.id);
@@ -206,12 +233,13 @@ export async function createCard(input: NewCard): Promise<void> {
   if (input.request) props[P.request] = write.text(input.request);
   if (input.priority) props[P.priority] = write.select(input.priority);
   if (input.due) props[P.due] = write.date(input.due);
+  if (input.start) props[P.schedule] = writeSchedule(input.start, input.end ?? null, config.timezone);
   await createPage(config.board!.notion.tasks, props);
 }
 
 export async function editCard(id: string, input: CardEdits): Promise<void> {
   if (typeof id !== "string" || !id.trim() || id.startsWith("app:")) throw new Error("Pick a task or agent card to edit");
-  const { area, projectId, agent, request, priority, due } = input;
+  const { area, projectId, agent, request, priority, due, start, end } = input;
   let { title } = input;
   if (title !== undefined) {
     if (typeof title !== "string" || !(title = title.trim())) throw new Error("A card needs a title");
@@ -220,10 +248,11 @@ export async function editCard(id: string, input: CardEdits): Promise<void> {
   if (area != null && typeof area !== "string") throw new Error("Invalid area");
   if (projectId != null && typeof projectId !== "string") throw new Error("Invalid project");
   if (request !== undefined && typeof request !== "string") throw new Error("Invalid request");
-  checkSchedule({ priority, due });
+  if ((start === undefined) !== (end === undefined)) throw new Error("Edit start and end together");
+  checkSchedule({ priority, due, start, end });
 
   if (isRunning(id)) throw new Error("Wait for the run to finish before editing this card");
-  if (!hasNotion()) return sampleBoard.edit(id, { title, area, projectId, agent, request, priority, due });
+  if (!hasNotion()) return sampleBoard.edit(id, { title, area, projectId, agent, request, priority, due, start, end });
   const tasks = loadConfig().board?.notion.tasks;
   if (!tasks) throw new Error("No tasks data source configured");
   const page = await getPage(id);
@@ -238,6 +267,7 @@ export async function editCard(id: string, input: CardEdits): Promise<void> {
   if (request !== undefined && request.trim() !== read.text(page, P.request)) props[P.request] = write.text(request);
   if (priority !== undefined) props[P.priority] = write.select(priority);
   if (due !== undefined) props[P.due] = write.date(due);
+  if (start !== undefined) props[P.schedule] = writeSchedule(start, end ?? null, loadConfig().timezone);
   if (Object.keys(props).length) await updatePage(page.id, props);
 }
 

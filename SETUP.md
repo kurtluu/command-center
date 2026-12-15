@@ -103,7 +103,10 @@ The Board reads and writes Notion's `To-Do's Kanban` and `Projects`. Without a t
    launchctl kickstart -k gui/$(id -u)/local.command-center
    ```
 4. For card priority and due dates, add two properties to **To-Do's Kanban**: `Priority` (Select: High, Medium, Low)
-   and `Due` (Date). The This week column sorts by priority, then the earliest due date, then the most recently changed.
+   and `Due` (Date). The This week column sorts by priority, then the earliest due date, then the earliest start,
+   then the most recently changed.
+5. For start and end times on cards, add a `Schedule` (Date) property to **To-Do's Kanban**. Turn on its End date
+   (and Include time for times). Cards show it as `12/16 9 AM – 11:30 AM` or `12/16 – 12/18`.
 
 Applications come from the `Apps` tab and need a Google token with the Sheets scope (see § 1); until then the
 board says so and shows tasks only. Agent cards run Claude Code (`~/.local/bin/claude`, in your notes folder: `board.agents.vaultDir`)
