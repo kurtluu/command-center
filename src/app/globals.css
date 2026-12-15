@@ -205,6 +205,7 @@ button.skill.open { border-color: color-mix(in srgb, var(--ink) 30%, transparent
 .board-banner { margin-bottom: 12px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
 .sub-chips { margin-top: -2px; margin-bottom: 14px; }
+button.ghost.project-delete { display: inline-flex; align-items: center; gap: 5px; }
 .chip-sep { width: 1px; height: 20px; background: var(--border); margin: 0 4px; }
 button.chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-2); background: var(--glass); backdrop-filter: blur(12px); border: 1px solid var(--border); border-radius: 999px; padding: 5px 11px; cursor: pointer; }
 button.chip.small { font-size: 12px; padding: 3px 10px; }
@@ -267,6 +268,7 @@ button.ghost.danger:hover:not(:disabled) { color: var(--ink); background: color-
 .delete-dialog::backdrop { background: rgba(0,0,0,.55); }
 .delete-dialog h2 { margin: 0 0 8px; font-size: 18px; }
 .delete-dialog p { margin: 0; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+.delete-dialog p + p { margin-top: 8px; }
 .delete-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .delete-actions button { min-width: 60px; padding: 7px 12px; }
 .kselect { font-size: 12px; color: var(--ink-2); }

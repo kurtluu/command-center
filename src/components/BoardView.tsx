@@ -19,6 +19,8 @@ const parseFilter = (s: string | null): CardScope => {
 };
 const byRecent = (a: Card, b: Card) => a.sort - b.sort;
 
+type DeleteTarget = { kind: "card"; card: Card } | { kind: "project"; project: Project };
+
 function dueTag(c: Card) {
   if (!c.due) return null;
   const [, m, d] = c.due.split("-").map(Number);
@@ -73,7 +75,7 @@ export default function BoardView() {
   const [editor, setEditor] = useState<"new" | Card | null>(null);
   const [addingProject, setAddingProject] = useState(false);
   const [draftProjectId, setDraftProjectId] = useState<string | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<Card | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<DeleteTarget | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [overCol, setOverCol] = useState<Column | null>(null);
 
@@ -126,7 +128,8 @@ export default function BoardView() {
   const count = (pred: (c: Card) => boolean) => open_.filter(pred).length;
   const unsorted = count(c => !c.area);
   const chipProjects = data.projects.filter(p => p.active && (filter.kind !== "area" || p.area === filter.value));
-  const filterArea = filter.kind === "area" ? filter.value : filter.kind === "project" ? projects.get(filter.value)?.area ?? null : null;
+  const selectedProject = filter.kind === "project" ? projects.get(filter.value) : undefined;
+  const filterArea = filter.kind === "area" ? filter.value : selectedProject?.area ?? null;
   const filterProject = filter.kind === "project" ? filter.value : null;
   const filtering = !!(query.trim() || column || filter.kind !== "all");
   const clearSearch = () => { setQuery(""); setColumn(""); setFilter({ kind: "all" }); };
@@ -160,6 +163,42 @@ export default function BoardView() {
     } catch (e) {
       setData(board => board && !board.cards.some(c => c.id === id) ? { ...board, cards: [...board.cards, card] } : board);
       await load();
+      setError((e as Error).message);
+      return;
+    }
+    load();
+  };
+  const removeProject = async (project: Project) => {
+    setPendingDelete(null);
+    const { id, area } = project;
+    const projectIndex = data.projects.findIndex(p => p.id === id);
+    const linked = new Map(data.cards.filter(c => c.projectId === id).map(c => [c.id, c]));
+    const fallback: CardScope = area ? { kind: "area", value: area } : { kind: "all" };
+    setData(board => board && {
+      ...board,
+      projects: board.projects.filter(p => p.id !== id),
+      cards: board.cards.map(c => c.projectId === id ? { ...c, projectId: null, area: c.area ?? area } : c),
+    });
+    setFilter(fallback);
+    if (draftProjectId === id) setDraftProjectId(null);
+    try {
+      await writeBoard("/api/board/projects", { id }, "DELETE");
+    } catch (e) {
+      setData(board => {
+        if (!board) return board;
+        const projects = [...board.projects];
+        if (!projects.some(p => p.id === id)) projects.splice(projectIndex, 0, project);
+        return {
+          ...board,
+          projects,
+          cards: board.cards.map(c => {
+            const original = linked.get(c.id);
+            return original && c.projectId === null ? { ...c, projectId: id, area: original.area } : c;
+          }),
+        };
+      });
+      setF(current => current === filterKey(fallback) ? filterKey({ kind: "project", value: id }) : current);
+      if (draftProjectId === id) setDraftProjectId(current => current ?? id);
       setError((e as Error).message);
       return;
     }
@@ -202,12 +241,14 @@ export default function BoardView() {
         <button className="ghost" onClick={() => setAddingProject(true)}>+ New project</button>
         <button className="primary add-btn" onClick={() => setEditor("new")} title="New card (n)">+ New card</button>
       </div>
-      {chipProjects.length > 0 && (
+      {(chipProjects.length > 0 || selectedProject) && (
         <div className="chips sub-chips" role="toolbar" aria-label="Projects">
           {chipProjects.map(p => (
             <Chip key={p.id} small on={filter.kind === "project" && filter.value === p.id} color={p.color} label={p.name} n={count(c => c.projectId === p.id)}
               onClick={() => setFilter(filter.kind === "project" && filter.value === p.id ? (p.area ? { kind: "area", value: p.area } : { kind: "all" }) : { kind: "project", value: p.id })} />
           ))}
+          {selectedProject && <button className="ghost danger project-delete" aria-haspopup="dialog"
+            onClick={() => setPendingDelete({ kind: "project", project: selectedProject })}><TrashIcon /> Delete project</button>}
         </div>
       )}
 
@@ -246,7 +287,11 @@ export default function BoardView() {
         onCreate={async c => { await writeBoard("/api/board", c); closeEditor(); load(); }}
         onEdit={async (id, edits) => { await writeBoard("/api/board", { id, ...edits }, "PATCH"); closeEditor(); load(); }} />}
 
-      {pendingDelete && <DeleteConfirmation card={pendingDelete} onCancel={() => setPendingDelete(null)} onConfirm={() => remove(pendingDelete.id)} />}
+      {pendingDelete && <DeleteConfirmation
+        name={pendingDelete.kind === "card" ? pendingDelete.card.title : pendingDelete.project.name}
+        linkedCount={pendingDelete.kind === "project" ? data.cards.filter(c => c.projectId === pendingDelete.project.id).length : 0}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => pendingDelete.kind === "card" ? remove(pendingDelete.card.id) : removeProject(pendingDelete.project)} />}
 
       <div className="board">
         {data.columns.map(col => {
@@ -269,7 +314,7 @@ export default function BoardView() {
                     onToggle={() => { setJumpTarget(null); setOpen(o => (o === c.id ? null : c.id)); }}
                     onDragStart={() => setDragId(c.id)} onDragEnd={() => { setDragId(null); setOverCol(null); }}
                     onMove={col => move(c, col)} onAppStatus={s => setAppStatus(c, s)} onRun={() => run(c)} onEdit={() => setEditor(c)}
-                    onDelete={() => setPendingDelete(c)} columns={data.columns} fetchedAt={data.fetchedAt} />
+                    onDelete={() => setPendingDelete({ kind: "card", card: c })} columns={data.columns} fetchedAt={data.fetchedAt} />
                 ))}
                 {cards.length === 0 && <div className="col-empty">{dragId ? "Drop here" : "Nothing here"}</div>}
               </div>
@@ -287,6 +332,14 @@ function Chip({ on, onClick, label, n, color, small }: { on: boolean; onClick: (
     <button className={`chip ${on ? "on" : ""} ${small ? "small" : ""}`} onClick={onClick} aria-pressed={on}>
       {color && <span className="chip-dot" style={{ background: color }} />}{label}{n !== undefined && <span className="chip-n">{n}</span>}
     </button>
+  );
+}
+
+function TrashIcon() {
+  return (
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7" />
+    </svg>
   );
 }
 
@@ -355,9 +408,7 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
             {c.url && c.url !== "#" && <a className="ghost-link" href={c.url} target="_blank" rel="noreferrer">Open in Notion ↗</a>}
             {c.source !== "app" && (
               <button className="ghost danger kicon" disabled={running} onClick={onDelete} aria-label="Delete" title="Delete">
-                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7" />
-                </svg>
+                <TrashIcon />
               </button>
             )}
           </div>
@@ -395,7 +446,7 @@ function NewProjectForm({ areas, area, onClose, onCreate }: {
   );
 }
 
-function DeleteConfirmation({ card, onCancel, onConfirm }: { card: Card; onCancel: () => void; onConfirm: () => void }) {
+function DeleteConfirmation({ name, linkedCount, onCancel, onConfirm }: { name: string; linkedCount: number; onCancel: () => void; onConfirm: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = dialog.current;
@@ -404,7 +455,8 @@ function DeleteConfirmation({ card, onCancel, onConfirm }: { card: Card; onCance
   }, []);
 
   return (
-    <dialog ref={dialog} className="delete-dialog" role="alertdialog" aria-labelledby="delete-title" aria-describedby="delete-card-title"
+    <dialog ref={dialog} className="delete-dialog" role="alertdialog" aria-labelledby="delete-title"
+      aria-describedby={linkedCount > 0 ? "delete-name delete-note" : "delete-name"}
       onCancel={e => { e.preventDefault(); e.currentTarget.close(); onCancel(); }}
       onClick={e => {
         if (e.target !== e.currentTarget) return;
@@ -415,7 +467,8 @@ function DeleteConfirmation({ card, onCancel, onConfirm }: { card: Card; onCance
         }
       }}>
       <h2 id="delete-title">Are you sure you want to delete?</h2>
-      <p id="delete-card-title">{card.title}</p>
+      <p id="delete-name">{name}</p>
+      {linkedCount > 0 && <p id="delete-note">{linkedCount} {linkedCount === 1 ? "card" : "cards"} in this project will stay on the board without a project.</p>}
       <div className="delete-actions">
         <button className="ghost" onClick={() => { dialog.current?.close(); onCancel(); }}>No</button>
         <button className="ghost danger" onClick={() => { dialog.current?.close(); onConfirm(); }}>Yes</button>
@@ -431,7 +484,9 @@ function CardForm({ card, projects, areas, area, projectId, draftProjectId, agen
   const originalTitle = card?.fullTitle ?? card?.title ?? "";
   const [title, setTitle] = useState(originalTitle);
   const [a, setA] = useState((card ? card.area : area) ?? "");
-  const [p, setP] = useState((card ? card.projectId : projectId) ?? "");
+  const [pickedProjectId, setP] = useState((card ? card.projectId : projectId) ?? "");
+  const [missingProjectId] = useState(() => card?.projectId && !projects.some(x => x.id === card.projectId) ? card.projectId : null);
+  const p = pickedProjectId === missingProjectId || projects.some(x => x.id === pickedProjectId) ? pickedProjectId : "";
   const [agent, setAgent] = useState<NonNullable<Card["agent"]> | "">(card ? card.agent ?? "" : agentDefault ? "Claude Code" : "");
   const [request, setRequest] = useState(card?.request ?? "");
   const [priority, setPriority] = useState<Priority | "">(card?.priority ?? "");

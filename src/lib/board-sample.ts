@@ -75,6 +75,13 @@ sampleBoard.addProject = ({ name, area }: NewProject): Project => {
   projects.push(project);
   return project;
 };
+sampleBoard.removeProject = (id: string) => {
+  const index = projects.findIndex(p => p.id === id);
+  if (index === -1) throw new Error("Not a board project");
+  const project = projects[index];
+  state.cards = state.cards.map(c => c.projectId === id ? { ...c, projectId: null, area: c.area ?? project.area } : c);
+  projects.splice(index, 1);
+};
 sampleBoard.agent = async (id: string, status: string, result?: string) =>
   touch(id, c => ({
     ...c, status, column: status === "Running" ? "doing" : "waiting",
