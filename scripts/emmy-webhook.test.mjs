@@ -51,7 +51,10 @@ test("Emmy dispatch posts the card and leaves delivery or failure in Waiting", a
       const status = properties.Status.status.name;
       writes.push({ status, result: properties.Result.rich_text[0]?.text.content });
       if (rejectConfirmation && status === "Waiting") return new Response(secret, { status: 500 });
-      if (properties["Pull Request"]) assert.deepEqual(properties["Pull Request"], { url: null });
+      if (properties["Pull Request"]) {
+        assert.equal(status, "Waiting", "don't clear the PR during the in-flight webhook request");
+        assert.deepEqual(properties["Pull Request"], { url: null });
+      }
       Object.assign(card.properties, properties);
       return Response.json(card);
     }
@@ -85,9 +88,10 @@ test("Emmy dispatch posts the card and leaves delivery or failure in Waiting", a
     return writes[1].result;
   }
 
-  card.properties["Pull Request"] = { type: "url", url: "https://github.com/example/repo/pull/1" };
+  const oldPull = { type: "url", url: "https://github.com/example/repo/pull/1" };
+  card.properties["Pull Request"] = oldPull;
   const confirmation = await run(`${base}/ok`);
-  assert.equal(card.properties["Pull Request"].url, null, "a new run clears the old PR");
+  assert.equal(card.properties["Pull Request"].url, null, "an accepted run clears the old PR");
   const [{ method, headers, body }] = deliveries;
   assert.equal(method, "POST");
   assert.equal(headers["content-type"], "application/json");
@@ -106,7 +110,9 @@ test("Emmy dispatch posts the card and leaves delivery or failure in Waiting", a
     metadata: { notion_url: card.url, area: null, project_id: null },
   });
 
+  card.properties["Pull Request"] = oldPull;
   assert.equal(await run(`${base}/reject`), "Run failed: Emmy webhook returned HTTP 403. Check the webhook settings in Devin.");
+  assert.equal(card.properties["Pull Request"].url, oldPull.url, "a rejected rerun keeps the linked PR");
   assert.match(await run(`${base}/redirect`), /HTTP 307/);
   assert.equal(deliveries.length, 3, "redirects are not followed");
   assert.match(await run(""), /Emmy isn't configured/);

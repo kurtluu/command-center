@@ -359,7 +359,8 @@ export async function setAgentState(id: string, status: "Running" | "Needs revie
     } else {
       const page = await getPage(id);
       from = taskStatus(page);
-      const resetPull = status === "Running" && read.select(page, P.agent) === "Emmy" && read.url(page, P.pullRequest);
+      const resetPull = status === "Waiting" && read.select(page, P.agent) === "Emmy"
+        && result && emmyPrMarker(page.id, result) && read.url(page, P.pullRequest);
       await updatePage(id, {
         [P.status]: write.status(status),
         ...(result !== undefined ? { [P.result]: write.text(result) } : {}),
