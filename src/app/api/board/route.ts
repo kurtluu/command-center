@@ -1,5 +1,5 @@
 import { connection, type NextRequest } from "next/server";
-import { createCard, getBoard, type NewCard } from "@/lib/board";
+import { createCard, editCard, getBoard, type CardEdits, type NewCard } from "@/lib/board";
 
 export async function GET() {
   await connection();
@@ -16,6 +16,16 @@ export async function POST(request: NextRequest) {
   try {
     const body = (await request.json()) as NewCard;
     await createCard(body);
+    return Response.json({ ok: true });
+  } catch (err) {
+    return Response.json({ error: (err as Error).message }, { status: 400 });
+  }
+}
+
+export async function PATCH(request: NextRequest) {
+  try {
+    const { id, ...edits } = (await request.json()) as CardEdits & { id: string };
+    await editCard(id, edits);
     return Response.json({ ok: true });
   } catch (err) {
     return Response.json({ error: (err as Error).message }, { status: 400 });

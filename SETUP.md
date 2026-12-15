@@ -85,6 +85,14 @@ board says so and shows tasks only. Agent cards run Claude Code (`~/.local/bin/c
 or Hermes (its API on 127.0.0.1:8642, key read from `~/.hermes/.env`). Results are saved in
 `~/.local/share/command-center/runs/`. Paths are in `config/command-center.json` under `board`.
 
+To send an agent card to Emmy, copy the HTTPS webhook URL and secret from the
+[Emmy automation settings](https://app.devin.ai/automations/27aff9b3865b4b4d894e253f00aae74e)
+into `EMMY_WEBHOOK_URL` and `EMMY_WEBHOOK_SECRET` in the mini's gitignored
+`~/command-center/.env.local`, then restart the service. Select **Emmy** when
+creating a card and press **Run** to send it. After Devin accepts it, the card
+moves to **Waiting** with a dispatch confirmation; results come back via Emmy,
+not through the board.
+
 **Notes folder inside ~/Documents, ~/Desktop or iCloud Drive?** macOS doesn't let a background service open
 those folders, so a Claude Code run hangs before it starts. Either give the service's `node` Full Disk Access
 (System Settings → Privacy & Security, on the mini's screen), or have it start Claude Code over SSH to itself,

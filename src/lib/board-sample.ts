@@ -1,7 +1,7 @@
-import { AREAS, COLUMNS, NOTION_HEX, type Board, type Card, type Column, type NewCard, type Project } from "./board-shared.ts";
+import { AREAS, cardTitle, COLUMNS, NOTION_HEX, type Board, type Card, type CardEdits, type Column, type NewCard, type Project } from "./board-shared.ts";
 import { appColumn } from "./apps.ts";
 
-// In-memory board for development without NOTION_TOKEN. Moves and new cards last until the server restarts.
+// In-memory board for development without NOTION_TOKEN. Changes last until the server restarts.
 
 const projects: Project[] = [
   { id: "p-cc", name: "Command Center", area: "Side Projects", color: NOTION_HEX.purple, active: true, link: null, url: "#" },
@@ -17,7 +17,7 @@ const card = (c: Partial<Card> & Pick<Card, "title" | "column" | "source">): Car
 
 let cards: Card[] = [
   card({ source: "task", title: "Mock interview: system design", column: "week", area: "Job Search" }),
-  card({ source: "task", title: "Read debriefs", subtitle: "three companies", column: "backlog", area: "Job Search" }),
+  card({ source: "task", ...cardTitle("Read debriefs\nthree companies"), column: "backlog", area: "Job Search" }),
   card({ source: "task", title: "Board tab: drag and drop", column: "doing", area: "Side Projects", projectId: "p-cc" }),
   card({ source: "task", title: "Weather card", column: "done", area: "Side Projects", projectId: "p-cc" }),
   card({ source: "task", title: "Planner prompt: fewer fun builds", column: "backlog", area: "Vault / AI", projectId: "p-ns" }),
@@ -26,6 +26,8 @@ let cards: Card[] = [
   card({ source: "task", title: "Book dentist", column: "backlog", area: "Personal" }),
   card({ source: "task", title: "Return shoes", column: "waiting", area: "Personal" }),
   card({ source: "agent", title: "Research the next interviewer", column: "backlog", area: "Job Search", agent: "Claude Code", request: "Find the interviewer's background and write 5 tailored questions to ask." }),
+  card({ source: "agent", title: "Draft case study outline", column: "week", area: "Portfolio", projectId: "p-pf", agent: "Antigravity", request: "Outline the Command Center case study with architecture notes and screenshots to capture." }),
+  card({ source: "agent", title: "Review the case study outline", column: "backlog", area: "Portfolio", projectId: "p-pf", agent: "Emmy", request: "Suggest improvements to the Command Center case study outline." }),
   card({ source: "agent", title: "Summarize this week's Discord ideas", column: "waiting", status: "Needs review", area: "Vault / AI", agent: "Hermes", meta: "Agent finished · review the result", result: "Sample result: 4 ideas, 2 worth building." }),
   card({ source: "app", title: "Acme Voice AI", subtitle: "Solutions Engineer", column: "doing", status: "HM Interview", area: "Job Search", meta: "Next: HM interview · 12/10" }),
   card({ source: "app", title: "Example Labs", subtitle: "Forward Deployed Engineer", column: "waiting", status: "Pending", area: "Job Search", meta: "Applied 12/01" }),
@@ -33,7 +35,8 @@ let cards: Card[] = [
 ];
 
 function sampleBoard(): Board {
-  return { source: "sample", columns: COLUMNS, areas: AREAS, projects, cards: cards.map(c => ({ ...c })), warnings: [], fetchedAt: Date.now() };
+  const visibleCards = cards.map(c => ({ ...c, area: c.area ?? projects.find(p => p.id === c.projectId)?.area ?? null }));
+  return { source: "sample", columns: COLUMNS, areas: AREAS, projects, cards: visibleCards, warnings: [], fetchedAt: Date.now() };
 }
 
 const touch = (id: string, f: (c: Card) => Card) => { cards = cards.map(c => (c.id === id ? { ...f(c), sort: -Date.now() } : c)); };
@@ -41,13 +44,25 @@ const touch = (id: string, f: (c: Card) => Card) => { cards = cards.map(c => (c.
 sampleBoard.move = async (id: string, column: Column) => touch(id, c => ({ ...c, column, status: column }));
 sampleBoard.setApp = async (id: string, status: string) => touch(id, c => ({ ...c, status, column: appColumn(status, 0) ?? "waiting" }));
 sampleBoard.add = async (c: NewCard & { column: Column }) => {
-  cards.push(card({ source: c.agent ? "agent" : "task", title: c.title, column: c.column, area: c.area ?? null, projectId: c.projectId ?? null, agent: c.agent ?? undefined, request: c.request }));
+  cards.push(card({ source: c.agent ? "agent" : "task", ...cardTitle(c.title), column: c.column, area: c.area ?? null, projectId: c.projectId ?? null, agent: c.agent ?? undefined, request: c.request }));
   cards[cards.length - 1].sort = -Date.now();
+};
+sampleBoard.edit = async (id: string, { title, area, projectId, agent, request }: CardEdits) => {
+  if (!cards.some(c => c.id === id && c.source !== "app")) throw new Error("Not a board task");
+  touch(id, c => ({
+    ...c,
+    ...(title !== undefined ? cardTitle(title) : {}),
+    ...(projectId !== undefined ? { projectId } : {}),
+    ...(area !== undefined ? { area } : {}),
+    ...(agent !== undefined ? { agent: agent ?? undefined, source: agent ? "agent" : "task" } : {}),
+    ...(request !== undefined ? { request: request || undefined } : {}),
+  }));
 };
 sampleBoard.agent = async (id: string, status: string, result?: string) =>
   touch(id, c => ({
     ...c, status, column: status === "Running" ? "doing" : "waiting",
-    meta: status === "Running" ? "Agent running…" : status === "Needs review" ? "Agent finished · review the result" : "Agent run failed",
+    meta: status === "Running" ? "Agent running…" : status === "Needs review" ? "Agent finished · review the result"
+      : c.agent === "Emmy" ? undefined : "Agent run failed",
     result: result ?? c.result,
   }));
 
