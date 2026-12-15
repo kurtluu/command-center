@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { CardActivity } from "./board-shared.ts";
 import { replaceFile } from "./replace-file.ts";
@@ -12,6 +12,12 @@ const sampleActivity = (g.__ccSampleActivity ??= new Map());
 function activityFile(key: string) {
   const name = createHash("sha256").update(key).digest("hex");
   return join(process.env.COMMAND_CENTER_ACTIVITY_DIR || "fixtures/card-activity", `${name}.jsonl`);
+}
+
+export function migrateLegacyActivity(from: string, to: string) {
+  const oldFile = activityFile(from);
+  const newFile = activityFile(to);
+  if (existsSync(oldFile) && !existsSync(newFile)) renameSync(oldFile, newFile);
 }
 
 export function readActivity(key: string, sample: boolean): CardActivity[] {

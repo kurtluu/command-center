@@ -114,6 +114,11 @@ Open a card to add a comment and view its activity history. Command Center keeps
 makes, and agent results in the mini's local `fixtures/card-activity/` directory; keep it when migrating the board.
 It doesn't backfill earlier activity or track edits made directly in Notion or Sheets.
 
+The board reuses an `Application ID` column in the Apps sheet, or adds one and fills in missing IDs.
+When sorting a range, include that column so IDs move with their rows. When copying a row for a new
+application, leave the copied ID blank. If a card with an ID has no history, the board can adopt its
+older activity when the old key matches just one current row.
+
 To send an agent card to Emmy, copy the HTTPS webhook URL and secret from the
 [Emmy automation settings](https://app.devin.ai/automations/27aff9b3865b4b4d894e253f00aae74e)
 into `EMMY_WEBHOOK_URL` and `EMMY_WEBHOOK_SECRET` in the mini's gitignored

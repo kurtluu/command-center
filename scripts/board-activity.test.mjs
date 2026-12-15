@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { isRunning, savedResult, startRun } from "../src/lib/agents.ts";
+import { getAppCards } from "../src/lib/apps.ts";
+import { recordActivity } from "../src/lib/board-activity.ts";
 import { addCardComment, getBoard, getCardActivity, moveCard } from "../src/lib/board.ts";
 
 function useBoardConfig(t) {
@@ -82,7 +85,7 @@ test("Notion card activity keeps comments, actual transitions and independently 
   assert.deepEqual([interrupted[1].from, interrupted[1].to], ["Running", "Waiting"]);
 });
 
-test("application comments and status history stay with a card after sheet rows move", async t => {
+test("application activity uses stored IDs through sheet sorts, edits and identical applications", async t => {
   const { dir, config } = useBoardConfig(t);
   config.sheet = { spreadsheetId: "test-sheet" };
   config.board.apps = { tab: "Apps" };
@@ -95,26 +98,84 @@ test("application comments and status history stay with a card after sheet rows 
     if (previous === undefined) delete process.env.GOOGLE_TOKEN_PATH;
     else process.env.GOOGLE_TOKEN_PATH = previous;
   });
-  const header = ["Company", "Role", "Status", "Update"];
-  const first = ["Example Inc.", "Engineer", "Recruiter Screen"];
+  const header = ["Company", "Role", "Status", "Update", "Applied"];
+  header[25] = "Unrelated data";
+  const first = ["Example Inc.", "Engineer", "Recruiter Screen", "", "1/1/2024"];
   const second = ["Other Inc.", "Engineer", "Pending"];
-  let rows = [first, second];
+  const third = [...second];
+  let rows = [first, second, third];
+  let columnCount = 26;
+  let assignments = 0;
+  let readsUntilSort = 0;
+  let failVerification = false;
+  const legacyKey = row => `app:${createHash("sha256").update(JSON.stringify(["test-sheet", "Apps", row[0], row[1], row[4] || ""])).digest("hex")}`;
+  recordActivity(legacyKey(first), false, { kind: "comment", text: "Old but attributable" });
+  recordActivity(legacyKey(second), false, { kind: "comment", text: "Old and ambiguous" });
   t.mock.method(globalThis, "fetch", (url, init) => {
     if (url === "https://oauth2.googleapis.com/token") return Response.json({ access_token: "stub", expires_in: 3600 });
-    if (url.endsWith("/values:batchUpdate")) {
-      const [entry] = JSON.parse(init.body).data;
-      assert.equal(entry.range, "'Apps'!C2");
-      first[2] = entry.values[0][0];
+    if (url.includes("/test-sheet?")) {
+      assert.equal(new URL(url).searchParams.get("ranges"), "'Apps'");
+      return Response.json({ sheets: [{ properties: { title: "Apps", sheetId: 1, gridProperties: { columnCount } } }] });
+    }
+    if (url.endsWith("/test-sheet:batchUpdate")) {
+      assert.deepEqual(JSON.parse(init.body).requests, [{ appendDimension: { sheetId: 1, dimension: "COLUMNS", length: 1 } }]);
+      columnCount++;
       return Response.json({});
     }
-    if (url.endsWith(encodeURIComponent("'Apps'!A1:K1"))) return Response.json({ values: [header] });
-    assert.ok(url.endsWith(encodeURIComponent("'Apps'!A1:K2000")));
-    return Response.json({ values: [header, ...rows] });
+    if (url.endsWith("/values:batchUpdate")) {
+      const { data } = JSON.parse(init.body);
+      if (data[0].range.includes("!AA")) {
+        assert.equal(columnCount, 27);
+        assignments++;
+        for (const { range, values: [[value]] } of data) {
+          const index = Number(range.split("!AA")[1]) - 1;
+          (index === 0 ? header : rows[index - 1])[26] = value;
+        }
+        if (assignments === 1) failVerification = true;
+      } else {
+        assert.equal(data[0].range, "'Apps'!C4");
+        assert.equal(data[1].range, "'Apps'!D4");
+        rows[2][2] = data[0].values[0][0];
+      }
+      return Response.json({});
+    }
+    assert.ok(url.endsWith(encodeURIComponent("'Apps'!1:2000")));
+    if (failVerification) {
+      failVerification = false;
+      return new Response("Verification unavailable", { status: 503 });
+    }
+    const response = Response.json({ values: [header, ...rows].map(row => Array.from(row, cell => cell ?? "")) });
+    if (readsUntilSort > 0 && --readsUntilSort === 0) rows = [rows.at(-1), ...rows.slice(0, -1)];
+    return response;
   });
-  await addCardComment("app:2", "Ask about remote work");
-  await moveCard("app:2", null, "HM Interview");
-  rows = [second, first];
-  assert.deepEqual(await getCardActivity("app:2"), []);
-  const [status, comment] = await getCardActivity("app:3");
-  assert.deepEqual([status.from, status.to, comment.text], ["Recruiter Screen", "HM Interview", "Ask about remote work"]);
+  await assert.rejects(getAppCards(config), /Sheets API 503/);
+  const [cards, repeated] = await Promise.all([getAppCards(config), getAppCards(config)]);
+  const [firstId, secondId, thirdId] = cards.map(card => card.id);
+  assert.deepEqual(repeated.map(card => card.id), [firstId, secondId, thirdId]);
+  assert.equal(header[26], "Application ID");
+  assert.equal(assignments, 1);
+  assert.notEqual(secondId, thirdId);
+  assert.deepEqual(await getCardActivity(secondId), []);
+  assert.deepEqual(await getCardActivity(thirdId), []);
+  rows = [third, second, first];
+  await addCardComment(firstId, "Ask about remote work");
+  await moveCard(firstId, null, "HM Interview");
+  assert.equal(first[2], "HM Interview");
+  first[1] = "Senior Engineer";
+  first[4] = "2/1/2024";
+  assert.equal((await getAppCards(config)).at(-1).id, firstId);
+  await addCardComment(secondId, "Only on the second application");
+  assert.deepEqual(await getCardActivity(thirdId), []);
+  const [status, comment, migrated] = await getCardActivity(firstId);
+  assert.deepEqual([status.from, status.to, comment.text, migrated.text], ["Recruiter Screen", "HM Interview", "Ask about remote work", "Old but attributable"]);
+  await assert.rejects(addCardComment("app:2", "Stale browser"), /No application card found/);
+  assert.equal(assignments, 1, "existing IDs are reused");
+  const added = ["New application", "Engineer", "Pending"];
+  rows.push(added);
+  const originalIds = [first, second, third].map(row => row[26]);
+  readsUntilSort = 2; // The rows move after initialization reads them, but before it writes.
+  await getAppCards(config);
+  assert.ok(added[26]);
+  assert.deepEqual([first, second, third].map(row => row[26]), originalIds);
+  assert.equal(assignments, 2, "new rows get IDs without replacing existing ones");
 });

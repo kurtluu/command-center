@@ -1,4 +1,4 @@
-import { getAppCards, setAppStatus } from "./apps.ts";
+import { getAppActivityId, getAppCards, setAppStatus } from "./apps.ts";
 import { loadConfig } from "./config.ts";
 import { deleteActivityComment, readActivity, recordActivity, recordTransition } from "./board-activity.ts";
 import { createPage, getPage, hasNotion, type NotionPage, queryDataSource, read, trashPage, updatePage, write } from "./notion.ts";
@@ -125,10 +125,8 @@ export async function moveCard(id: string, column: Column | null, appStatus?: st
         await sampleBoard.setApp(id, status);
         recordTransition(id, true, card.status, status);
       } else {
-        const card = await findAppCard(id, config);
-        if (card.status === status) return;
-        await setAppStatus(config, Number(id.slice(4)), status);
-        recordTransition(card.activityKey, false, card.status, status);
+        const from = await setAppStatus(config, id, status);
+        recordTransition(id, false, from, status);
       }
     });
   }
@@ -160,12 +158,6 @@ function findSampleCard(id: string) {
   return card;
 }
 
-async function findAppCard(id: string, config = loadConfig()) {
-  const card = (await getAppCards(config)).find(c => c.id === id);
-  if (!card) throw new Error("No application card found");
-  return card;
-}
-
 async function getBoardTask(id: string) {
   const tasks = loadConfig().board?.notion.tasks;
   if (!tasks) throw new Error("No tasks data source configured");
@@ -177,7 +169,7 @@ async function getBoardTask(id: string) {
 async function activityTarget(id: string) {
   if (typeof id !== "string" || !id.trim()) throw new Error("No card id");
   if (!hasNotion()) return { key: findSampleCard(id).id, sample: true };
-  const key = id.startsWith("app:") ? (await findAppCard(id)).activityKey : taskActivityKey((await getBoardTask(id)).id);
+  const key = id.startsWith("app:") ? await getAppActivityId(loadConfig(), id) : taskActivityKey((await getBoardTask(id)).id);
   return { key, sample: false };
 }
 
