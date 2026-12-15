@@ -1,7 +1,7 @@
-import { AREAS, COLUMNS, NOTION_HEX, type Board, type Card, type Column, type NewCard, type Project } from "./board-shared.ts";
+import { AREAS, COLUMNS, NOTION_HEX, type Board, type Card, type Column, type NewCard, type NewProject, type Project } from "./board-shared.ts";
 import { appColumn } from "./apps.ts";
 
-// In-memory board for development without NOTION_TOKEN. Moves and new cards last until the server restarts.
+// In-memory board for development without NOTION_TOKEN.
 
 const projects: Project[] = [
   { id: "p-cc", name: "Command Center", area: "Side Projects", color: NOTION_HEX.purple, active: true, link: null, url: "#" },
@@ -33,7 +33,7 @@ let cards: Card[] = [
 ];
 
 function sampleBoard(): Board {
-  return { source: "sample", columns: COLUMNS, areas: AREAS, projects, cards: cards.map(c => ({ ...c })), warnings: [], fetchedAt: Date.now() };
+  return { source: "sample", columns: COLUMNS, areas: AREAS, projects: projects.map(p => ({ ...p })), cards: cards.map(c => ({ ...c })), warnings: [], fetchedAt: Date.now() };
 }
 
 const touch = (id: string, f: (c: Card) => Card) => { cards = cards.map(c => (c.id === id ? { ...f(c), sort: -Date.now() } : c)); };
@@ -43,6 +43,11 @@ sampleBoard.setApp = async (id: string, status: string) => touch(id, c => ({ ...
 sampleBoard.add = async (c: NewCard & { column: Column }) => {
   cards.push(card({ source: c.agent ? "agent" : "task", title: c.title, column: c.column, area: c.area ?? null, projectId: c.projectId ?? null, agent: c.agent ?? undefined, request: c.request }));
   cards[cards.length - 1].sort = -Date.now();
+};
+sampleBoard.addProject = ({ name, area }: NewProject): Project => {
+  const project = { id: `p-${crypto.randomUUID()}`, name, area: area ?? null, color: NOTION_HEX.gray, active: true, link: null, url: "#" };
+  projects.push(project);
+  return project;
 };
 sampleBoard.agent = async (id: string, status: string, result?: string) =>
   touch(id, c => ({

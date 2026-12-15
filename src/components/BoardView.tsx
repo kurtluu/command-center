@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { APP_STATUSES, type Board, type Card, type Column, type Project } from "@/lib/board-shared";
+import { APP_STATUSES, type Board, type Card, type Column, type NewProject, type Project } from "@/lib/board-shared";
 import { ago, useTheme, useUrlParam, ViewSwitch } from "./shell";
 
 // One Kanban for Notion tasks, applications and agent cards. Filters: an area, a project, Agents or Applications.
@@ -42,6 +42,7 @@ async function post(url: string, body: unknown) {
   const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(json.error || res.statusText);
+  return json;
 }
 
 export default function BoardView() {
@@ -51,7 +52,7 @@ export default function BoardView() {
   const filter = parseFilter(f);
   const setFilter = (x: Filter) => setF(filterKey(x));
   const [open, setOpen] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<"card" | "project" | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [overCol, setOverCol] = useState<Column | null>(null);
 
@@ -61,8 +62,8 @@ export default function BoardView() {
       if (["INPUT", "TEXTAREA", "SELECT"].includes(tag) || e.metaKey || e.ctrlKey) return;
       if (e.key === "w") window.location.href = "/";
       if (e.key === "d") window.location.href = "/day";
-      if (e.key === "n") { e.preventDefault(); setAdding(true); } // keep the "n" out of the new title box
-      if (e.key === "Escape") { setAdding(false); setOpen(null); }
+      if (e.key === "n") { e.preventDefault(); setAdding("card"); } // keep the "n" out of the new title box
+      if (e.key === "Escape") { setAdding(null); setOpen(null); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -122,7 +123,7 @@ export default function BoardView() {
         <button className="ghost" onClick={toggleTheme}>{theme === "dark" ? "Light" : "Dark"} mode</button>
       </header>
 
-      {data.source === "sample" && <div className="banner board-banner">Sample cards. Connect Notion to see your real board: set <code>NOTION_TOKEN</code> in <code>.env.local</code> and share To-Do&apos;s Kanban and Projects with the integration. Moves here only last until the server restarts.</div>}
+      {data.source === "sample" && <div className="banner board-banner">Sample board. Connect Notion to see your real board: set <code>NOTION_TOKEN</code> in <code>.env.local</code> and share To-Do&apos;s Kanban and Projects with the integration. Changes here only last until the server restarts.</div>}
       {data.warnings.map(w => <div key={w} className="banner board-banner">{w}</div>)}
 
       <div className="chips" role="toolbar" aria-label="Filter">
@@ -136,7 +137,8 @@ export default function BoardView() {
         <Chip on={filter.kind === "agents"} label="Agents" n={count(c => c.source === "agent")} onClick={() => setFilter({ kind: "agents" })} />
         <Chip on={filter.kind === "apps"} label="Applications" n={count(c => c.source === "app")} onClick={() => setFilter({ kind: "apps" })} />
         <span className="spacer" />
-        <button className="primary add-btn" onClick={() => setAdding(true)} title="New card (n)">+ New card</button>
+        <button className="ghost" onClick={() => setAdding("project")}>+ New project</button>
+        <button className="primary add-btn" onClick={() => setAdding("card")} title="New card (n)">+ New card</button>
       </div>
       {chipProjects.length > 0 && (
         <div className="chips sub-chips" role="toolbar" aria-label="Projects">
@@ -147,9 +149,18 @@ export default function BoardView() {
         </div>
       )}
 
-      {adding && <NewCardForm projects={data.projects} areas={data.areas.map(a => a.name)} area={filterArea} projectId={filterProject}
-        agentDefault={filter.kind === "agents"} onClose={() => setAdding(false)}
-        onCreate={async c => { await post("/api/board", c); setAdding(false); load(); }} />}
+      {adding === "project" && <NewProjectForm areas={data.areas.map(a => a.name)} area={filterArea}
+        onClose={() => setAdding(null)}
+        onCreate={async input => {
+          const project: Project = await post("/api/board/projects", input);
+          setData(d => d && (d.projects.some(p => p.id === project.id) ? d : { ...d, projects: [...d.projects, project] }));
+          setFilter({ kind: "project", value: project.id });
+          setAdding(null);
+        }} />}
+
+      {adding === "card" && <NewCardForm projects={data.projects} areas={data.areas.map(a => a.name)} area={filterArea} projectId={filterProject}
+        agentDefault={filter.kind === "agents"} onClose={() => setAdding(null)}
+        onCreate={async c => { await post("/api/board", c); setAdding(null); load(); }} />}
 
       <div className="board">
         {data.columns.map(col => {
@@ -247,6 +258,33 @@ function CardView({ card: c, color, project, open, onToggle, onDragStart, onDrag
         </div>
       )}
     </article>
+  );
+}
+
+function NewProjectForm({ areas, area, onClose, onCreate }: {
+  areas: string[]; area: string | null; onClose: () => void; onCreate: (project: NewProject) => Promise<void>;
+}) {
+  const [name, setName] = useState("");
+  const [selectedArea, setSelectedArea] = useState(area && areas.includes(area) ? area : "");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setErr(null);
+    try { await onCreate({ name, area: selectedArea || null }); }
+    catch (x) { setErr((x as Error).message); setBusy(false); }
+  };
+  return (
+    <form className="card newcard" aria-label="New project" onSubmit={submit}>
+      <input autoFocus className="nc-title" aria-label="Project name" placeholder="Project name" value={name} onChange={e => setName(e.target.value)} />
+      <div className="nc-row">
+        <label>Area <select value={selectedArea} onChange={e => setSelectedArea(e.target.value)}><option value="">None</option>{areas.map(a => <option key={a}>{a}</option>)}</select></label>
+      </div>
+      {err && <div className="sub" role="alert" style={{ color: "var(--critical)" }}>{err}</div>}
+      <div className="nc-actions">
+        <button className="primary" disabled={busy || !name.trim()}>{busy ? "Adding…" : "Add project"}</button>
+        <button type="button" className="ghost" disabled={busy} onClick={onClose}>Cancel</button>
+      </div>
+    </form>
   );
 }
 

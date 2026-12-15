@@ -55,6 +55,7 @@ export const AREAS: Area[] = [
 ];
 
 export type NewCard = { title: string; area?: string | null; projectId?: string | null; agent?: Card["agent"] | null; request?: string; column?: Column };
+export type NewProject = { name: string; area?: string | null };
 
 /** Status options offered on application cards, in pipeline order. */
 export const APP_STATUSES = ["Pending", "Recruiter Screen", "HM Interview", "Final Round", "Offer", "Rejected", "Withdrew"];
