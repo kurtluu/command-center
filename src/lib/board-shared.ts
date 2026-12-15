@@ -9,8 +9,11 @@ export const COLUMNS = [
 ] as const;
 export type Column = (typeof COLUMNS)[number]["id"];
 
-export const AGENTS = ["Claude Code", "Antigravity", "Hermes", "Emmy"] as const;
+export const AGENTS = ["Claude Code", "Antigravity", "Hermes", "Linus"] as const;
 export type AgentName = (typeof AGENTS)[number];
+
+export const normalizeAgent = <T extends string | null | undefined>(agent: T) =>
+  agent === "Emmy" ? "Linus" as const : agent;
 
 export const PRIORITIES = ["High", "Medium", "Low"] as const;
 export type Priority = (typeof PRIORITIES)[number];
@@ -25,6 +28,18 @@ export type CardActivity = {
 );
 
 export const COMMENT_LIMIT = 4000;
+
+export type CardImage = { id: string; url: string; name: string; createdAt?: string };
+
+export const IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+const imageTypes = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml", "image/heic", "image/bmp"]);
+
+export function imageFileError(size: number, type: string): string | null {
+  if (!size) return "The image is empty";
+  if (!imageTypes.has(type)) return "Choose a PNG, JPEG, GIF, WebP, SVG, HEIC, or BMP image";
+  if (size > IMAGE_MAX_BYTES) return "Images can be at most 20 MB each";
+  return null;
+}
 
 export type Card = {
   id: string; // Notion page id, or "app:<stable id>"

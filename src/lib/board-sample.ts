@@ -1,9 +1,13 @@
-import { AREAS, cardTitle, COLUMNS, localDate, NOTION_HEX, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Project } from "./board-shared.ts";
+import { AREAS, cardTitle, COLUMNS, localDate, NOTION_HEX, type Board, type Card, type CardEdits, type CardImage, type Column, type NewCard, type NewProject, type Project } from "./board-shared.ts";
 import { appColumn } from "./apps.ts";
 
 // In-memory board for development without NOTION_TOKEN. Changes last until the server restarts.
 
-const g = globalThis as typeof globalThis & { __ccSampleCards?: { cards: Card[]; n: number }; __ccSampleProjects?: Project[] };
+const g = globalThis as typeof globalThis & {
+  __ccSampleCards?: { cards: Card[]; n: number };
+  __ccSampleProjects?: Project[];
+  __ccSampleImages?: Map<string, CardImage[]>;
+};
 const projects = (g.__ccSampleProjects ??= [
   { id: "p-cc", name: "Command Center", area: "Side Projects", color: NOTION_HEX.purple, active: true, link: null, url: "#" },
   { id: "p-ns", name: "Nightshift", area: "Vault / AI", color: NOTION_HEX.blue, active: true, link: null, url: "#" },
@@ -15,6 +19,7 @@ const projects = (g.__ccSampleProjects ??= [
 const inDays = (n: number) => localDate(new Date(Date.now() + n * 86_400_000));
 
 const state = (g.__ccSampleCards ??= { cards: [], n: 0 });
+const images = (g.__ccSampleImages ??= new Map<string, CardImage[]>());
 const card = (c: Partial<Card> & Pick<Card, "title" | "column" | "source">): Card =>
   ({ id: c.source === "app" ? `app:s${++state.n}` : `s${++state.n}`, status: c.status ?? c.column, area: null, projectId: null, sort: state.n, url: "#", ...c });
 
@@ -30,7 +35,7 @@ if (!state.n) state.cards = [
   card({ source: "task", title: "Return shoes", column: "waiting", area: "Personal" }),
   card({ source: "agent", title: "Research the next interviewer", column: "backlog", area: "Job Search", agent: "Claude Code", request: "Find the interviewer's background and write 5 tailored questions to ask." }),
   card({ source: "agent", title: "Draft case study outline", column: "week", area: "Portfolio", projectId: "p-pf", priority: "Medium", due: inDays(4), start: inDays(0), end: inDays(3), agent: "Antigravity", request: "Outline the Command Center case study with architecture notes and screenshots to capture." }),
-  card({ source: "agent", title: "Review the case study outline", column: "backlog", area: "Portfolio", projectId: "p-pf", agent: "Emmy", request: "Suggest improvements to the Command Center case study outline." }),
+  card({ source: "agent", title: "Review the case study outline", column: "backlog", area: "Portfolio", projectId: "p-pf", agent: "Linus", request: "Suggest improvements to the Command Center case study outline." }),
   card({ source: "agent", title: "Summarize this week's Discord ideas", column: "waiting", status: "Needs review", area: "Vault / AI", agent: "Hermes", meta: "Agent finished · review the result", result: "Sample result: 4 ideas, 2 worth building." }),
   card({ source: "app", title: "Acme Voice AI", subtitle: "Solutions Engineer", column: "doing", status: "HM Interview", area: "Job Search", meta: "Next: HM interview · 12/10" }),
   card({ source: "app", title: "Example Labs", subtitle: "Forward Deployed Engineer", column: "waiting", status: "Pending", area: "Job Search", meta: "Applied 12/01" }),
@@ -49,8 +54,23 @@ const touch = (id: string, f: (c: Card) => Card) => { state.cards = state.cards.
 sampleBoard.move = async (id: string, column: Column) => touch(id, c => ({ ...c, column, status: column }));
 sampleBoard.setApp = async (id: string, status: string) => touch(id, c => ({ ...c, status, column: appColumn(status, 0) ?? "waiting" }));
 sampleBoard.add = async (c: NewCard & { column: Column }) => {
-  state.cards.push(card({ source: c.agent ? "agent" : "task", ...cardTitle(c.title), column: c.column, area: c.area ?? null, projectId: c.projectId ?? null, agent: c.agent ?? undefined, request: c.request, priority: c.priority ?? undefined, due: c.due ?? undefined, start: c.start ?? undefined, end: (c.start && c.end) || undefined }));
-  state.cards[state.cards.length - 1].sort = -Date.now();
+  const added = card({ source: c.agent ? "agent" : "task", ...cardTitle(c.title), column: c.column, area: c.area ?? null, projectId: c.projectId ?? null, agent: c.agent ?? undefined, request: c.request, priority: c.priority ?? undefined, due: c.due ?? undefined, start: c.start ?? undefined, end: (c.start && c.end) || undefined, sort: -Date.now() });
+  state.cards.push(added);
+  return added.id;
+};
+sampleBoard.images = (id: string) => images.get(id) ?? [];
+sampleBoard.addImage = (id: string, image: CardImage) => {
+  const next = [...sampleBoard.images(id), image];
+  images.set(id, next);
+  return next;
+};
+sampleBoard.removeImage = (id: string, imageId: string) => {
+  const current = sampleBoard.images(id);
+  const next = current.filter(image => image.id !== imageId);
+  if (next.length === current.length) throw new Error("No image found on this card");
+  if (next.length) images.set(id, next);
+  else images.delete(id);
+  return next;
 };
 sampleBoard.edit = async (id: string, { title, area, projectId, agent, request, priority, due, start, end }: CardEdits) => {
   if (!state.cards.some(c => c.id === id && c.source !== "app")) throw new Error("Not a board task");
@@ -69,6 +89,7 @@ sampleBoard.edit = async (id: string, { title, area, projectId, agent, request, 
 sampleBoard.remove = async (id: string) => {
   if (!state.cards.some(c => c.id === id && c.source !== "app")) throw new Error("Not a board task");
   state.cards = state.cards.filter(c => c.id !== id);
+  images.delete(id);
 };
 sampleBoard.addProject = ({ name, area }: NewProject): Project => {
   const project = { id: `p-${crypto.randomUUID()}`, name, area: area ?? null, color: NOTION_HEX.gray, active: true, link: null, url: "#" };
@@ -86,7 +107,7 @@ sampleBoard.agent = async (id: string, status: string, result?: string) =>
   touch(id, c => ({
     ...c, status, column: status === "Running" ? "doing" : "waiting",
     meta: status === "Running" ? "Agent running…" : status === "Needs review" ? "Agent finished · review the result"
-      : c.agent === "Emmy" ? undefined : "Agent run failed",
+      : c.agent === "Linus" ? undefined : "Agent run failed",
     result: result ?? c.result,
   }));
 

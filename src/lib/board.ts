@@ -1,14 +1,15 @@
+import { randomUUID } from "node:crypto";
 import { getAppActivityId, getAppCards, setAppStatus } from "./apps.ts";
 import { loadConfig } from "./config.ts";
 import { deleteActivityComment, readActivity, recordActivity, recordTransition } from "./board-activity.ts";
-import { emmyPrMarker } from "./emmy-pr.ts";
+import { displayDispatchResult, emmyPrMarker } from "./emmy-pr.ts";
 import { findGithubPullByMarker, githubPullPath, isGithubPullMerged } from "./github-pr.ts";
-import { createPage, getPage, hasNotion, type NotionPage, queryDataSource, read, trashPage, updatePage, write } from "./notion.ts";
+import { createPage, deleteBlock, getPage, hasNotion, listImageBlocks, type NotionPage, queryDataSource, read, trashPage, updatePage, uploadImageBlock, write } from "./notion.ts";
 import { sampleBoard } from "./board-sample.ts";
 import { isRunning } from "./run-state.ts";
 import { localParts, parseIsoDate, weekRangeLabel, zonedToUtc } from "./time.ts";
 import type { AppConfig } from "./types.ts";
-import { AGENTS, AREAS, cardTitle, COLUMNS, COMMENT_LIMIT, isDueDate, NOTION_HEX, PRIORITIES, scheduleError, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Project } from "./board-shared.ts";
+import { AGENTS, AREAS, cardTitle, COLUMNS, COMMENT_LIMIT, imageFileError, isDueDate, normalizeAgent, NOTION_HEX, PRIORITIES, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type Column, type NewCard, type NewProject, type Project } from "./board-shared.ts";
 
 // One Kanban for Notion tasks, Apps-sheet applications and agent cards. Each source stays its own source of
 // truth: this module maps its statuses onto the shared columns, and maps a move back to a status.
@@ -80,13 +81,13 @@ function taskCard(p: NotionPage, projects: Map<string, Project>, tz: string): Ca
   const interrupted = status === "Running" && !isRunning(p.id);
   if (interrupted) status = "Waiting";
   const projectId = read.relation(p, P.project)[0] ?? null;
-  const agent = read.select(p, P.agent) as Card["agent"] | null;
+  const agent = normalizeAgent(read.select(p, P.agent)) as Card["agent"] | null;
   return {
     id: p.id, source: agent ? "agent" : "task", ...cardTitle(read.title(p, P.name) || "(untitled)"),
     column: STATUS_TO_COLUMN[status] ?? "backlog", status,
     area: read.select(p, P.area) ?? (projectId ? projects.get(projectId)?.area ?? null : null),
     projectId, url: p.url,
-    agent: agent ?? undefined, request: read.text(p, P.request) || undefined, result: interrupted ? INTERRUPTED : read.text(p, P.result) || undefined,
+    agent: agent ?? undefined, request: read.text(p, P.request) || undefined, result: interrupted ? INTERRUPTED : displayDispatchResult(read.text(p, P.result)) || undefined,
     meta: status === "Running" ? "Agent running…" : status === "Needs review" ? "Agent finished · review the result"
       : interrupted ? "Run interrupted · press Run again" : undefined,
     priority: priorityOf(read.select(p, P.priority)), due: read.date(p, P.due)?.slice(0, 10) || undefined,
@@ -230,7 +231,7 @@ async function moveNotionTask(page: NotionPage, status: string) {
 const REVIEW_STATUSES = ["Waiting", "Needs review"];
 const awaitingReview = (page: NotionPage) => REVIEW_STATUSES.includes(taskStatus(page)) && !isRunning(page.id);
 const emmyMarkerAwaitingLink = (page: NotionPage) =>
-  awaitingReview(page) && read.select(page, P.agent) === "Emmy" && page.properties[P.pullRequest]?.type === "url"
+  awaitingReview(page) && normalizeAgent(read.select(page, P.agent)) === "Linus" && page.properties[P.pullRequest]?.type === "url"
     && !read.url(page, P.pullRequest) ? emmyPrMarker(page.id, read.text(page, P.result)) : null;
 
 async function linkEmmyPull(page: NotionPage, owner: string, token: string): Promise<string | null> {
@@ -307,44 +308,86 @@ async function activityTarget(id: string) {
 
 export async function getCardActivity(id: string) {
   const { key, sample } = await activityTarget(id);
-  return readActivity(key, sample);
+  return readActivity(key, sample).map(displayActivity);
 }
+
+const displayActivity = (entry: CardActivity): CardActivity =>
+  entry.kind === "result" ? { ...entry, text: displayDispatchResult(entry.text) } : entry;
 
 export async function addCardComment(id: string, text: string) {
   if (typeof text !== "string" || !(text = text.trim())) throw new Error("Write a comment first");
   if (text.length > COMMENT_LIMIT) throw new Error(`Comments can be at most ${COMMENT_LIMIT} characters`);
   const { key, sample } = await activityTarget(id);
   recordActivity(key, sample, { kind: "comment", text });
-  return readActivity(key, sample);
+  return readActivity(key, sample).map(displayActivity);
 }
 
 export async function deleteCardComment(id: string, entryId: string) {
   if (typeof entryId !== "string" || !entryId.trim()) throw new Error("No comment id");
   const { key, sample } = await activityTarget(id);
-  return deleteActivityComment(key, sample, entryId);
+  return deleteActivityComment(key, sample, entryId).map(displayActivity);
 }
 
-export async function createCard(input: NewCard): Promise<void> {
+async function imageTarget(id: string) {
+  if (typeof id !== "string" || !id.trim()) throw new Error("No card id");
+  if (id.startsWith("app:")) throw new Error("Only task or agent cards support images");
+  if (!hasNotion()) return { key: findSampleCard(id).id, sample: true };
+  return { key: (await getBoardTask(id)).id, sample: false };
+}
+
+export async function getCardImages(id: string) {
+  const { key, sample } = await imageTarget(id);
+  return sample ? sampleBoard.images(key) : listImageBlocks(key);
+}
+
+export async function addCardImage(id: string, file: { name: string; type: string; data: Uint8Array }) {
+  const error = imageFileError(file.data.byteLength, file.type);
+  if (error) throw new Error(error);
+  const name = file.name.trim() || "Image";
+  const { key, sample } = await imageTarget(id);
+  if (sample) {
+    return sampleBoard.addImage(key, {
+      id: randomUUID(), name, createdAt: new Date().toISOString(),
+      url: `data:${file.type};base64,${Buffer.from(file.data).toString("base64")}`,
+    });
+  }
+  await uploadImageBlock(key, { ...file, name });
+  return listImageBlocks(key);
+}
+
+export async function deleteCardImage(id: string, imageId: string) {
+  if (typeof imageId !== "string" || !imageId.trim()) throw new Error("No image id");
+  const { key, sample } = await imageTarget(id);
+  if (sample) return sampleBoard.removeImage(key, imageId);
+  const images = await listImageBlocks(key);
+  if (!images.some(image => image.id === imageId)) throw new Error("No image found on this card");
+  await deleteBlock(imageId);
+  return images.filter(image => image.id !== imageId);
+}
+
+export async function createCard(input: NewCard): Promise<string> {
   const config: AppConfig = loadConfig();
   const title = input.title.trim();
   if (!title) throw new Error("A card needs a title");
   const column = input.column ?? "backlog";
+  const agent = normalizeAgent(input.agent);
   checkSchedule(input);
-  if (!hasNotion()) return sampleBoard.add({ ...input, title, column });
+  if (!hasNotion()) return sampleBoard.add({ ...input, title, column, agent });
   const props: Record<string, unknown> = { [P.name]: write.title(title), [P.status]: write.status(COLUMN_TO_STATUS[column]) };
   if (input.area) props[P.area] = write.select(input.area);
   if (input.projectId) props[P.project] = write.relation([input.projectId]);
-  if (input.agent) props[P.agent] = write.select(input.agent);
+  if (agent) props[P.agent] = write.select(agent);
   if (input.request) props[P.request] = write.text(input.request);
   if (input.priority) props[P.priority] = write.select(input.priority);
   if (input.due) props[P.due] = write.date(input.due);
   if (input.start) props[P.schedule] = writeSchedule(input.start, input.end ?? null, config.timezone);
-  await createPage(config.board!.notion.tasks, props, OPTIONAL_CARD_PROPERTIES);
+  return (await createPage(config.board!.notion.tasks, props, OPTIONAL_CARD_PROPERTIES)).id;
 }
 
 export async function editCard(id: string, input: CardEdits): Promise<void> {
   if (typeof id !== "string" || !id.trim() || id.startsWith("app:")) throw new Error("Pick a task or agent card to edit");
-  const { area, projectId, agent, request, priority, due, start, end } = input;
+  const { area, projectId, request, priority, due, start, end } = input;
+  const agent = normalizeAgent(input.agent);
   let { title } = input;
   if (title !== undefined) {
     if (typeof title !== "string" || !(title = title.trim())) throw new Error("A card needs a title");
@@ -401,7 +444,7 @@ export async function setAgentState(id: string, status: "Running" | "Needs revie
     } else {
       const page = await getPage(id);
       from = taskStatus(page);
-      const resetPull = status === "Waiting" && read.select(page, P.agent) === "Emmy"
+      const resetPull = status === "Waiting" && normalizeAgent(read.select(page, P.agent)) === "Linus"
         && result && emmyPrMarker(page.id, result) && read.url(page, P.pullRequest);
       await updatePage(id, {
         [P.status]: write.status(status),
