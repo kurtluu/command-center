@@ -1,6 +1,6 @@
 import { getAppCards, setAppStatus } from "./apps.ts";
 import { loadConfig } from "./config.ts";
-import { readActivity, recordActivity, recordTransition } from "./board-activity.ts";
+import { deleteActivityComment, readActivity, recordActivity, recordTransition } from "./board-activity.ts";
 import { createPage, getPage, hasNotion, type NotionPage, queryDataSource, read, trashPage, updatePage, write } from "./notion.ts";
 import { sampleBoard } from "./board-sample.ts";
 import { isRunning } from "./run-state.ts";
@@ -194,6 +194,11 @@ export async function addCardComment(id: string, text: string) {
   return readActivity(key, sample);
 }
 
+export async function deleteCardComment(id: string, entryId: string) {
+  if (typeof entryId !== "string" || !entryId.trim()) throw new Error("No comment id");
+  const { key, sample } = await activityTarget(id);
+  return deleteActivityComment(key, sample, entryId);
+}
 
 export async function createCard(input: NewCard): Promise<void> {
   const config: AppConfig = loadConfig();

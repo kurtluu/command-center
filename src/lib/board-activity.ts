@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { CardActivity } from "./board-shared.ts";
+import { replaceFile } from "./replace-file.ts";
 
 type ActivityInput<T = CardActivity> = T extends CardActivity ? Omit<T, "id" | "at"> : never;
 
@@ -42,4 +43,16 @@ export function recordTransition(key: string, sample: boolean, from: string, to:
   if (from !== to) changes.push({ kind: "status", from, to });
   if (result?.text) changes.push({ kind: "result", ...result });
   recordActivity(key, sample, ...changes);
+}
+
+export function deleteActivityComment(key: string, sample: boolean, entryId: string): CardActivity[] {
+  const entries = readActivity(key, sample);
+  const comment = entries.find(entry => entry.id === entryId && entry.kind === "comment");
+  if (!comment) throw new Error("No comment found on this card");
+
+  const remaining = entries.filter(entry => entry !== comment);
+  const chronological = remaining.slice().reverse();
+  if (sample) sampleActivity.set(key, chronological);
+  else replaceFile(activityFile(key), chronological.map(entry => JSON.stringify(entry) + "\n").join(""));
+  return remaining;
 }
