@@ -46,14 +46,34 @@ export async function queryDataSource(id: string, filter?: unknown, sorts?: unkn
 export const getPage = (id: string) =>
   call<NotionPage & { parent: { data_source_id?: string } }>(`/pages/${encodeURIComponent(id)}`, { method: "GET" });
 
-export const updatePage = (id: string, properties: Record<string, unknown>) =>
-  call<NotionPage>(`/pages/${id}`, { method: "PATCH", body: { properties } });
+async function writePageProperties(
+  path: string, method: "POST" | "PATCH", properties: Record<string, unknown>,
+  optional: readonly string[], parent?: { type: "data_source_id"; data_source_id: string },
+) {
+  const props = { ...properties };
+  const prefix = "Notion 400: ";
+  const suffix = " is not a property that exists.";
+  while (method === "POST" || Object.keys(props).length) {
+    try {
+      return await call<NotionPage>(path, { method, body: { ...(parent ? { parent } : {}), properties: props } });
+    } catch (err) {
+      if (!(err instanceof Error) || !err.message.startsWith(prefix)) throw err;
+      const problems = err.message.slice(prefix.length).trim().split(/(?<=\.)\s+/);
+      const missing = problems.map(problem => problem.endsWith(suffix) ? problem.slice(0, -suffix.length) : "");
+      if (!missing.every(name => optional.includes(name) && Object.hasOwn(props, name))) throw err;
+      for (const name of missing) delete props[name];
+    }
+  }
+}
+
+export const updatePage = (id: string, properties: Record<string, unknown>, optional: readonly string[] = []) =>
+  writePageProperties(`/pages/${id}`, "PATCH", properties, optional);
 
 export const trashPage = (id: string) =>
   call<NotionPage>(`/pages/${encodeURIComponent(id)}`, { method: "PATCH", body: { in_trash: true } });
 
-export const createPage = (dataSourceId: string, properties: Record<string, unknown>) =>
-  call<NotionPage>("/pages", { method: "POST", body: { parent: { type: "data_source_id", data_source_id: dataSourceId }, properties } });
+export const createPage = (dataSourceId: string, properties: Record<string, unknown>, optional: readonly string[] = []) =>
+  writePageProperties("/pages", "POST", properties, optional, { type: "data_source_id", data_source_id: dataSourceId });
 
 // ── property readers / writers ──────────────────────────────────────────────
 

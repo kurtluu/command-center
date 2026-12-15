@@ -23,6 +23,7 @@ const STATUS_TO_COLUMN: Record<string, Column> = {
 const COLUMN_TO_STATUS: Record<Column, string> = { backlog: "To-Do's", week: "This week", doing: "In progress", waiting: "Waiting", done: "Done" };
 
 const P = { name: "Name", status: "Status", area: "Project", project: "Linked project", agent: "Agent", request: "Request", result: "Result", completed: "Completed", priority: "Priority", due: "Due", schedule: "Schedule", pullRequest: "Pull Request" };
+const OPTIONAL_CARD_PROPERTIES = [P.area, P.project, P.agent, P.request, P.priority, P.due, P.schedule];
 
 const INTERRUPTED = "Run interrupted: the Command Center restarted while this was running. Press Run again.";
 const taskStatus = (p: NotionPage) => read.status(p, P.status) || COLUMN_TO_STATUS.backlog;
@@ -127,7 +128,7 @@ export async function getBoard(): Promise<Board> {
     writeStatusInOrder(taskActivityKey(p.id), async () => {
       const page = await getPage(p.id);
       if (taskStatus(page) === "Running" && !isRunning(p.id)) {
-        await updatePage(p.id, { [P.status]: write.status("Waiting"), [P.result]: write.text(INTERRUPTED) });
+        await updatePage(p.id, { [P.status]: write.status("Waiting"), [P.result]: write.text(INTERRUPTED) }, [P.result]);
         recordTransition(taskActivityKey(p.id), false, "Running", "Waiting", { text: INTERRUPTED });
       }
     }).catch(() => {})
@@ -181,7 +182,7 @@ async function moveNotionTask(page: NotionPage, status: string) {
   await updatePage(page.id, {
     [P.status]: write.status(status),
     ...(status === COLUMN_TO_STATUS.done ? { [P.completed]: write.date(new Date().toISOString().slice(0, 10)) } : {}),
-  });
+  }, [P.completed]);
   recordTransition(taskActivityKey(page.id), false, from, status);
 }
 
@@ -297,7 +298,7 @@ export async function createCard(input: NewCard): Promise<void> {
   if (input.priority) props[P.priority] = write.select(input.priority);
   if (input.due) props[P.due] = write.date(input.due);
   if (input.start) props[P.schedule] = writeSchedule(input.start, input.end ?? null, config.timezone);
-  await createPage(config.board!.notion.tasks, props);
+  await createPage(config.board!.notion.tasks, props, OPTIONAL_CARD_PROPERTIES);
 }
 
 export async function editCard(id: string, input: CardEdits): Promise<void> {
@@ -331,7 +332,7 @@ export async function editCard(id: string, input: CardEdits): Promise<void> {
   if (priority !== undefined) props[P.priority] = write.select(priority);
   if (due !== undefined) props[P.due] = write.date(due);
   if (start !== undefined) props[P.schedule] = writeSchedule(start, end ?? null, loadConfig().timezone);
-  if (Object.keys(props).length) await updatePage(page.id, props);
+  await updatePage(page.id, props, OPTIONAL_CARD_PROPERTIES);
 }
 
 export async function deleteCard(id: string): Promise<void> {
@@ -365,7 +366,7 @@ export async function setAgentState(id: string, status: "Running" | "Needs revie
         [P.status]: write.status(status),
         ...(result !== undefined ? { [P.result]: write.text(result) } : {}),
         ...(resetPull ? { [P.pullRequest]: write.url(null) } : {}),
-      });
+      }, [P.result, P.pullRequest]);
     }
     recordTransition(key, sample, from, status, saved ?? (result ? { text: result } : undefined));
   });
