@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { isRunning, startRun } from "../src/lib/agents.ts";
+import { configuredRoutableAgents, isRunning, startRun } from "../src/lib/agents.ts";
 import { handleBoardDispatch } from "../src/lib/board-dispatch.ts";
 import { AGENTS, resolveRoutableAgent, ROUTABLE_AGENTS } from "../src/lib/board-shared.ts";
 import { createCard, getAgentCard, getBoard } from "../src/lib/board.ts";
@@ -234,6 +234,7 @@ test("POST /api/board/dispatch fails before mutating Notion when a local agent i
   assert.equal(res.status, 400);
   assert.match((await res.json()).error, /Antigravity isn't configured/);
   assert.equal(fetchMock.mock.callCount(), 0);
+  assert.deepEqual(configuredRoutableAgents(), ["Linus"]);
 });
 
 test("POST /api/board/dispatch canonicalizes hyphenless Notion page IDs before starting a run", async t => {

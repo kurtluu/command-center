@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "n
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { getAgentCard, setAgentState } from "./board.ts";
-import { isLinusWebhookAgent, ROUTABLE_AGENTS, type AgentName, type Card } from "./board-shared.ts";
+import { isLinusWebhookAgent, type AgentName, type Card, type RoutableAgentName } from "./board-shared.ts";
 import { loadConfig } from "./config.ts";
 import { AUTO_DISPATCH_CONFIRMATION, LINUS_DISPATCH_CONFIRMATION, newEmmyPrMarker } from "./emmy-pr.ts";
 import { hasNotion } from "./notion.ts";
@@ -28,6 +28,16 @@ function prompt(card: Card): string {
     `Rules: never send, post, apply or publish anything outward-facing (emails, messages, LinkedIn, applications). Write a draft instead and say where it is. Don't push to git.`,
     `End with a short summary: what you did, what the user should review, and where any files you wrote are.`,
   ].join("\n");
+}
+
+export function configuredRoutableAgents(): RoutableAgentName[] {
+  const cfg = loadConfig().board?.agents;
+  const available: RoutableAgentName[] = [];
+  if (cfg?.claude) available.push("Claude Code");
+  if (cfg?.antigravity) available.push("Antigravity");
+  if (cfg?.hermes) available.push("Hermes");
+  available.push("Linus");
+  return available;
 }
 
 export function assertAgentConfigured(agent: AgentName): void {
@@ -103,8 +113,9 @@ async function runLinus(card: Card): Promise<string> {
 
   const auto = card.agent === "Auto";
   const marker = newEmmyPrMarker(card.id);
-  const routingInstruction = auto
-    ? "This card is assigned to Auto: pick the best agent (Hermes, Claude Code, Antigravity, or Linus). To route it to a local agent on the Mac mini, call POST /api/board/dispatch with card_id and your chosen agent; if you handle it yourself, set agent to Linus."
+  const availableAgents = auto ? configuredRoutableAgents() : null;
+  const routingInstruction = availableAgents
+    ? `This card is assigned to Auto: pick the best agent (${availableAgents.join(", ")}). To route it to a local agent on the Mac mini, call POST /api/board/dispatch with card_id and your chosen agent; if you handle it yourself, set agent to Linus.`
     : null;
   const request = [routingInstruction, card.request, `If you open a GitHub pull request for this run, include this exact line in its PR body:\n\n${marker}`]
     .filter(Boolean).join("\n\n");
@@ -120,7 +131,7 @@ async function runLinus(card: Card): Promise<string> {
         request,
         pull_request_marker: marker,
         agent: "Emmy", // Preserve the value sent to existing webhook automations.
-        ...(auto ? { routing: "auto", requested_agent: "Auto", available_agents: [...ROUTABLE_AGENTS] } : {}),
+        ...(availableAgents ? { routing: "auto", requested_agent: "Auto", available_agents: availableAgents } : {}),
         metadata: {
           notion_url: card.url ?? null,
           area: card.area,
