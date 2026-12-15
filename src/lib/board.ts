@@ -9,7 +9,7 @@ import { sampleBoard } from "./board-sample.ts";
 import { isRunning } from "./run-state.ts";
 import { localParts, parseIsoDate, weekRangeLabel, zonedToUtc } from "./time.ts";
 import type { AppConfig } from "./types.ts";
-import { AGENTS, AREAS, cardTitle, COLUMNS, COMMENT_LIMIT, imageFileError, isDueDate, normalizeAgent, NOTION_HEX, PRIORITIES, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type Column, type NewCard, type NewProject, type Project } from "./board-shared.ts";
+import { AGENTS, AREAS, cardTitle, COLUMNS, COMMENT_LIMIT, imageFileError, isDueDate, isLinusWebhookAgent, normalizeAgent, NOTION_HEX, PRIORITIES, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type Column, type NewCard, type NewProject, type Project } from "./board-shared.ts";
 
 // One Kanban for Notion tasks, Apps-sheet applications and agent cards. Each source stays its own source of
 // truth: this module maps its statuses onto the shared columns, and maps a move back to a status.
@@ -231,7 +231,7 @@ async function moveNotionTask(page: NotionPage, status: string) {
 const REVIEW_STATUSES = ["Waiting", "Needs review"];
 const awaitingReview = (page: NotionPage) => REVIEW_STATUSES.includes(taskStatus(page)) && !isRunning(page.id);
 const emmyMarkerAwaitingLink = (page: NotionPage) =>
-  awaitingReview(page) && normalizeAgent(read.select(page, P.agent)) === "Linus" && page.properties[P.pullRequest]?.type === "url"
+  awaitingReview(page) && isLinusWebhookAgent(normalizeAgent(read.select(page, P.agent))) && page.properties[P.pullRequest]?.type === "url"
     && !read.url(page, P.pullRequest) ? emmyPrMarker(page.id, read.text(page, P.result)) : null;
 
 async function linkEmmyPull(page: NotionPage, owner: string, token: string): Promise<string | null> {
@@ -444,7 +444,7 @@ export async function setAgentState(id: string, status: "Running" | "Needs revie
     } else {
       const page = await getPage(id);
       from = taskStatus(page);
-      const resetPull = status === "Waiting" && normalizeAgent(read.select(page, P.agent)) === "Linus"
+      const resetPull = status === "Waiting" && isLinusWebhookAgent(normalizeAgent(read.select(page, P.agent)))
         && result && emmyPrMarker(page.id, result) && read.url(page, P.pullRequest);
       await updatePage(id, {
         [P.status]: write.status(status),
