@@ -24,7 +24,7 @@ export type CardActivity = {
 export const COMMENT_LIMIT = 4000;
 
 export type Card = {
-  id: string; // notion page id, or "app:<row>"
+  id: string; // Notion page id, or "app:<stable id>"
   source: "task" | "agent" | "app";
   title: string;
   subtitle?: string;
