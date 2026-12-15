@@ -1,20 +1,22 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { findBoardCards, type CardScope } from "@/lib/board-search";
 import { APP_STATUSES, type Board, type Card, type Column, type Project } from "@/lib/board-shared";
+import BoardJump from "./BoardJump";
+import searchStyles from "./BoardSearch.module.css";
 import { ago, useTheme, useUrlParam, ViewSwitch } from "./shell";
 
 // One Kanban for Notion tasks, applications and agent cards. Filters: an area, a project, Agents or Applications.
 // Tasks and agent cards drag between columns (or move from the card's details); applications change status
 // from a dropdown, since a column alone can't say "Recruiter Screen" vs "HM Interview".
 
-type Filter = { kind: "all" } | { kind: "area"; value: string } | { kind: "project"; value: string } | { kind: "agents" } | { kind: "apps" };
-const parseFilter = (s: string | null): Filter => {
+const parseFilter = (s: string | null): CardScope => {
   if (!s) return { kind: "all" };
   if (s === "agents" || s === "apps") return { kind: s };
   const [k, ...v] = s.split(":");
   return k === "area" || k === "project" ? { kind: k, value: v.join(":") } : { kind: "all" };
 };
-const filterKey = (f: Filter) => (f.kind === "area" || f.kind === "project" ? `${f.kind}:${f.value}` : f.kind === "all" ? null : f.kind);
+const filterKey = (f: CardScope) => (f.kind === "area" || f.kind === "project" ? `${f.kind}:${f.value}` : f.kind === "all" ? null : f.kind);
 
 function useBoard() {
   const [data, setData] = useState<Board | null>(null);
@@ -48,17 +50,27 @@ export default function BoardView() {
   const { data, setData, error, setError, load } = useBoard();
   const [theme, toggleTheme] = useTheme();
   const [f, setF] = useUrlParam("f");
-  const filter = parseFilter(f);
-  const setFilter = (x: Filter) => setF(filterKey(x));
+  const filter = useMemo(() => parseFilter(f), [f]);
+  const setFilter = (x: CardScope) => setF(filterKey(x));
+  const [query, setQuery] = useState("");
+  const [column, setColumn] = useState<Column | "">("");
+  const [jumpOpen, setJumpOpen] = useState(false);
+  const [jumpTarget, setJumpTarget] = useState<{ id: string } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [dragId, setDragId] = useState<string | null>(null);
   const [overCol, setOverCol] = useState<Column | null>(null);
 
+  const boardReady = !!data;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement).tagName;
-      if (["INPUT", "TEXTAREA", "SELECT"].includes(tag) || e.metaKey || e.ctrlKey) return;
+      if (e.defaultPrevented || e.isComposing || jumpOpen) return;
+      const editing = e.target instanceof HTMLElement &&
+        (e.target.isContentEditable || e.target.closest("input, textarea, select"));
+      if (boardReady && !editing && e.key === "/" && !e.altKey && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault(); setJumpOpen(true); return;
+      }
+      if (editing || e.metaKey || e.ctrlKey) return;
       if (e.key === "w") window.location.href = "/";
       if (e.key === "d") window.location.href = "/day";
       if (e.key === "n") { e.preventDefault(); setAdding(true); } // keep the "n" out of the new title box
@@ -66,21 +78,21 @@ export default function BoardView() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [boardReady, jumpOpen]);
+
+  useEffect(() => {
+    if (!jumpTarget) return;
+    const card = document.getElementById(`board-card-${jumpTarget.id}`);
+    card?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    card?.querySelector<HTMLButtonElement>(".kmain")?.focus({ preventScroll: true });
+  }, [jumpTarget]);
 
   const projects = useMemo(() => new Map((data?.projects ?? []).map(p => [p.id, p])), [data]);
   const areaColor = useMemo(() => new Map((data?.areas ?? []).map(a => [a.name, a.color])), [data]);
   const colorOf = (c: Card) => (c.projectId && projects.get(c.projectId)?.color) || (c.area && areaColor.get(c.area)) || "var(--ink-3)";
 
-  const visible = useMemo(() => (data?.cards ?? []).filter(c => {
-    switch (filter.kind) {
-      case "all": return true;
-      case "agents": return c.source === "agent";
-      case "apps": return c.source === "app";
-      case "area": return c.area === filter.value || (filter.value === "Unsorted" && !c.area);
-      case "project": return c.projectId === filter.value;
-    }
-  }), [data, filter]);
+  const visible = useMemo(() => findBoardCards(data?.cards ?? [], projects, query, filter, column),
+    [data, projects, query, filter, column]);
 
   if (!data) return <div className="skeleton">{error ? `Couldn't load the board: ${error}` : "Loading your board…"}</div>;
 
@@ -90,6 +102,14 @@ export default function BoardView() {
   const chipProjects = data.projects.filter(p => p.active && (filter.kind !== "area" || p.area === filter.value));
   const filterArea = filter.kind === "area" ? filter.value : filter.kind === "project" ? projects.get(filter.value)?.area ?? null : null;
   const filterProject = filter.kind === "project" ? filter.value : null;
+  const filtering = !!(query.trim() || column || filter.kind !== "all");
+  const clearSearch = () => { setQuery(""); setColumn(""); setFilter({ kind: "all" }); };
+  const jumpTo = (card: Card) => {
+    if (!visible.some(c => c.id === card.id)) clearSearch();
+    setJumpOpen(false);
+    setOpen(card.id);
+    setJumpTarget({ id: card.id });
+  };
 
   // Optimistic move: show it now, write it, then reload whatever the source says.
   const move = async (card: Card, column: Column) => {
@@ -147,6 +167,25 @@ export default function BoardView() {
         </div>
       )}
 
+      <div className={searchStyles.controls} role="search" aria-label="Board cards">
+        <input type="search" aria-label="Search board cards" placeholder="Search board cards…"
+          value={query} onChange={e => setQuery(e.target.value)} />
+        <select aria-label="Filter cards by column" value={column} onChange={e => setColumn(e.target.value as Column | "")}>
+          <option value="">All columns</option>
+          {data.columns.map(col => <option key={col.id} value={col.id}>{col.name}</option>)}
+        </select>
+        {filtering && <button className="ghost" onClick={clearSearch}>Clear filters</button>}
+        <span className="spacer" />
+        <button className="ghost" aria-haspopup="dialog" aria-keyshortcuts="/" onClick={() => setJumpOpen(true)}>
+          Jump to card <kbd>/</kbd>
+        </button>
+      </div>
+      {filtering && <p className={searchStyles.summary} role="status">
+        {visible.length ? `${visible.length} of ${data.cards.length} cards` : "No matching cards."}
+      </p>}
+      {jumpOpen && <BoardJump cards={data.cards} columns={data.columns} projects={projects}
+        onClose={() => setJumpOpen(false)} onJump={jumpTo} />}
+
       {adding && <NewCardForm projects={data.projects} areas={data.areas.map(a => a.name)} area={filterArea} projectId={filterProject}
         agentDefault={filter.kind === "agents"} onClose={() => setAdding(false)}
         onCreate={async c => { await post("/api/board", c); setAdding(false); load(); }} />}
@@ -168,7 +207,8 @@ export default function BoardView() {
               <div className="col-cards">
                 {cards.map(c => (
                   <CardView key={c.id} card={c} color={colorOf(c)} project={c.projectId ? projects.get(c.projectId) : undefined}
-                    open={open === c.id} onToggle={() => setOpen(o => (o === c.id ? null : c.id))}
+                    open={open === c.id} highlight={open === c.id && jumpTarget?.id === c.id}
+                    onToggle={() => { setJumpTarget(null); setOpen(o => (o === c.id ? null : c.id)); }}
                     onDragStart={() => setDragId(c.id)} onDragEnd={() => { setDragId(null); setOverCol(null); }}
                     onMove={col => move(c, col)} onAppStatus={s => setAppStatus(c, s)} onRun={() => run(c)}
                     columns={data.columns} />
@@ -192,8 +232,8 @@ function Chip({ on, onClick, label, n, color, small }: { on: boolean; onClick: (
   );
 }
 
-function CardView({ card: c, color, project, open, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, columns }: {
-  card: Card; color: string; project?: Project; open: boolean; onToggle: () => void; onDragStart: () => void; onDragEnd: () => void;
+function CardView({ card: c, color, project, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, columns }: {
+  card: Card; color: string; project?: Project; open: boolean; highlight: boolean; onToggle: () => void; onDragStart: () => void; onDragEnd: () => void;
   onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: () => void; columns: Board["columns"];
 }) {
   const [result, setResult] = useState<string | null>(null);
@@ -205,7 +245,7 @@ function CardView({ card: c, color, project, open, onToggle, onDragStart, onDrag
     setResult(res.ok ? json.text : c.result || json.error);
   };
   return (
-    <article className={`kcard ${open ? "open" : ""} ${running ? "running" : ""}`} draggable={draggable}
+    <article id={`board-card-${c.id}`} className={`kcard ${open ? "open" : ""} ${running ? "running" : ""} ${highlight ? searchStyles.target : ""}`} draggable={draggable}
       onDragStart={e => { e.dataTransfer.setData("text/plain", c.id); e.dataTransfer.effectAllowed = "move"; onDragStart(); }} onDragEnd={onDragEnd}>
       <div className="kbar" style={{ background: color }} />
       <button className="kmain" onClick={onToggle} aria-expanded={open}>
