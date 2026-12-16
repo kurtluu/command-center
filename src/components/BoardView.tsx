@@ -511,6 +511,9 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
               </label>
             )}
             {c.source !== "app" && <AgentSelect className="kselect" agent={pendingAgent ?? c.agent ?? ""} agentOptions={agentOptions} disabled={busy} onChange={changeAgent} />}
+            {c.contextUrl
+              ? <a className="ghost-link context-link" href={c.contextUrl} target="_blank" rel="noreferrer">Open {c.agent ?? "agent"} context ↗</a>
+              : hasSavedResult && !running && c.result && <button className="ghost context-link" aria-haspopup="dialog" onClick={onResult}>Open {c.agent} context ↗</button>}
             {!canFollowUp && notionLink}
           </div>
           {agentError && <p className="sub" role="alert" style={{ color: "var(--critical)" }}>{agentError}</p>}

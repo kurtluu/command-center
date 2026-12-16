@@ -5,8 +5,8 @@ import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { clearAutoFollowUp, readAutoFollowUp, saveAutoFollowUp } from "./board-activity.ts";
 import { saveRun, type RunStatus } from "./board-runs.ts";
-import { beginAutoRun, disarmPreviousRunPull, getAgentCard, listWeekAutoCards, setAgentState, type AutoRunSelection } from "./board.ts";
-import { COMMENT_LIMIT, isLinusWebhookAgent, type AgentName, type Card, type RoutableAgentName } from "./board-shared.ts";
+import { beginAutoRun, disarmPreviousRunPull, getAgentCard, listWeekAutoCards, setAgentState, setCardContextUrl, type AutoRunSelection } from "./board.ts";
+import { COMMENT_LIMIT, isContextUrl, isLinusWebhookAgent, type AgentName, type Card, type RoutableAgentName } from "./board-shared.ts";
 import { loadConfig } from "./config.ts";
 import { AUTO_DISPATCH_CONFIRMATION, LINUS_DISPATCH_CONFIRMATION, newEmmyPrMarker } from "./emmy-pr.ts";
 import { hasNotion } from "./notion.ts";
@@ -58,11 +58,11 @@ export async function startRun(id: string, followUp?: unknown): Promise<void> {
   await startCardRun(id, typeof followUp === "string" ? followUp.trim() : undefined);
 }
 
-export async function startRoutedRun(id: string): Promise<void> {
-  await startCardRun(id, undefined, true);
+export async function startRoutedRun(id: string, preserveContextUrl = false): Promise<void> {
+  await startCardRun(id, undefined, true, preserveContextUrl);
 }
 
-async function startCardRun(id: string, followUp?: string, routed = false): Promise<void> {
+async function startCardRun(id: string, followUp?: string, routed = false, preserveContextUrl = false): Promise<void> {
   if (running.has(id)) throw new Error("This card is already running");
   const card = await getAgentCard(id);
   assertAgentConfigured(card.agent!);
@@ -83,14 +83,17 @@ async function startCardRun(id: string, followUp?: string, routed = false): Prom
   let restorePreviousPull: (() => Promise<void>) | undefined;
   try {
     if (realFollowUp) restorePreviousPull = await disarmPreviousRunPull(id);
-    if (!awaitDelivery) await setAgentState(id, "Running", "");
+    if (!awaitDelivery) {
+      await setAgentState(id, "Running", "");
+      if (card.contextUrl && !preserveContextUrl) await saveRunContext(id, null);
+    }
     if (routedRequest !== undefined && !awaitDelivery) clearAutoFollowUp(id);
   } catch (e) {
     await restorePreviousPull?.().catch(() => {});
     running.delete(id);
     throw e;
   }
-  const run = runCard(card, awaitDelivery, restorePreviousPull);
+  const run = runCard(card, awaitDelivery, restorePreviousPull, awaitDelivery && Boolean(card.contextUrl) && !preserveContextUrl);
   if (awaitDelivery) {
     await run;
     if (routedRequest !== undefined) clearAutoFollowUp(id);
@@ -106,7 +109,7 @@ export async function cancelRun(id: string): Promise<boolean> {
 
 type Cancellation = (cancel?: () => void, stop?: () => void) => void;
 
-function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => Promise<void>) {
+function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => Promise<void>, clearContextOnAcceptance = false) {
   const { id } = card;
   const started = running.get(id) ?? Date.now();
   const sample = !hasNotion();
@@ -133,13 +136,18 @@ function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => 
           ? card.agent === "Auto"
             ? "Sample run only — connect Notion to send Auto cards to Linus for routing."
             : "Sample run only — connect Notion to send cards to Linus."
-          : await runLinus(card, awaitDelivery);
+          : await runLinus(card, awaitDelivery, clearContextOnAcceptance);
         status = sample ? "completed" : "dispatched";
       } else {
-        text = sample ? await fakeRun(card, card.agent === "Aifred" ? undefined : onCancel)
-          : card.agent === "Aifred" ? await runHermes(prompt(card))
-          : card.agent === "Antigravity" ? await runAntigravity(prompt(card), onCancel)
-          : await runClaude(prompt(card), { onCancel });
+        if (!sample && card.agent === "Aifred") {
+          const result = await runHermes(prompt(card));
+          text = result.text;
+          if (result.contextUrl) await saveRunContext(id, result.contextUrl);
+        } else {
+          text = sample ? await fakeRun(card, card.agent === "Aifred" ? undefined : onCancel)
+            : card.agent === "Antigravity" ? await runAntigravity(prompt(card), onCancel)
+            : await runClaude(prompt(card), { onCancel });
+        }
         status = "completed";
       }
     } catch (e) {
@@ -195,7 +203,14 @@ function linusWebhookConfig() {
   return { url, secret };
 }
 
-async function runLinus(card: Card, followUp: boolean): Promise<string> {
+type ContextResponse = { context_url?: unknown; session_url?: unknown; url?: unknown; session_id?: unknown };
+
+async function saveRunContext(id: string, url: string | null) {
+  try { await setCardContextUrl(id, url); }
+  catch { console.error("[agent-run] Couldn't save the conversation URL."); }
+}
+
+async function runLinus(card: Card, followUp: boolean, clearContextOnAcceptance: boolean): Promise<string> {
   const { url, secret } = linusWebhookConfig();
   const auto = card.agent === "Auto";
   const marker = newEmmyPrMarker(card.id);
@@ -234,13 +249,23 @@ async function runLinus(card: Card, followUp: boolean): Promise<string> {
   } catch {
     throw new UncertainLinusDeliveryError("Couldn't reach the Linus webhook. Check EMMY_WEBHOOK_URL and the server's network connection.");
   }
-  void res.body?.cancel().catch(() => {});
   if (!res.ok) {
+    void res.body?.cancel().catch(() => {});
     const message = `Linus webhook returned HTTP ${res.status}. Check the webhook settings in Devin.`;
     if (res.status >= 500) throw new UncertainLinusDeliveryError(message);
     if (pending) clearAutoFollowUp(card.id);
     throw new Error(message);
   }
+  let contextUrl: string | undefined;
+  if (res.headers.get("content-type")?.toLowerCase().includes("application/json")) {
+    const json: ContextResponse | null = await res.json().catch(() => null);
+    const sessionId = json?.session_id;
+    contextUrl = [json?.context_url, json?.session_url, json?.url].find(isContextUrl)
+      ?? (typeof sessionId === "string" && /^[\w-]+$/.test(sessionId) ? `https://app.devin.ai/sessions/${sessionId}` : undefined);
+  } else {
+    void res.body?.cancel().catch(() => {});
+  }
+  if (contextUrl || clearContextOnAcceptance) await saveRunContext(card.id, contextUrl ?? null);
   return `${auto ? AUTO_DISPATCH_CONFIRMATION : LINUS_DISPATCH_CONFIRMATION}\n${marker}`;
 }
 
@@ -268,6 +293,7 @@ export async function startAutoCard(id: string, selection?: AutoRunSelection): P
     if (!card) running.delete(id);
   }
   if (!card) return false;
+  if (card.contextUrl) await saveRunContext(card.id, null);
   void runCard(card);
   return true;
 }
@@ -381,7 +407,7 @@ function collectOutput(child: ChildProcessByStdio<Writable | null, Readable, Rea
   });
 }
 
-async function runHermes(text: string): Promise<string> {
+async function runHermes(text: string): Promise<{ text: string; contextUrl?: string }> {
   const h = loadConfig().board!.agents!.hermes!;
   // The key is read from Hermes' own .env on this machine, so it never has to be copied anywhere.
   const env = readFileSync(expand(h.envFile), "utf8");
@@ -394,6 +420,9 @@ async function runHermes(text: string): Promise<string> {
     signal: AbortSignal.timeout((h.timeoutMin ?? 10) * 60_000),
   });
   if (!res.ok) throw new Error(`Hermes ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  const json = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-  return json.choices?.[0]?.message?.content ?? "(no answer)";
+  const json = (await res.json()) as (ContextResponse & { choices?: { message?: { content?: string } }[] }) | null;
+  return {
+    text: json?.choices?.[0]?.message?.content ?? "(no answer)",
+    contextUrl: [json?.context_url, json?.session_url, json?.url, res.headers.get("x-session-url")].find(isContextUrl),
+  };
 }

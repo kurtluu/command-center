@@ -1,8 +1,8 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { assertAgentConfigured, startRoutedRun } from "./agents.ts";
 import { clearAutoFollowUp } from "./board-activity.ts";
-import { ActiveCardRunError, editCard, findNotionTaskIdByTitle, moveCard, TaskTitleMatchError } from "./board.ts";
-import { resolveRoutableAgent, ROUTABLE_AGENTS, type RoutableAgentName } from "./board-shared.ts";
+import { ActiveCardRunError, editCard, findNotionTaskIdByTitle, moveCard, setCardContextUrl, TaskTitleMatchError } from "./board.ts";
+import { isContextUrl, resolveRoutableAgent, ROUTABLE_AGENTS, type RoutableAgentName } from "./board-shared.ts";
 import { hasNotion } from "./notion.ts";
 
 export const BOARD_API_SECRET_HEADER = "x-board-api-secret";
@@ -30,13 +30,14 @@ function secretsMatch(provided: string, expected: string): boolean {
   return timingSafeEqual(digest(provided), digest(expected));
 }
 
-export async function dispatchCard(input: { id: string; agent: RoutableAgentName; run?: boolean }): Promise<DispatchResult> {
+export async function dispatchCard(input: { id: string; agent: RoutableAgentName; run?: boolean; contextUrl?: string }): Promise<DispatchResult> {
   const id = input.id.trim();
   if (!id || id.startsWith("app:")) throw new Error("Pick a task or agent card to dispatch");
   const shouldRun = input.run ?? input.agent !== "Linus";
   if (shouldRun) assertAgentConfigured(input.agent);
   const cardId = await editCard(id, { agent: input.agent });
-  if (shouldRun) await startRoutedRun(cardId);
+  if (input.contextUrl) await setCardContextUrl(cardId, input.contextUrl);
+  if (shouldRun) await startRoutedRun(cardId, Boolean(input.contextUrl));
   else if (input.agent === "Linus" && hasNotion()) clearAutoFollowUp(cardId);
   return { ok: true, id: cardId, agent: input.agent, started: shouldRun };
 }
@@ -100,8 +101,14 @@ export async function handleBoardDispatch(request: Request): Promise<Response> {
 
   const body = raw as Record<string, unknown>;
   const rawId = body.id ?? body.card_id;
+  const rawContextUrl = body.context_url ?? body.session_url;
+  if ([body.context_url, body.session_url].some(url => url !== undefined && !isContextUrl(url))) {
+    return Response.json({ error: "Context URL must be an HTTP or HTTPS URL" }, { status: 400 });
+  }
+  const contextUrl = isContextUrl(rawContextUrl) ? rawContextUrl.trim() : undefined;
   if (body.status !== undefined || body.completed_at !== undefined) {
     try {
+      if (contextUrl) throw new Error("Completion cannot be combined with a context URL");
       return Response.json(await completeCard(body, body.id !== undefined ? body.id : body.card_id));
     } catch (err) {
       if (err instanceof TaskTitleMatchError) {
@@ -117,6 +124,16 @@ export async function handleBoardDispatch(request: Request): Promise<Response> {
     return Response.json({ error: "Provide a card id" }, { status: 400 });
   }
 
+  if (contextUrl && body.agent === undefined && body.run === undefined) {
+    try {
+      const id = rawId.trim();
+      await setCardContextUrl(id, contextUrl);
+      return Response.json({ ok: true, id, context_url: contextUrl });
+    } catch (err) {
+      return Response.json({ error: (err as Error).message }, { status: 400 });
+    }
+  }
+
   const agent = resolveRoutableAgent(body.agent);
   if (!agent) {
     return Response.json({ error: `Pick a routable agent: ${ROUTABLE_AGENTS.join(", ")}` }, { status: 400 });
@@ -127,7 +144,7 @@ export async function handleBoardDispatch(request: Request): Promise<Response> {
   }
 
   try {
-    const result = await dispatchCard({ id: rawId, agent, run: body.run });
+    const result = await dispatchCard({ id: rawId, agent, run: body.run, contextUrl });
     return Response.json(result);
   } catch (err) {
     return Response.json({ error: (err as Error).message }, { status: 400 });
