@@ -1,22 +1,23 @@
-import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { spawn, type ChildProcessByStdio } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
+import type { Readable, Writable } from "node:stream";
+import { saveRun, type RunStatus } from "./board-runs.ts";
 import { beginAutoRun, getAgentCard, listWeekAutoCards, setAgentState, setCardContextUrl, type AutoRunSelection } from "./board.ts";
 import { isContextUrl, isLinusWebhookAgent, type AgentName, type Card, type RoutableAgentName } from "./board-shared.ts";
 import { loadConfig } from "./config.ts";
 import { AUTO_DISPATCH_CONFIRMATION, LINUS_DISPATCH_CONFIRMATION, newEmmyPrMarker } from "./emmy-pr.ts";
 import { hasNotion } from "./notion.ts";
-import { running } from "./run-state.ts";
+import { cancellable, running } from "./run-state.ts";
 
 // Runs an agent card when you press Run. Local agents save a Markdown result and move to Needs review;
 // Linus runs externally and moves to Waiting after webhook delivery. Failures move to Waiting with an error.
-// Runs are not queued or persisted: a server restart mid-run kills the run,
-// and the board then shows the card as interrupted (see run-state.ts) so it can be run again.
+// Active runs are not queued or resumed. The board treats a run lost on restart as interrupted.
 
 const expand = (p: string) => (p.startsWith("~/") ? join(homedir(), p.slice(2)) : p);
 export { isRunning } from "./run-state.ts";
+export { latestResult, savedResult } from "./board-runs.ts";
 
 function prompt(card: Card): string {
   return [
@@ -66,47 +67,86 @@ export async function startRun(id: string, { preserveContextUrl = false } = {}):
   runCard(card);
 }
 
+export async function cancelRun(id: string): Promise<boolean> {
+  const run = cancellable.get(id);
+  if (!run) return false;
+  await run.cancel();
+  return true;
+}
+
+type Cancellation = (cancel?: () => void, stop?: () => void) => void;
+
 function runCard(card: Card) {
   const { id } = card;
-  void (async () => {
-    const started = Date.now();
+  const started = running.get(id) ?? Date.now();
+  const sample = !hasNotion();
+  let cancelled = false;
+  const onCancel: Cancellation = (cancel, stop) => {
+    if (!cancel) cancellable.delete(id);
+    else cancellable.set(id, {
+      stop,
+      cancel: () => {
+        cancel();
+        cancelled = true;
+        cancellable.delete(id);
+        return done;
+      },
+    });
+  };
+  const done = (async () => {
+    let text: string;
+    let status: RunStatus;
     try {
       if (isLinusWebhookAgent(card.agent)) {
-        if (!hasNotion()) {
-          const sampleMessage = card.agent === "Auto"
+        text = sample
+          ? card.agent === "Auto"
             ? "Sample run only — connect Notion to send Auto cards to Linus for routing."
-            : "Sample run only — connect Notion to send cards to Linus.";
-          await setAgentState(id, "Waiting", sampleMessage);
-          return;
+            : "Sample run only — connect Notion to send cards to Linus."
+          : await runLinus(card);
+        status = sample ? "completed" : "dispatched";
+      } else {
+        if (!sample && card.agent === "Aifred") {
+          const result = await runHermes(prompt(card));
+          text = result.text;
+          if (result.contextUrl) await saveRunContext(id, result.contextUrl);
+        } else {
+          text = sample ? await fakeRun(card, card.agent === "Aifred" ? undefined : onCancel)
+            : card.agent === "Antigravity" ? await runAntigravity(prompt(card), onCancel)
+            : await runClaude(prompt(card), { onCancel });
         }
-        const summary = await runLinus(card);
-        try {
-          await setAgentState(id, "Waiting", summary);
-        } catch {
-          console.error("Linus accepted the card, but Command Center couldn't save the dispatch confirmation.");
-        }
-        return;
+        status = "completed";
       }
-      // Sample board (no Notion token): pretend, so the page can be tried without running a real agent.
-      const { text, contextUrl } = !hasNotion() ? { text: await fakeRun(card) }
-        : card.agent === "Aifred" ? await runHermes(prompt(card))
-        : card.agent === "Antigravity" ? { text: await runAntigravity(prompt(card)) }
-        : { text: await runClaude(prompt(card)) };
-      if (contextUrl) await saveRunContext(id, contextUrl);
-      const file = hasNotion() ? saveResult(card, text, started) : undefined;
-      const summary = text.trim().slice(-1500) || "Agent completed without output."; // the summary is asked for last
-      await setAgentState(id, "Needs review", `${summary}\n\nFull result: ${file ?? "(sample run, not saved)"}`, { text: summary, file });
     } catch (e) {
-      const text = `Run failed: ${(e as Error).message}`;
-      let file: string | undefined;
-      if (hasNotion() && !isLinusWebhookAgent(card.agent)) {
-        try { file = saveResult(card, text, started); } catch { /* Keep the failure in card history regardless. */ }
-      }
-      await setAgentState(id, "Waiting", text, { text, file }).catch(() => {});
-    } finally {
-      running.delete(id);
+      text = `Run failed: ${(e as Error).message}`;
+      status = "failed";
     }
-  })();
+    if (cancelled) {
+      text = status === "completed" && text.trim() ? `Run cancelled.\n\n${text.trim()}` : "Run cancelled.";
+      status = "cancelled";
+    }
+
+    let file: string | undefined;
+    try {
+      file = saveRun(card, status === "dispatched" ? text.split("\n", 1)[0] : text, status, started, sample);
+    } catch {
+      console.error("Could not save agent run output.");
+    }
+    if (isLinusWebhookAgent(card.agent)) {
+      await setAgentState(id, "Waiting", text).catch(() => {
+        if (status === "dispatched") console.error("Linus accepted the card, but Command Center couldn't save the dispatch confirmation.");
+      });
+    } else if (status === "completed") {
+      const summary = text.trim().slice(-1500) || "Agent completed without output."; // the summary is asked for last
+      await setAgentState(id, "Needs review", sample ? summary : `${summary}\n\nFull result: ${file ?? "(not saved)"}`, { text: summary, file });
+    } else {
+      const summary = status === "cancelled" ? "Run cancelled." : text;
+      await setAgentState(id, "Waiting", summary, { text: summary, file });
+    }
+  })().finally(() => {
+    cancellable.delete(id);
+    running.delete(id);
+  });
+  void done.catch(() => console.error("Could not update agent card after run."));
 }
 
 function linusWebhookConfig() {
@@ -228,64 +268,88 @@ export function startAutoRunLoop() {
   void tick();
 }
 
-const fakeRun = (card: Card) =>
-  new Promise<string>(r => setTimeout(() => r(`Sample run of "${card.title}" by ${card.agent}.\n\nSummary: nothing was actually run. Connect Notion to run real agents.`), 4000));
+const fakeRun = (card: Card, onCancel?: Cancellation) =>
+  new Promise<string>(resolve => {
+    const timer = setTimeout(() => {
+      onCancel?.();
+      resolve(`Sample run of "${card.title}" by ${card.agent}.\n\nSummary: nothing was actually run. Connect Notion to run real agents.`);
+    }, 4000);
+    onCancel?.(() => {
+      clearTimeout(timer);
+      resolve("");
+    });
+  });
 
 /** Quotes a value for a POSIX shell command line (used only for the remote command in SSH mode). */
 const sh = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
 
 /** Claude Code headless in the vault. Also used by the click-to-run skill buttons (skill-runs.ts). */
-export function runClaude(text: string, opts: { extraArgs?: string[]; timeoutMin?: number } = {}): Promise<string> {
+export function runClaude(text: string, opts: { extraArgs?: string[]; timeoutMin?: number; onCancel?: Cancellation } = {}): Promise<string> {
   const cfg = loadConfig().board!.agents!;
   const c = { ...cfg.claude!, timeoutMin: opts.timeoutMin ?? cfg.claude!.timeoutMin };
   const args = ["-p", "--output-format", "text", ...(c.args ?? []), ...(opts.extraArgs ?? [])];
   const path = `${join(homedir(), ".local/bin")}:/opt/homebrew/bin:${process.env.PATH ?? ""}`;
+  const detached = !!opts.onCancel && process.platform !== "win32";
   // The request always goes in on stdin, never on a command line, so it is never interpreted by a shell.
   const child = c.ssh
     ? spawn("ssh", [
         "-i", expand(c.ssh.identity), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ServerAliveInterval=30",
         c.ssh.host,
         `cd ${sh(expand(cfg.vaultDir))} && PATH=${sh(path)} exec ${[expand(c.command), ...args].map(sh).join(" ")}`,
-      ], { stdio: ["pipe", "pipe", "pipe"] })
-    : spawn(expand(c.command), args, { cwd: expand(cfg.vaultDir), env: { ...process.env, PATH: path }, stdio: ["pipe", "pipe", "pipe"] });
+      ], { detached, stdio: ["pipe", "pipe", "pipe"] })
+    : spawn(expand(c.command), args, { detached, cwd: expand(cfg.vaultDir), env: { ...process.env, PATH: path }, stdio: ["pipe", "pipe", "pipe"] });
+  child.stdin.on("error", () => {});
   child.stdin.end(text);
-  return new Promise((resolve, reject) => {
-    let out = "", err = "";
-    child.stdout.on("data", d => { if (out.length < 400_000) out += d; });
-    child.stderr.on("data", d => { if (err.length < 20_000) err += d; });
-    const timer = setTimeout(() => { child.kill("SIGTERM"); reject(new Error(`timed out after ${c.timeoutMin ?? 30} min`)); }, (c.timeoutMin ?? 30) * 60_000);
-    child.on("error", e => { clearTimeout(timer); reject(e); });
-    child.on("close", (code, signal) => {
-      clearTimeout(timer);
-      if (code === 0) resolve(out || "(no output)");
-      else reject(new Error(`claude ${signal ? `was stopped (${signal})` : `exited ${code}`}${(err || out).trim() ? `: ${(err || out).trim().slice(-500)}` : ""}`));
-    });
-  });
+  return collectOutput(child, "claude", c.timeoutMin ?? 30, detached, opts.onCancel);
 }
 
 /** Antigravity CLI (`agy`) headless in the vault. */
-export function runAntigravity(text: string, opts: { extraArgs?: string[]; timeoutMin?: number } = {}): Promise<string> {
+function runAntigravity(text: string, onCancel: Cancellation): Promise<string> {
   const cfg = loadConfig().board!.agents!;
-  const a = { ...cfg.antigravity!, timeoutMin: opts.timeoutMin ?? cfg.antigravity!.timeoutMin };
-  const args = ["--output-format", "text", ...(a.args ?? []), ...(opts.extraArgs ?? []), `--print=${text}`];
+  const a = cfg.antigravity!;
+  const args = ["--output-format", "text", ...(a.args ?? []), `--print=${text}`];
   const path = `${join(homedir(), ".local/bin")}:/opt/homebrew/bin:${process.env.PATH ?? ""}`;
+  const detached = process.platform !== "win32";
   const child = a.ssh
     ? spawn("ssh", [
         "-i", expand(a.ssh.identity), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ServerAliveInterval=30",
         a.ssh.host,
         `cd ${sh(expand(cfg.vaultDir))} && PATH=${sh(path)} exec ${[expand(a.command), ...args].map(sh).join(" ")}`,
-      ], { stdio: ["ignore", "pipe", "pipe"] })
-    : spawn(expand(a.command), args, { cwd: expand(cfg.vaultDir), env: { ...process.env, PATH: path }, stdio: ["ignore", "pipe", "pipe"] });
+      ], { detached, stdio: ["ignore", "pipe", "pipe"] })
+    : spawn(expand(a.command), args, { detached, cwd: expand(cfg.vaultDir), env: { ...process.env, PATH: path }, stdio: ["ignore", "pipe", "pipe"] });
+  return collectOutput(child, "antigravity", a.timeoutMin ?? 30, detached, onCancel);
+}
+
+function collectOutput(child: ChildProcessByStdio<Writable | null, Readable, Readable>, agent: string, timeoutMin: number, detached: boolean, onCancel?: Cancellation): Promise<string> {
   return new Promise((resolve, reject) => {
     let out = "", err = "";
+    let cancelled = false;
+    const stop = (signal: NodeJS.Signals) => {
+      if (detached && child.pid) {
+        try { process.kill(-child.pid, signal); }
+        catch (e) { if ((e as NodeJS.ErrnoException).code !== "ESRCH") throw e; }
+      } else child.kill(signal);
+    };
+    const kill = () => stop("SIGKILL");
+    if (child.pid) onCancel?.(() => {
+      kill();
+      cancelled = true;
+    }, kill);
     child.stdout.on("data", d => { if (out.length < 400_000) out += d; });
     child.stderr.on("data", d => { if (err.length < 20_000) err += d; });
-    const timer = setTimeout(() => { child.kill("SIGTERM"); reject(new Error(`timed out after ${a.timeoutMin ?? 30} min`)); }, (a.timeoutMin ?? 30) * 60_000);
-    child.on("error", e => { clearTimeout(timer); reject(e); });
+    const finish = () => { clearTimeout(timer); onCancel?.(); };
+    const timer = setTimeout(() => {
+      finish();
+      try { stop(detached ? "SIGKILL" : "SIGTERM"); }
+      catch (e) { reject(e); return; }
+      reject(new Error(`timed out after ${timeoutMin} min`));
+    }, timeoutMin * 60_000);
+    child.on("error", e => { finish(); reject(e); });
     child.on("close", (code, signal) => {
-      clearTimeout(timer);
-      if (code === 0) resolve(out || "(no output)");
-      else reject(new Error(`antigravity ${signal ? `was stopped (${signal})` : `exited ${code}`}${(err || out).trim() ? `: ${(err || out).trim().slice(-500)}` : ""}`));
+      finish();
+      if (cancelled) resolve(out);
+      else if (code === 0) resolve(out || "(no output)");
+      else reject(new Error(`${agent} ${signal ? `was stopped (${signal})` : `exited ${code}`}${(err || out).trim() ? `: ${(err || out).trim().slice(-500)}` : ""}`));
     });
   });
 }
@@ -308,58 +372,4 @@ async function runHermes(text: string): Promise<{ text: string; contextUrl?: str
     text: json?.choices?.[0]?.message?.content ?? "(no answer)",
     contextUrl: [json?.context_url, json?.session_url, json?.url, res.headers.get("x-session-url")].find(isContextUrl),
   };
-}
-
-const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "run";
-const shortId = (id: string) => id.replace(/-/g, "").slice(0, 8);
-
-function saveResult(card: Card, text: string, started: number): string {
-  const dir = expand(loadConfig().board!.agents!.resultsDir);
-  mkdirSync(dir, { recursive: true });
-  const day = new Date(started).toISOString().slice(0, 10);
-  const name = `${day}-${slug(card.title)}-${randomUUID()}-${shortId(card.id)}.md`;
-  const body = [
-    "---",
-    `title: ${JSON.stringify(card.title)}`,
-    `agent: ${card.agent}`,
-    `card: ${card.url ?? card.id}`,
-    `started: ${new Date(started).toISOString()}`,
-    `finished: ${new Date().toISOString()}`,
-    "---",
-    "",
-    card.request ? `> ${card.request.replace(/\n/g, "\n> ")}\n` : "",
-    text.trim(),
-    "",
-  ].join("\n");
-  writeFileSync(join(dir, name), body);
-  return name;
-}
-
-/** The newest saved result for a card, or null. */
-export function latestResult(id: string): { file: string; text: string } | null {
-  const dir = expand(loadConfig().board?.agents?.resultsDir ?? "");
-  let files: string[];
-  try { files = readdirSync(dir); } catch { return null; }
-  const suffix = `-${shortId(id)}.md`;
-  let file: string | undefined;
-  let newest = -Infinity;
-  for (const name of files) {
-    if (!name.endsWith(suffix)) continue;
-    const info = statSync(join(dir, name), { throwIfNoEntry: false });
-    if (info?.isFile() && info.mtimeMs > newest) {
-      file = name;
-      newest = info.mtimeMs;
-    }
-  }
-  return file ? savedResult(id, file) : null;
-}
-
-export function savedResult(id: string, file: string): { file: string; text: string } | null {
-  const dir = expand(loadConfig().board?.agents?.resultsDir ?? "");
-  if (!dir || basename(file) !== file || !file.endsWith(`-${shortId(id)}.md`)) return null;
-  try { return { file, text: readFileSync(/* turbopackIgnore: true */ join(dir, file), "utf8") }; }
-  catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw e;
-  }
 }

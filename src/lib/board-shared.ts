@@ -89,6 +89,7 @@ export type Card = {
   url?: string; // open in Notion
   contextUrl?: string;
   agent?: AgentName;
+  canCancelRun?: boolean;
   request?: string;
   result?: string;
   priority?: Priority;
