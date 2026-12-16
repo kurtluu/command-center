@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { APP_STATUSES, type Board, type Card, type Column, type Project } from "@/lib/board-shared";
+import AgentResultDialog from "./AgentResultDialog";
 import { ago, useTheme, useUrlParam, ViewSwitch } from "./shell";
 
 // One Kanban for Notion tasks, applications and agent cards. Filters: an area, a project, Agents or Applications.
@@ -51,12 +52,14 @@ export default function BoardView() {
   const filter = parseFilter(f);
   const setFilter = (x: Filter) => setF(filterKey(x));
   const [open, setOpen] = useState<string | null>(null);
+  const [resultCard, setResultCard] = useState<Card | null>(null);
   const [adding, setAdding] = useState(false);
   const [dragId, setDragId] = useState<string | null>(null);
   const [overCol, setOverCol] = useState<Column | null>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (resultCard) return;
       const tag = (e.target as HTMLElement).tagName;
       if (["INPUT", "TEXTAREA", "SELECT"].includes(tag) || e.metaKey || e.ctrlKey) return;
       if (e.key === "w") window.location.href = "/";
@@ -66,7 +69,7 @@ export default function BoardView() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [resultCard]);
 
   const projects = useMemo(() => new Map((data?.projects ?? []).map(p => [p.id, p])), [data]);
   const areaColor = useMemo(() => new Map((data?.areas ?? []).map(a => [a.name, a.color])), [data]);
@@ -171,6 +174,7 @@ export default function BoardView() {
                     open={open === c.id} onToggle={() => setOpen(o => (o === c.id ? null : c.id))}
                     onDragStart={() => setDragId(c.id)} onDragEnd={() => { setDragId(null); setOverCol(null); }}
                     onMove={col => move(c, col)} onAppStatus={s => setAppStatus(c, s)} onRun={() => run(c)}
+                    onResult={() => setResultCard(c)}
                     columns={data.columns} />
                 ))}
                 {cards.length === 0 && <div className="col-empty">{dragId ? "Drop here" : "Nothing here"}</div>}
@@ -179,6 +183,7 @@ export default function BoardView() {
           );
         })}
       </div>
+      {resultCard && <AgentResultDialog card={resultCard} sample={data.source === "sample"} onClose={() => setResultCard(null)} />}
       <div className="foot">Tasks live in Notion and applications in your Job Search Tracker. Moves here write back to them. Drag a card, or open it to move it · n = new card</div>
     </div>
   );
@@ -192,18 +197,12 @@ function Chip({ on, onClick, label, n, color, small }: { on: boolean; onClick: (
   );
 }
 
-function CardView({ card: c, color, project, open, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, columns }: {
+function CardView({ card: c, color, project, open, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onResult, columns }: {
   card: Card; color: string; project?: Project; open: boolean; onToggle: () => void; onDragStart: () => void; onDragEnd: () => void;
-  onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: () => void; columns: Board["columns"];
+  onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: () => void; onResult: () => void; columns: Board["columns"];
 }) {
-  const [result, setResult] = useState<string | null>(null);
   const draggable = c.source !== "app";
   const running = c.status === "Running";
-  const showResult = async () => {
-    const res = await fetch(`/api/board/result?id=${encodeURIComponent(c.id)}`);
-    const json = await res.json();
-    setResult(res.ok ? json.text : c.result || json.error);
-  };
   return (
     <article className={`kcard ${open ? "open" : ""} ${running ? "running" : ""}`} draggable={draggable}
       onDragStart={e => { e.dataTransfer.setData("text/plain", c.id); e.dataTransfer.effectAllowed = "move"; onDragStart(); }} onDragEnd={onDragEnd}>
@@ -219,15 +218,15 @@ function CardView({ card: c, color, project, open, onToggle, onDragStart, onDrag
         </div>
         {c.meta && <div className="km">{c.meta}</div>}
       </button>
+      {c.source === "agent" && !running && (c.result || c.status === "Needs review") &&
+        <button className="kresult-trigger" aria-haspopup="dialog" onClick={onResult}>View result <span aria-hidden="true">↗</span></button>}
       {open && (
         <div className="kdetail">
           {c.request && <p className="kreq"><b>Request</b><br />{c.request}</p>}
           {c.notes && <p className="kreq">{c.notes}</p>}
-          {c.result && !result && <p className="kres"><b>Result</b><br />{c.result.length > 400 ? `${c.result.slice(0, 400)}…` : c.result}</p>}
-          {result && <pre className="kfull">{result}</pre>}
+          {c.source !== "agent" && c.result && <p className="kreq"><b>Result</b><br />{c.result.length > 400 ? `${c.result.slice(0, 400)}…` : c.result}</p>}
           <div className="kactions">
             {c.source === "agent" && <button className="primary" disabled={running} onClick={onRun}>{running ? "Running…" : c.result ? "Run again" : "Run"}</button>}
-            {c.source === "agent" && (c.result || c.status === "Needs review") && !result && <button className="ghost" onClick={showResult}>Full result</button>}
             {c.source === "app" ? (
               <label className="kselect">Status{" "}
                 <select value={APP_STATUSES.includes(c.status) ? c.status : ""} onChange={e => onAppStatus(e.target.value)}>
