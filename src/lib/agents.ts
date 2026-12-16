@@ -3,8 +3,8 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { beginAutoRun, getAgentCard, listWeekAutoCards, setAgentState, type AutoRunSelection } from "./board.ts";
-import { isLinusWebhookAgent, type AgentName, type Card, type RoutableAgentName } from "./board-shared.ts";
+import { beginAutoRun, getAgentCard, listWeekAutoCards, setAgentState, setCardContextUrl, type AutoRunSelection } from "./board.ts";
+import { isContextUrl, isLinusWebhookAgent, type AgentName, type Card, type RoutableAgentName } from "./board-shared.ts";
 import { loadConfig } from "./config.ts";
 import { AUTO_DISPATCH_CONFIRMATION, LINUS_DISPATCH_CONFIRMATION, newEmmyPrMarker } from "./emmy-pr.ts";
 import { hasNotion } from "./notion.ts";
@@ -87,10 +87,11 @@ function runCard(card: Card) {
         return;
       }
       // Sample board (no Notion token): pretend, so the page can be tried without running a real agent.
-      const text = !hasNotion() ? await fakeRun(card)
+      const { text, contextUrl } = !hasNotion() ? { text: await fakeRun(card) }
         : card.agent === "Aifred" ? await runHermes(prompt(card))
-        : card.agent === "Antigravity" ? await runAntigravity(prompt(card))
-        : await runClaude(prompt(card));
+        : card.agent === "Antigravity" ? { text: await runAntigravity(prompt(card)) }
+        : { text: await runClaude(prompt(card)) };
+      if (contextUrl) await saveRunContext(id, contextUrl);
       const file = hasNotion() ? saveResult(card, text, started) : undefined;
       const summary = text.trim().slice(-1500) || "Agent completed without output."; // the summary is asked for last
       await setAgentState(id, "Needs review", `${summary}\n\nFull result: ${file ?? "(sample run, not saved)"}`, { text: summary, file });
@@ -116,6 +117,13 @@ function linusWebhookConfig() {
     throw new Error("Set EMMY_WEBHOOK_URL to a valid HTTPS URL.");
   }
   return { url, secret };
+}
+
+type ContextResponse = { context_url?: unknown; session_url?: unknown; url?: unknown; session_id?: unknown };
+
+async function saveRunContext(id: string, url: string) {
+  try { await setCardContextUrl(id, url); }
+  catch { console.error("[agent-run] Couldn't save the conversation URL."); }
 }
 
 async function runLinus(card: Card): Promise<string> {
@@ -154,8 +162,16 @@ async function runLinus(card: Card): Promise<string> {
   } catch {
     throw new Error("Couldn't reach the Linus webhook. Check EMMY_WEBHOOK_URL and the server's network connection.");
   }
-  void res.body?.cancel().catch(() => {});
-  if (!res.ok) throw new Error(`Linus webhook returned HTTP ${res.status}. Check the webhook settings in Devin.`);
+  if (!res.ok || !res.headers.get("content-type")?.toLowerCase().includes("application/json")) {
+    void res.body?.cancel().catch(() => {});
+    if (!res.ok) throw new Error(`Linus webhook returned HTTP ${res.status}. Check the webhook settings in Devin.`);
+  } else {
+    const json: ContextResponse | null = await res.json().catch(() => null);
+    const sessionId = json?.session_id;
+    const url = [json?.context_url, json?.session_url, json?.url].find(isContextUrl)
+      ?? (typeof sessionId === "string" && /^[\w-]+$/.test(sessionId) ? `https://app.devin.ai/sessions/${sessionId}` : undefined);
+    if (url) await saveRunContext(card.id, url);
+  }
   return `${auto ? AUTO_DISPATCH_CONFIRMATION : LINUS_DISPATCH_CONFIRMATION}\n${marker}`;
 }
 
@@ -272,7 +288,7 @@ export function runAntigravity(text: string, opts: { extraArgs?: string[]; timeo
   });
 }
 
-async function runHermes(text: string): Promise<string> {
+async function runHermes(text: string): Promise<{ text: string; contextUrl?: string }> {
   const h = loadConfig().board!.agents!.hermes!;
   // The key is read from Hermes' own .env on this machine, so it never has to be copied anywhere.
   const env = readFileSync(expand(h.envFile), "utf8");
@@ -285,8 +301,11 @@ async function runHermes(text: string): Promise<string> {
     signal: AbortSignal.timeout((h.timeoutMin ?? 10) * 60_000),
   });
   if (!res.ok) throw new Error(`Hermes ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  const json = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-  return json.choices?.[0]?.message?.content ?? "(no answer)";
+  const json = (await res.json()) as (ContextResponse & { choices?: { message?: { content?: string } }[] }) | null;
+  return {
+    text: json?.choices?.[0]?.message?.content ?? "(no answer)",
+    contextUrl: [json?.context_url, json?.session_url, json?.url, res.headers.get("x-session-url")].find(isContextUrl),
+  };
 }
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "run";

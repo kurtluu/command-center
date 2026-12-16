@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { getAppActivityId, getAppCards, setAppStatus } from "./apps.ts";
 import { loadConfig } from "./config.ts";
-import { claimAutoRun, correctTransitionTime, deleteActivityComment, hasAutoRunClaim, readActivity, recordActivity, recordTransition } from "./board-activity.ts";
+import { claimAutoRun, correctTransitionTime, deleteActivityComment, hasAutoRunClaim, readActivity, readContextUrl, recordActivity, recordTransition, writeContextUrl } from "./board-activity.ts";
 import { displayDispatchResult, emmyPrMarker } from "./emmy-pr.ts";
 import { findGithubPullByMarker, githubPullPath, isGithubPullMerged } from "./github-pr.ts";
 import { createPage, deleteBlock, getPage, hasNotion, listImageBlocks, type NotionPage, queryDataSource, read, trashPage, updatePage, uploadImageBlock, write } from "./notion.ts";
@@ -9,7 +9,7 @@ import { sampleBoard } from "./board-sample.ts";
 import { isRunning } from "./run-state.ts";
 import { localParts, parseIsoDate, weekRangeLabel, zonedToUtc } from "./time.ts";
 import type { AppConfig } from "./types.ts";
-import { AGENTS, AREAS, boardAgentOptions, cardTitle, compareWeekCards, COLUMNS, COMMENT_LIMIT, imageFileError, isDueDate, isLinusWebhookAgent, normalizeAgent, NOTION_HEX, PRIORITIES, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type Column, type NewCard, type NewProject, type Project, type RoutableAgentName } from "./board-shared.ts";
+import { AGENTS, AREAS, boardAgentOptions, cardTitle, compareWeekCards, COLUMNS, COMMENT_LIMIT, imageFileError, isContextUrl, isDueDate, isLinusWebhookAgent, normalizeAgent, NOTION_HEX, PRIORITIES, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type Column, type NewCard, type NewProject, type Project, type RoutableAgentName } from "./board-shared.ts";
 
 // One Kanban for Notion tasks, Apps-sheet applications and agent cards. Each source stays its own source of
 // truth: this module maps its statuses onto the shared columns, and maps a move back to a status.
@@ -23,8 +23,8 @@ const STATUS_TO_COLUMN: Record<string, Column> = {
 };
 const COLUMN_TO_STATUS: Record<Column, string> = { backlog: "To-Do's", week: "This week", doing: "In progress", waiting: "Waiting", done: "Done" };
 
-const P = { name: "Name", status: "Status", area: "Project", project: "Linked project", agent: "Agent", request: "Request", result: "Result", completed: "Completed", priority: "Priority", due: "Due", schedule: "Schedule", pullRequest: "Pull Request" };
-const OPTIONAL_CARD_PROPERTIES = [P.priority, P.due, P.schedule];
+const P = { name: "Name", status: "Status", area: "Project", project: "Linked project", agent: "Agent", request: "Request", result: "Result", completed: "Completed", priority: "Priority", due: "Due", schedule: "Schedule", pullRequest: "Pull Request", contextUrl: "Context URL" };
+const OPTIONAL_CARD_PROPERTIES = [P.priority, P.due, P.schedule, P.contextUrl];
 
 const INTERRUPTED = "Run interrupted: the Command Center restarted while this was running. Press Run again.";
 const taskStatus = (p: NotionPage) => read.status(p, P.status) || COLUMN_TO_STATUS.backlog;
@@ -82,11 +82,13 @@ function taskCard(p: NotionPage, projects: Map<string, Project>, tz: string): Ca
   if (interrupted) status = "Waiting";
   const projectId = read.relation(p, P.project)[0] ?? null;
   const agent = normalizeAgent(read.select(p, P.agent)) as Card["agent"] | null;
+  const contextUrl = read.url(p, P.contextUrl);
   return {
     id: p.id, source: agent ? "agent" : "task", ...cardTitle(read.title(p, P.name) || "(untitled)"),
     column: STATUS_TO_COLUMN[status] ?? "backlog", status,
     area: read.select(p, P.area) ?? (projectId ? projects.get(projectId)?.area ?? null : null),
     projectId, url: p.url,
+    contextUrl: isContextUrl(contextUrl) ? contextUrl : readContextUrl(taskActivityKey(p.id), false),
     agent: agent ?? undefined, request: read.text(p, P.request) || undefined, result: interrupted ? INTERRUPTED : displayDispatchResult(read.text(p, P.result)) || undefined,
     meta: status === "Running" ? "Agent running…" : status === "Needs review" ? "Agent finished · review the result"
       : interrupted ? "Run interrupted · press Run again" : undefined,
@@ -590,6 +592,23 @@ export async function setAgentState(id: string, status: AgentStatus, result?: st
       await updateAgentPage(page, status, result);
     }
     recordTransition(key, sample, from, status, saved ?? (result ? { text: result } : undefined));
+  });
+}
+
+export async function setCardContextUrl(id: string, url: string | null): Promise<void> {
+  if (!id.trim() || id.startsWith("app:")) throw new Error("Pick a task or agent card");
+  if (url !== null && !isContextUrl(url)) throw new Error("Context URL must be an HTTP or HTTPS URL");
+  url = url?.trim() ?? null;
+  if (!hasNotion()) {
+    findSampleCard(id);
+    sampleBoard.setContextUrl(id, url);
+    return;
+  }
+  const page = await getBoardTask(id);
+  const key = taskActivityKey(page.id);
+  await writeStatusInOrder(key, async () => {
+    writeContextUrl(key, false, url);
+    await updatePage(page.id, { [P.contextUrl]: write.url(url) }, OPTIONAL_CARD_PROPERTIES);
   });
 }
 
