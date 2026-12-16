@@ -3,8 +3,72 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { getCardActivity, syncMergedPullRequests } from "../src/lib/board.ts";
+import { getBoard, getCardActivity, syncMergedPullRequests } from "../src/lib/board.ts";
 import { EMMY_DISPATCH_CONFIRMATION, LINUS_DISPATCH_CONFIRMATION, newEmmyPrMarker } from "../src/lib/emmy-pr.ts";
+
+test("board returns validated PR links and verified GitHub states for agent cards", async t => {
+  const env = {
+    NOTION_TOKEN: "stub-notion",
+    GITHUB_TOKEN: "stub-github",
+    COMMAND_CENTER_CONFIG: "config/command-center.example.json",
+  };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  const pr = number => `https://github.com/Example/Board/pull/${number}`;
+  const card = (id, agent, status, url) => ({
+    id, last_edited_time: new Date().toISOString(),
+    properties: {
+      Agent: { select: { name: agent } },
+      Status: { status: { name: status } },
+      "Pull Request": { url },
+    },
+  });
+  const cards = [
+    card("open", "Linus", "Waiting", pr(1)),
+    card("same-pr", "Emmy", "Needs review", `${pr(1)}?tab=checks`),
+    card("merged", "Linus", "Done", pr(2)),
+    card("closed", "Linus", "Done", pr(3)),
+    card("unavailable", "Linus", "Waiting", pr(4)),
+    card("lookalike", "Linus", "Waiting", "https://github.com.example.test/Example/Board/pull/5"),
+    card("unlinked", "Linus", "Waiting", null),
+    card("task", null, "Waiting", pr(6)),
+  ];
+  const requests = [];
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    if (url.startsWith("https://api.notion.com/")) {
+      return Response.json({ results: url.includes("YOUR_TASKS_DATA_SOURCE_ID") ? cards : [], has_more: false });
+    }
+    assert.equal(init.headers.authorization, "Bearer stub-github");
+    const number = Number(url.split("/").at(-1));
+    requests.push(number);
+    if (number === 4) return new Response(null, { status: 404 });
+    return Response.json({ state: number === 1 ? "open" : "closed", merged: number === 2 });
+  });
+
+  const [first, second] = await Promise.all([getBoard(), getBoard()]);
+  for (const board of [first, second]) {
+    const links = Object.fromEntries(board.cards.map(c => [c.id, c.pullRequest]));
+    assert.deepEqual(links, {
+      open: { url: pr(1), number: "1", state: "open" },
+      "same-pr": { url: `${pr(1)}?tab=checks`, number: "1", state: "open" },
+      merged: { url: pr(2), number: "2", state: "merged" },
+      closed: { url: pr(3), number: "3", state: "closed" },
+      unavailable: { url: pr(4), number: "4", state: undefined },
+      lookalike: undefined, unlinked: undefined, task: undefined,
+    });
+  }
+  assert.deepEqual(requests, [1, 2, 3, 4]);
+  delete process.env.GITHUB_TOKEN;
+  assert.deepEqual((await getBoard()).cards[0].pullRequest, { url: pr(1), number: "1", state: undefined });
+  assert.deepEqual(requests, [1, 2, 3, 4]);
+});
 
 test("only a verified merge moves a still-linked review card to Done", async t => {
   const tasks = "YOUR_TASKS_DATA_SOURCE_ID";

@@ -8,12 +8,12 @@ export function githubPullPath(link: string | null): string | null {
   return `/repos/${owner.toLowerCase()}/${repo.toLowerCase()}/pulls/${number}`;
 }
 
-async function github<T>(path: string, token: string): Promise<T> {
+async function github<T>(path: string, token: string, timeoutMs = 10_000): Promise<T> {
   const res = await fetch(`https://api.github.com${path}`, {
     headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}` },
     cache: "no-store",
     redirect: "error",
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) {
     await res.body?.cancel();
@@ -22,8 +22,29 @@ async function github<T>(path: string, token: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export type GithubPullState = "open" | "merged" | "closed";
+
+async function getGithubPullState(path: string, token: string, timeoutMs?: number): Promise<GithubPullState | undefined> {
+  const { merged, state } = await github<{ merged?: boolean; state?: string }>(path, token, timeoutMs);
+  if (merged === true) return "merged";
+  if (state === "open" || (state === "closed" && merged === false)) return state;
+}
+
 export async function isGithubPullMerged(path: string, token: string): Promise<boolean> {
-  return (await github<{ merged?: boolean }>(path, token)).merged === true;
+  return (await getGithubPullState(path, token)) === "merged";
+}
+
+const boardPullStates = new Map<string, Promise<GithubPullState | undefined>>();
+
+export function getBoardPullState(path: string, token: string) {
+  const cached = boardPullStates.get(path);
+  if (cached) return cached;
+  const pending = getGithubPullState(path, token, 2_000).catch(() => undefined).then(state => {
+    setTimeout(() => boardPullStates.delete(path), 60_000).unref();
+    return state;
+  });
+  boardPullStates.set(path, pending);
+  return pending;
 }
 
 export async function findGithubPullByMarker(marker: string, owner: string, token: string): Promise<string | null> {

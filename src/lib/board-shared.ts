@@ -1,5 +1,7 @@
 // Board types and constants shared by the server modules and the page (no server imports here).
 
+import type { GithubPullState } from "./github-pr.ts";
+
 export const COLUMNS = [
   { id: "backlog", name: "Backlog" },
   { id: "week", name: "This week" },
@@ -88,6 +90,7 @@ export type Card = {
   notes?: string;
   url?: string; // open in Notion
   contextUrl?: string;
+  pullRequest?: { url: string; number: string; state?: GithubPullState };
   agent?: AgentName;
   canCancelRun?: boolean;
   request?: string;
