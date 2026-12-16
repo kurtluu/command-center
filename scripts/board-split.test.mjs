@@ -160,3 +160,72 @@ test("splitting a Notion card writes Parent relation when present and falls back
   assert.equal(sub2?.parentId, "parent-task-id");
   assert.equal(sub2?.agent, "Aifred");
 });
+
+test("splitCard rolls back earlier sub cards when creating a later row fails", async t => {
+  useBoardConfig(t);
+  const previousToken = process.env.NOTION_TOKEN;
+  process.env.NOTION_TOKEN = "secret-test-token";
+  t.after(() => {
+    if (previousToken === undefined) delete process.env.NOTION_TOKEN;
+    else process.env.NOTION_TOKEN = previousToken;
+  });
+
+  const parentPage = {
+    id: "parent-rollback-id",
+    url: "https://www.notion.so/parent-rollback-id",
+    last_edited_time: "2026-12-16T00:00:00.000Z",
+    created_time: "2026-12-16T00:00:00.000Z",
+    parent: { data_source_id: "YOUR_TASKS_DATA_SOURCE_ID" },
+    properties: {
+      Name: { title: [{ plain_text: "Rollback parent" }] },
+      Status: { status: { name: "This week" } },
+    },
+  };
+
+  let createdCount = 0;
+  const createdById = new Map();
+  const trashedIds = [];
+
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    if (url === "https://api.notion.com/v1/pages/parent-rollback-id" && init.method === "GET") {
+      return Response.json(parentPage);
+    }
+    if (url === "https://api.notion.com/v1/pages" && init.method === "POST") {
+      const body = JSON.parse(init.body);
+      if (createdCount >= 1) {
+        return new Response(JSON.stringify({ message: "Notion unavailable" }), { status: 503 });
+      }
+      const id = `sub-rollback-${++createdCount}`;
+      const page = {
+        id,
+        url: `https://www.notion.so/${id}`,
+        last_edited_time: "2026-12-16T00:01:00.000Z",
+        created_time: "2026-12-16T00:01:00.000Z",
+        parent: { data_source_id: "YOUR_TASKS_DATA_SOURCE_ID" },
+        properties: body.properties,
+      };
+      createdById.set(id, page);
+      return Response.json(page);
+    }
+    const getMatch = url.match(/^https:\/\/api\.notion\.com\/v1\/pages\/(sub-rollback-\d+)$/);
+    if (getMatch && init.method === "GET") {
+      return Response.json(createdById.get(getMatch[1]));
+    }
+    if (getMatch && init.method === "PATCH") {
+      const body = JSON.parse(init.body);
+      if (body.in_trash) trashedIds.push(getMatch[1]);
+      return Response.json({ ...createdById.get(getMatch[1]), in_trash: true });
+    }
+    throw new Error(`Unexpected fetch: ${init.method} ${url}`);
+  });
+
+  await assert.rejects(
+    () => splitCard(parentPage.id, [
+      { title: "First sub card", agent: "Claude Code" },
+      { title: "Second sub card", agent: "Linus" },
+    ]),
+    /Notion unavailable/,
+  );
+
+  assert.deepEqual(trashedIds, ["sub-rollback-1"]);
+});

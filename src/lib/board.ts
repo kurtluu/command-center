@@ -556,18 +556,23 @@ export async function splitCard(parentId: string, subCards: SubCardDraft[], colu
   }
 
   const ids: string[] = [];
-  for (const draft of drafts) {
-    ids.push(await createCard({
-      title: draft.title,
-      parentId: inherited.parentId,
-      area: inherited.area,
-      projectId: inherited.projectId,
-      priority: inherited.priority ?? null,
-      due: inherited.due ?? null,
-      agent: draft.agent,
-      request: draft.agent ? draft.request : "",
-      column: draft.column ?? inherited.column,
-    }));
+  try {
+    for (const draft of drafts) {
+      ids.push(await createCard({
+        title: draft.title,
+        parentId: inherited.parentId,
+        area: inherited.area,
+        projectId: inherited.projectId,
+        priority: inherited.priority ?? null,
+        due: inherited.due ?? null,
+        agent: draft.agent,
+        request: draft.agent ? draft.request : "",
+        column: draft.column ?? inherited.column,
+      }));
+    }
+  } catch (err) {
+    await Promise.allSettled(ids.map(id => deleteCard(id)));
+    throw err;
   }
   return ids;
 }
