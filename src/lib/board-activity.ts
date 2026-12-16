@@ -6,9 +6,14 @@ import { replaceFile } from "./replace-file.ts";
 
 type ActivityInput<T = CardActivity> = T extends CardActivity ? Omit<T, "id" | "at"> : never;
 
-const g = globalThis as typeof globalThis & { __ccSampleActivity?: Map<string, CardActivity[]>; __ccSampleContextUrls?: Map<string, string> };
+const g = globalThis as typeof globalThis & {
+  __ccSampleActivity?: Map<string, CardActivity[]>;
+  __ccSampleContextUrls?: Map<string, string>;
+  __ccSampleParentIds?: Map<string, string>;
+};
 const sampleActivity = (g.__ccSampleActivity ??= new Map());
 const sampleContextUrls = (g.__ccSampleContextUrls ??= new Map());
+const sampleParentIds = (g.__ccSampleParentIds ??= new Map());
 
 function activityFile(key: string) {
   const name = createHash("sha256").update(key).digest("hex");
@@ -59,6 +64,32 @@ export function writeContextUrl(key: string, sample: boolean, url: string | null
   else {
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     replaceFile(file, url);
+  }
+}
+
+const parentIdFile = (key: string) => `${activityFile(key)}.parent-id`;
+
+export function readParentId(key: string, sample: boolean): string | undefined {
+  if (sample) return sampleParentIds.get(key);
+  try {
+    const id = readFileSync(/* turbopackIgnore: true */ parentIdFile(key), "utf8").trim();
+    return id || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function writeParentId(key: string, sample: boolean, parentId: string | null): void {
+  if (sample) {
+    if (parentId === null) sampleParentIds.delete(key);
+    else sampleParentIds.set(key, parentId);
+    return;
+  }
+  const file = parentIdFile(key);
+  if (parentId === null) rmSync(file, { force: true });
+  else {
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    replaceFile(file, parentId);
   }
 }
 

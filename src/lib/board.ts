@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { getAppActivityId, getAppCards, setAppStatus } from "./apps.ts";
 import { loadConfig } from "./config.ts";
-import { claimAutoRun, correctTransitionTime, deleteActivityComment, hasAutoRunClaim, readActivity, readContextUrl, recordActivity, recordTransition, writeContextUrl } from "./board-activity.ts";
+import { claimAutoRun, correctTransitionTime, deleteActivityComment, hasAutoRunClaim, readActivity, readContextUrl, readParentId, recordActivity, recordTransition, writeContextUrl, writeParentId } from "./board-activity.ts";
 import { displayDispatchResult, emmyPrMarker } from "./emmy-pr.ts";
 import { findGithubPullByMarker, getBoardPullState, githubPullPath, isGithubPullMerged } from "./github-pr.ts";
 import { createPage, deleteBlock, getPage, hasNotion, listImageBlocks, type NotionPage, queryDataSource, read, selectOptions, trashPage, updatePage, uploadImageBlock, write } from "./notion.ts";
@@ -9,13 +9,13 @@ import { sampleBoard } from "./board-sample.ts";
 import { cancellable, isRunning } from "./run-state.ts";
 import { localParts, parseIsoDate, weekRangeLabel, zonedToUtc } from "./time.ts";
 import type { AppConfig } from "./types.ts";
-import { AGENTS, AREAS, boardAgentOptions, cardTitle, compareWeekCards, COLUMNS, COMMENT_LIMIT, imageFileError, isContextUrl, isDueDate, isLinusWebhookAgent, normalizeAgent, NOTION_HEX, PRIORITIES, PROJECT_COLORS, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type Column, type NewCard, type NewProject, type Project, type RoutableAgentName } from "./board-shared.ts";
+import { AGENTS, AREAS, boardAgentOptions, cardTitle, compareWeekCards, COLUMNS, COMMENT_LIMIT, imageFileError, isContextUrl, isDueDate, isLinusWebhookAgent, normalizeAgent, NOTION_HEX, PRIORITIES, PROJECT_COLORS, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type Column, type NewCard, type NewProject, type Project, type RoutableAgentName, type SubCardDraft } from "./board-shared.ts";
 
 // One Kanban for Notion tasks, Apps-sheet applications and agent cards. Each source stays its own source of
 // truth: this module maps its statuses onto the shared columns, and maps a move back to a status.
 
 export { AREAS, COLUMNS, NOTION_HEX } from "./board-shared.ts";
-export type { Area, Board, Card, CardEdits, Column, NewCard, Priority, Project } from "./board-shared.ts";
+export type { Area, Board, Card, CardEdits, Column, NewCard, Priority, Project, SubCardDraft } from "./board-shared.ts";
 
 // Task status ⇄ column. "Running" and "Needs review" belong to agent runs.
 const STATUS_TO_COLUMN: Record<string, Column> = {
@@ -23,8 +23,8 @@ const STATUS_TO_COLUMN: Record<string, Column> = {
 };
 const COLUMN_TO_STATUS: Record<Column, string> = { backlog: "To-Do's", week: "This week", doing: "In progress", waiting: "Waiting", done: "Done" };
 
-const P = { name: "Name", status: "Status", area: "Project", project: "Linked project", agent: "Agent", request: "Request", result: "Result", completed: "Completed", priority: "Priority", due: "Due", schedule: "Schedule", pullRequest: "Pull Request", contextUrl: "Context URL" };
-const OPTIONAL_CARD_PROPERTIES = [P.priority, P.due, P.schedule, P.contextUrl];
+const P = { name: "Name", status: "Status", area: "Project", project: "Linked project", parent: "Parent", agent: "Agent", request: "Request", result: "Result", completed: "Completed", priority: "Priority", due: "Due", schedule: "Schedule", pullRequest: "Pull Request", contextUrl: "Context URL" };
+const OPTIONAL_CARD_PROPERTIES = [P.priority, P.due, P.schedule, P.contextUrl, P.parent];
 
 const INTERRUPTED = "Run interrupted: the Command Center restarted while this was running. Press Run again.";
 const taskStatus = (p: NotionPage) => read.status(p, P.status) || COLUMN_TO_STATUS.backlog;
@@ -81,6 +81,13 @@ function taskContextUrl(page: NotionPage): string | undefined {
     : readContextUrl(taskActivityKey(page.id), false);
 }
 
+function taskParentId(page: NotionPage): string | undefined {
+  const parentId = read.relation(page, P.parent)[0];
+  return P.parent in page.properties
+    ? (parentId || undefined)
+    : readParentId(taskActivityKey(page.id), false);
+}
+
 function taskCard(p: NotionPage, projects: Map<string, Project>, tz: string): Card {
   let status = taskStatus(p);
   // "Running" in Notion but not running in this process: a restart killed the run. Show it as Waiting
@@ -88,12 +95,13 @@ function taskCard(p: NotionPage, projects: Map<string, Project>, tz: string): Ca
   const interrupted = status === "Running" && !isRunning(p.id);
   if (interrupted) status = "Waiting";
   const projectId = read.relation(p, P.project)[0] ?? null;
+  const parentId = taskParentId(p);
   const agent = normalizeAgent(read.select(p, P.agent)) as Card["agent"] | null;
   return {
     id: p.id, source: agent ? "agent" : "task", ...cardTitle(read.title(p, P.name) || "(untitled)"),
     column: STATUS_TO_COLUMN[status] ?? "backlog", status,
     area: read.select(p, P.area) ?? (projectId ? projects.get(projectId)?.area ?? null : null),
-    projectId, url: p.url,
+    projectId, ...(parentId ? { parentId } : {}), url: p.url,
     contextUrl: taskContextUrl(p),
     agent: agent ?? undefined, request: read.text(p, P.request) || undefined, result: interrupted ? INTERRUPTED : displayDispatchResult(read.text(p, P.result)) || undefined,
     ...(cancellable.has(p.id) ? { canCancelRun: true } : {}),
@@ -479,17 +487,89 @@ export async function createCard(input: NewCard): Promise<string> {
   if (!title) throw new Error("A card needs a title");
   const column = input.column ?? "backlog";
   const agent = normalizeAgent(input.agent);
+  const parentId = input.parentId?.trim() || null;
+  if (parentId?.startsWith("app:")) throw new Error("Application cards cannot be parent cards");
   checkSchedule(input);
-  if (!hasNotion()) return sampleBoard.add({ ...input, title, column, agent });
+  if (!hasNotion()) return sampleBoard.add({ ...input, title, column, agent, parentId });
   const props: Record<string, unknown> = { [P.name]: write.title(title), [P.status]: write.status(COLUMN_TO_STATUS[column]) };
   if (input.area) props[P.area] = write.select(input.area);
   if (input.projectId) props[P.project] = write.relation([input.projectId]);
+  if (parentId) props[P.parent] = write.relation([parentId]);
   if (agent) props[P.agent] = write.select(agent);
   if (input.request) props[P.request] = write.text(input.request);
   if (input.priority) props[P.priority] = write.select(input.priority);
   if (input.due) props[P.due] = write.date(input.due);
   if (input.start) props[P.schedule] = writeSchedule(input.start, input.end ?? null, config.timezone);
-  return (await createPage(config.board!.notion.tasks, props, OPTIONAL_CARD_PROPERTIES)).id;
+  const page = await createPage(config.board!.notion.tasks, props, OPTIONAL_CARD_PROPERTIES);
+  if (parentId) writeParentId(taskActivityKey(page.id), false, parentId);
+  return page.id;
+}
+
+const isColumn = (value: unknown): value is Column => COLUMNS.some(col => col.id === value);
+
+/** Splits a task or agent card into sub cards that inherit its area, project, priority and due date, each with its own agent. */
+export async function splitCard(parentId: string, subCards: SubCardDraft[], column?: Column): Promise<string[]> {
+  if (typeof parentId !== "string" || !parentId.trim() || parentId.startsWith("app:")) {
+    throw new Error("Pick a task or agent card to split");
+  }
+  if (!Array.isArray(subCards) || subCards.length === 0) {
+    throw new Error("Add at least one sub card");
+  }
+  if (subCards.length > 20) {
+    throw new Error("Split into at most 20 sub cards at once");
+  }
+  if (column !== undefined && !isColumn(column)) {
+    throw new Error("Invalid column");
+  }
+
+  const drafts = subCards.map((sub, index) => {
+    if (!sub || typeof sub !== "object") throw new Error(`Sub card ${index + 1} is invalid`);
+    const title = typeof sub.title === "string" ? sub.title.trim() : "";
+    if (!title) throw new Error(`Sub card ${index + 1} needs a title`);
+    const agent = normalizeAgent(sub.agent);
+    if (agent != null && !AGENTS.some(name => name === agent)) throw new Error("Pick a supported agent");
+    if (sub.request !== undefined && typeof sub.request !== "string") throw new Error("Invalid request");
+    if (sub.column !== undefined && !isColumn(sub.column)) throw new Error("Invalid column");
+    return { title, agent: agent ?? null, request: sub.request?.trim() || "", column: sub.column };
+  });
+
+  let inherited: { parentId: string; area: string | null; projectId: string | null; priority: Card["priority"]; due: string | undefined; column: Column };
+  if (!hasNotion()) {
+    const parent = findSampleCard(parentId.trim());
+    if (parent.source === "app") throw new Error("Pick a task or agent card to split");
+    if (parent.parentId) throw new Error("Sub cards can't be split further");
+    const defaultCol = column ?? (parent.column === "waiting" || parent.column === "done" ? "backlog" : parent.column);
+    inherited = { parentId: parent.id, area: parent.area, projectId: parent.projectId, priority: parent.priority, due: parent.due, column: defaultCol };
+  } else {
+    const page = await getBoardTask(parentId.trim());
+    if (taskParentId(page)) throw new Error("Sub cards can't be split further");
+    const parentCol = STATUS_TO_COLUMN[taskStatus(page)] ?? "backlog";
+    const defaultCol = column ?? (parentCol === "waiting" || parentCol === "done" ? "backlog" : parentCol);
+    inherited = {
+      parentId: page.id,
+      area: read.select(page, P.area),
+      projectId: read.relation(page, P.project)[0] ?? null,
+      priority: priorityOf(read.select(page, P.priority)),
+      due: read.date(page, P.due)?.slice(0, 10) || undefined,
+      column: defaultCol,
+    };
+  }
+
+  const ids: string[] = [];
+  for (const draft of drafts) {
+    ids.push(await createCard({
+      title: draft.title,
+      parentId: inherited.parentId,
+      area: inherited.area,
+      projectId: inherited.projectId,
+      priority: inherited.priority ?? null,
+      due: inherited.due ?? null,
+      agent: draft.agent,
+      request: draft.agent ? draft.request : "",
+      column: draft.column ?? inherited.column,
+    }));
+  }
+  return ids;
 }
 
 export async function editCard(id: string, input: CardEdits): Promise<string> {
@@ -542,6 +622,7 @@ export async function deleteCard(id: string): Promise<void> {
   if (page.parent.data_source_id?.replaceAll("-", "") !== tasks.replaceAll("-", "")) throw new Error("Not a board task");
   if (isRunning(page.id)) throw new Error("Wait for the run to finish before deleting this card");
   await trashPage(page.id);
+  writeParentId(taskActivityKey(page.id), false, null);
 }
 
 type AgentStatus = "Running" | "Needs review" | "Waiting";
