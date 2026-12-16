@@ -119,6 +119,7 @@ export const NOTION_HEX: Record<string, string> = {
   blue: "#5b9cf6", purple: "#a879e6", orange: "#f0954a", green: "#4fbf7a", pink: "#e46fae",
   red: "#e5584f", yellow: "#e2be3c", brown: "#b58763", gray: "#8f96a3", default: "#8f96a3",
 };
+export const PROJECT_COLORS = Object.keys(NOTION_HEX).filter(color => color !== "default");
 // Area colors match the Project select in To-Do's Kanban.
 export const AREAS: Area[] = [
   { name: "Job Search", color: NOTION_HEX.blue },
