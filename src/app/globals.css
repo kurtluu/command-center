@@ -262,6 +262,8 @@ button.kmain:focus-visible { outline: 2px solid var(--accent); outline-offset: -
 .kfull { white-space: pre-wrap; font: 12px/1.45 ui-monospace, SFMono-Regular, monospace; background: var(--glass-2); border-radius: 8px; padding: 8px; max-height: 320px; overflow: auto; margin: 0 0 8px; }
 button.kresult-trigger { display: flex; align-items: center; justify-content: space-between; width: calc(100% - 24px); margin: 0 11px 9px 13px; padding: 5px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--glass-2); color: var(--ink); font-size: 12px; cursor: pointer; }
 button.kresult-trigger:hover { background: var(--glass-hover); }
+.kcancel { margin: 0 11px 9px 13px; }
+.kcancel[role="alert"] { color: var(--ink); }
 .kactions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .kactions button.primary { margin: 0; }
 .kicon-pair { display: flex; gap: 6px; }
@@ -344,6 +346,18 @@ html:has(.result-dialog[open]) { overflow: hidden; }
 .result-markdown :is(th, td) { border: 1px solid var(--grid); padding: 4px 8px; }
 .result-markdown img { max-width: 100%; }
 .result-markdown hr { border: 0; border-top: 1px solid var(--grid); }
+.run-history { margin-bottom: 16px; border: 1px solid var(--grid); border-radius: 12px; background: var(--card); overflow: hidden; }
+.run-history-body { max-height: min(40vh, 360px); overflow: auto; overscroll-behavior: contain; }
+.run-history-body > p { margin: 12px clamp(16px, 4vw, 28px); color: var(--ink-2); }
+.run-history-list { list-style: none; padding: 0; margin: 0; }
+.run-history-list > li { padding: 12px clamp(16px, 4vw, 28px); overflow-wrap: anywhere; }
+.run-history-list > li + li { border-top: 1px solid var(--grid); }
+.run-history-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; font-size: 14px; }
+.run-history-row > button { flex-shrink: 0; }
+.run-history-meta { color: var(--ink-2); font-size: 12px; margin-top: 3px; }
+.run-history-status { color: var(--ink); font-weight: 650; text-transform: capitalize; }
+.run-history-output { margin-top: 10px; padding: 12px; border: 1px solid var(--grid); border-radius: 8px; }
+.run-history-output > p { margin: 0; }
 @media (max-width: 640px) {
   .board { grid-template-columns: repeat(5, 82vw); scroll-snap-type: x mandatory; }
   .col { scroll-snap-align: start; }

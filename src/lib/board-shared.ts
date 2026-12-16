@@ -84,6 +84,7 @@ export type Card = {
   notes?: string;
   url?: string; // open in Notion
   agent?: AgentName;
+  canCancelRun?: boolean;
   request?: string;
   result?: string;
   priority?: Priority;

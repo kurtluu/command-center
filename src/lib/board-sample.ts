@@ -1,3 +1,4 @@
+import { cancellable } from "./run-state.ts";
 import { AREAS, cardTitle, COLUMNS, isLinusWebhookAgent, localDate, NOTION_HEX, type Board, type Card, type CardEdits, type CardImage, type Column, type NewCard, type NewProject, type Project } from "./board-shared.ts";
 import { appColumn } from "./apps.ts";
 
@@ -74,7 +75,10 @@ if (!state.n) state.cards = [
 ];
 
 function sampleBoard(): Omit<Board, "weekLabel" | "agentOptions"> {
-  const visibleCards = state.cards.map(c => ({ ...c, area: c.area ?? projects.find(p => p.id === c.projectId)?.area ?? null }));
+  const visibleCards = state.cards.map(c => ({ ...c,
+    area: c.area ?? projects.find(p => p.id === c.projectId)?.area ?? null,
+    ...(cancellable.has(c.id) ? { canCancelRun: true } : {}),
+  }));
   return { source: "sample", columns: COLUMNS, areas: AREAS, projects: projects.map(p => ({ ...p })), cards: visibleCards, warnings: [], fetchedAt: Date.now() };
 }
 
@@ -136,7 +140,7 @@ sampleBoard.agent = async (id: string, status: string, result?: string) =>
   touch(id, c => ({
     ...c, status, column: status === "Running" ? "doing" : "waiting",
     meta: status === "Running" ? "Agent running…" : status === "Needs review" ? "Agent finished · review the result"
-      : isLinusWebhookAgent(c.agent) ? undefined : "Agent run failed",
+      : result === "Run cancelled." ? "Agent run cancelled" : isLinusWebhookAgent(c.agent) ? undefined : "Agent run failed",
     result: result ?? c.result,
   }));
 
