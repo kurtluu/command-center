@@ -86,6 +86,7 @@ export type Card = {
   status: string; // the source's own status text
   area: string | null;
   projectId: string | null;
+  parentId?: string;
   meta?: string;
   notes?: string;
   url?: string; // open in Notion
@@ -133,12 +134,18 @@ export const AREAS: Area[] = [
 ];
 
 export type NewCard = {
-  title: string; area?: string | null; projectId?: string | null; agent?: Card["agent"] | null; request?: string; column?: Column;
+  title: string; area?: string | null; projectId?: string | null; parentId?: string | null; agent?: Card["agent"] | null; request?: string; column?: Column;
   priority?: Priority | null; due?: string | null;
   start?: string | null; end?: string | null;
 };
+export type SubCardDraft = {
+  title: string;
+  agent?: Card["agent"] | null;
+  request?: string;
+  column?: Column;
+};
 export type NewProject = { name: string; area?: string | null };
-export type CardEdits = Partial<Omit<NewCard, "column">>;
+export type CardEdits = Partial<Omit<NewCard, "column" | "parentId">>;
 
 export function isDueDate(s: unknown): s is string {
   if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;

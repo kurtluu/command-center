@@ -1,18 +1,27 @@
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isContextUrl, type CardActivity } from "./board-shared.ts";
 import { replaceFile } from "./replace-file.ts";
 
 type ActivityInput<T = CardActivity> = T extends CardActivity ? Omit<T, "id" | "at"> : never;
 
-const g = globalThis as typeof globalThis & { __ccSampleActivity?: Map<string, CardActivity[]>; __ccSampleContextUrls?: Map<string, string> };
+const g = globalThis as typeof globalThis & {
+  __ccSampleActivity?: Map<string, CardActivity[]>;
+  __ccSampleContextUrls?: Map<string, string>;
+  __ccSampleParentIds?: Map<string, string>;
+};
 const sampleActivity = (g.__ccSampleActivity ??= new Map());
 const sampleContextUrls = (g.__ccSampleContextUrls ??= new Map());
+const sampleParentIds = (g.__ccSampleParentIds ??= new Map());
+
+function activityDir() {
+  return process.env.COMMAND_CENTER_ACTIVITY_DIR || "fixtures/card-activity";
+}
 
 function activityFile(key: string) {
   const name = createHash("sha256").update(key).digest("hex");
-  return join(process.env.COMMAND_CENTER_ACTIVITY_DIR || "fixtures/card-activity", `${name}.jsonl`);
+  return join(activityDir(), `${name}.jsonl`);
 }
 
 const autoRunFile = (key: string) => `${activityFile(key)}.auto-run`;
@@ -59,6 +68,61 @@ export function writeContextUrl(key: string, sample: boolean, url: string | null
   else {
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     replaceFile(file, url);
+  }
+}
+
+const parentIdFile = (key: string) => `${activityFile(key)}.parent-id`;
+
+export function readParentId(key: string, sample: boolean): string | undefined {
+  if (sample) return sampleParentIds.get(key);
+  try {
+    const id = readFileSync(/* turbopackIgnore: true */ parentIdFile(key), "utf8").trim();
+    return id || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function writeParentId(key: string, sample: boolean, parentId: string | null): void {
+  if (sample) {
+    if (parentId === null) sampleParentIds.delete(key);
+    else sampleParentIds.set(key, parentId);
+    return;
+  }
+  const file = parentIdFile(key);
+  if (parentId === null) rmSync(file, { force: true });
+  else {
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    replaceFile(file, parentId);
+  }
+}
+
+const sameParentId = (a: string, b: string) =>
+  a.replaceAll("-", "").toLowerCase() === b.replaceAll("-", "").toLowerCase();
+
+export function clearParentIdReferences(parentId: string, sample: boolean): void {
+  if (sample) {
+    for (const [key, value] of sampleParentIds) {
+      if (sameParentId(value, parentId)) sampleParentIds.delete(key);
+    }
+    return;
+  }
+  const dir = activityDir();
+  let entries: string[];
+  try {
+    entries = readdirSync(/* turbopackIgnore: true */ dir);
+  } catch {
+    return;
+  }
+  for (const name of entries) {
+    if (!name.endsWith(".parent-id")) continue;
+    const file = join(/* turbopackIgnore: true */ dir, name);
+    try {
+      const stored = readFileSync(/* turbopackIgnore: true */ file, "utf8").trim();
+      if (stored && sameParentId(stored, parentId)) rmSync(file, { force: true });
+    } catch {
+      // Ignore unreadable or concurrently removed sidecars.
+    }
   }
 }
 

@@ -93,7 +93,7 @@ sampleBoard.move = async (id: string, column: Column) => touch(id, c => ({ ...c,
 sampleBoard.setContextUrl = (id: string, url: string | null) => writeContextUrl(id, true, url);
 sampleBoard.setApp = async (id: string, status: string) => touch(id, c => ({ ...c, status, column: appColumn(status, 0) ?? "waiting" }));
 sampleBoard.add = async (c: NewCard & { column: Column }) => {
-  const added = card({ source: c.agent ? "agent" : "task", ...cardTitle(c.title), column: c.column, area: c.area ?? null, projectId: c.projectId ?? null, agent: c.agent ?? undefined, request: c.request, priority: c.priority ?? undefined, due: c.due ?? undefined, start: c.start ?? undefined, end: (c.start && c.end) || undefined, sort: -Date.now() });
+  const added = card({ source: c.agent ? "agent" : "task", ...cardTitle(c.title), column: c.column, area: c.area ?? null, projectId: c.projectId ?? null, ...(c.parentId ? { parentId: c.parentId } : {}), agent: c.agent ?? undefined, request: c.request, priority: c.priority ?? undefined, due: c.due ?? undefined, start: c.start ?? undefined, end: (c.start && c.end) || undefined, sort: -Date.now() });
   state.cards.push(added);
   return added.id;
 };
@@ -127,7 +127,9 @@ sampleBoard.edit = async (id: string, { title, area, projectId, agent, request, 
 };
 sampleBoard.remove = async (id: string) => {
   if (!state.cards.some(c => c.id === id && c.source !== "app")) throw new Error("Not a board task");
-  state.cards = state.cards.filter(c => c.id !== id);
+  state.cards = state.cards
+    .filter(c => c.id !== id)
+    .map(c => (c.parentId === id ? { ...c, parentId: undefined } : c));
   images.delete(id);
 };
 sampleBoard.addProject = ({ name, area }: NewProject): Project => {

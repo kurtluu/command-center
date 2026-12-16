@@ -8,6 +8,7 @@ import BoardRunHistory from "./BoardRunHistory";
 import searchStyles from "./BoardSearch.module.css";
 import CardActivity from "./CardActivity";
 import CardImages, { ImagePicker, ImagePreview, pastedImages, uploadCardImage } from "./CardImages";
+import SplitCardDialog from "./SplitCardDialog";
 import { ago, useTheme, useUrlParam, ViewSwitch } from "./shell";
 
 // One Kanban for Notion tasks, applications and agent cards. Filters: an area, a project, Agents or Applications.
@@ -83,6 +84,7 @@ export default function BoardView() {
   const [resultCard, setResultCard] = useState<Card | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [editor, setEditor] = useState<"new" | Card | null>(null);
+  const [splitTarget, setSplitTarget] = useState<Card | null>(null);
   const [addingProject, setAddingProject] = useState(false);
   const [colorProject, setColorProject] = useState<Project | null>(null);
   const [draftProjectId, setDraftProjectId] = useState<string | null>(null);
@@ -98,7 +100,7 @@ export default function BoardView() {
   const boardReady = !!data;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || jumpOpen || pendingDelete || resultCard || colorProject || (editor && editor !== "new")) return;
+      if (e.defaultPrevented || e.isComposing || jumpOpen || pendingDelete || resultCard || colorProject || splitTarget || (editor && editor !== "new")) return;
       const editing = e.target instanceof HTMLElement &&
         (e.target.isContentEditable || e.target.closest("input, textarea, select"));
       if (boardReady && !editing && e.key === "/" && !e.altKey && !e.metaKey && !e.ctrlKey) {
@@ -115,7 +117,7 @@ export default function BoardView() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [boardReady, jumpOpen, pendingDelete, resultCard, addingProject, colorProject, editor]);
+  }, [boardReady, jumpOpen, pendingDelete, resultCard, addingProject, colorProject, splitTarget, editor]);
 
   useEffect(() => {
     if (!jumpTarget) return;
@@ -127,6 +129,17 @@ export default function BoardView() {
   }, [jumpTarget]);
 
   const projects = useMemo(() => new Map((data?.projects ?? []).map(p => [p.id, p])), [data]);
+  const cardsById = useMemo(() => new Map((data?.cards ?? []).map(c => [c.id, c])), [data]);
+  const subCardsByParent = useMemo(() => {
+    const map = new Map<string, Card[]>();
+    for (const c of data?.cards ?? []) {
+      if (!c.parentId) continue;
+      const list = map.get(c.parentId);
+      if (list) list.push(c);
+      else map.set(c.parentId, [c]);
+    }
+    return map;
+  }, [data]);
   const areaColor = useMemo(() => new Map((data?.areas ?? []).map(a => [a.name, a.color])), [data]);
   const colorOf = (c: Card) => (c.projectId && projects.get(c.projectId)?.color) || (c.area && areaColor.get(c.area)) || "var(--ink-3)";
 
@@ -166,6 +179,7 @@ export default function BoardView() {
     setPendingDelete(null);
     setOpen(null);
     if (editor && editor !== "new" && editor.id === id) closeEditor();
+    if (splitTarget?.id === id) setSplitTarget(null);
     const card = data.cards.find(c => c.id === id);
     if (!card) return;
     setData(board => board && { ...board, cards: board.cards.filter(c => c.id !== id) });
@@ -319,6 +333,17 @@ export default function BoardView() {
         }}
         onEdit={async (id, edits) => { await saveCardEdits(id, edits); void load(); }} />}
 
+      {splitTarget && <SplitCardDialog
+        card={splitTarget}
+        existingCount={(subCardsByParent.get(splitTarget.id) ?? []).length}
+        project={splitTarget.projectId ? projects.get(splitTarget.projectId) : undefined}
+        agentOptions={data.agentOptions}
+        onClose={() => setSplitTarget(null)}
+        onSplit={async input => {
+          await writeBoard("/api/board/split", input);
+          await load();
+        }} />}
+
       {pendingDelete && <DeleteConfirmation
         name={pendingDelete.kind === "card" ? pendingDelete.card.title : pendingDelete.project.name}
         linkedCount={pendingDelete.kind === "project" ? data.cards.filter(c => c.projectId === pendingDelete.project.id).length : 0}
@@ -343,10 +368,13 @@ export default function BoardView() {
               <div className="col-cards">
                 {cards.map(c => (
                   <CardView key={c.id} card={c} color={colorOf(c)} project={c.projectId ? projects.get(c.projectId) : undefined}
+                    parent={c.parentId ? cardsById.get(c.parentId) : undefined}
+                    subCards={subCardsByParent.get(c.id) ?? []}
                     open={open === c.id} highlight={open === c.id && jumpTarget?.id === c.id}
                     onToggle={() => { setJumpTarget(null); setOpen(o => (o === c.id ? null : c.id)); }}
                     onDragStart={() => setDragId(c.id)} onDragEnd={() => { setDragId(null); setOverCol(null); }}
                     onMove={col => move(c, col)} onAppStatus={s => setAppStatus(c, s)} onRun={followUp => run(c, followUp)} onEdit={() => setEditor(c)}
+                    onSplit={() => setSplitTarget(c)} onJump={jumpTo}
                     agentOptions={data.agentOptions} onAgent={async agent => { await saveCardEdits(c.id, { agent }); await load(); }}
                     onResult={() => setResultCard(c)}
                     onCancel={async () => {
@@ -354,7 +382,7 @@ export default function BoardView() {
                       finally { await load(); }
                     }}
                     onDelete={() => setPendingDelete({ kind: "card", card: c })} columns={data.columns} fetchedAt={data.fetchedAt}
-                    pasteEnabled={!editor && !addingProject && !colorProject && !jumpOpen && !pendingDelete && !resultCard} />
+                    pasteEnabled={!editor && !splitTarget && !addingProject && !colorProject && !jumpOpen && !pendingDelete && !resultCard} />
                 ))}
                 {cards.length === 0 && <div className="col-empty">{dragId ? "Drop here" : "Nothing here"}</div>}
               </div>
@@ -399,9 +427,9 @@ function AgentSelect({ agent, agentOptions, disabled, onChange, className }: {
   );
 }
 
-function CardView({ card: c, color, project, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onAgent, onDelete, onResult, onCancel, columns, fetchedAt, pasteEnabled, agentOptions }: {
-  card: Card; color: string; project?: Project; open: boolean; highlight: boolean; onToggle: () => void; onDragStart: () => void; onDragEnd: () => void;
-  onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: (followUp?: string) => Promise<void>; onEdit: () => void; onDelete: () => void; onResult: () => void; columns: Board["columns"]; fetchedAt: number; pasteEnabled: boolean;
+function CardView({ card: c, color, project, parent, subCards, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onSplit, onJump, onAgent, onDelete, onResult, onCancel, columns, fetchedAt, pasteEnabled, agentOptions }: {
+  card: Card; color: string; project?: Project; parent?: Card; subCards: Card[]; open: boolean; highlight: boolean; onToggle: () => void; onDragStart: () => void; onDragEnd: () => void;
+  onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: (followUp?: string) => Promise<void>; onEdit: () => void; onSplit: () => void; onJump: (card: Card) => void; onDelete: () => void; onResult: () => void; columns: Board["columns"]; fetchedAt: number; pasteEnabled: boolean;
   agentOptions: Board["agentOptions"]; onAgent: (agent: Card["agent"] | null) => Promise<void>;
   onCancel: () => Promise<void>;
 }) {
@@ -421,6 +449,7 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
   const due = dueTag(c);
   const when = scheduleLabel(c.start, c.end);
   const hasSavedResult = c.source === "agent" && !isLinusWebhookAgent(c.agent);
+  const doneSubs = subCards.filter(sub => sub.column === "done").length;
   const changeAgent = async (agent: NonNullable<Card["agent"]> | "") => {
     setPendingAgent(agent);
     setAgentError("");
@@ -440,12 +469,18 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
       onDragStart={e => { e.dataTransfer.setData("text/plain", c.id); e.dataTransfer.effectAllowed = "move"; onDragStart(); }} onDragEnd={onDragEnd}>
       <div className="kbar" style={{ background: color }} />
       <button className="kmain" onClick={onToggle} aria-expanded={open}>
+        {parent && <div className="kparent" title={`Sub card of ${parent.title}`}>↳ {parent.title}</div>}
         <div className="kt">{c.title}</div>
         {c.subtitle && <div className="ks">{c.subtitle}</div>}
         <div className="ktags">
           {project && <span className="ktag" style={{ color: project.color, borderColor: `color-mix(in srgb, ${project.color} 45%, transparent)` }}>{project.name}</span>}
           {!project && c.area && c.source !== "app" && <span className="ktag">{c.area}</span>}
           {c.agent && <span className="ktag agent">{running ? "⟳ " : "⚙ "}{c.agent}</span>}
+          {subCards.length > 0 && (
+            <span className={`ktag subcount ${doneSubs === subCards.length ? "done" : ""}`}>
+              ↳ {doneSubs > 0 ? `${doneSubs}/${subCards.length} done` : `${subCards.length} sub ${subCards.length === 1 ? "card" : "cards"}`}
+            </span>
+          )}
           {c.source === "app" && <span className="ktag app">{c.status}</span>}
           {c.priority && <span className={`ktag prio-${c.priority.toLowerCase()}`} title="Priority">{c.priority}</span>}
           {due && <span className={`ktag due ${due.state}`} title={`Due ${c.due}`}>{due.label}</span>}
@@ -453,6 +488,23 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
         </div>
         {c.meta && <div className="km">{c.meta}</div>}
       </button>
+      {subCards.length > 0 && (
+        <ul className="ksubcards" aria-label={`Sub cards of ${c.title}`}>
+          {subCards.map(sub => {
+            const subRunning = sub.status === "Running" || sub.canCancelRun;
+            const subDone = sub.column === "done";
+            return (
+              <li key={sub.id}>
+                <button className={`ksubcard ${subDone ? "done" : ""} ${subRunning ? "running" : ""}`} onClick={() => onJump(sub)}>
+                  <span className="ksubcard-dot" aria-hidden="true" />
+                  <span className="ksubcard-title">{sub.title}</span>
+                  {sub.agent && <span className="ktag agent">{subRunning ? "⟳ " : "⚙ "}{sub.agent}</span>}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
       {c.pullRequest &&
         <a className="kpr-link" href={c.pullRequest.url} target="_blank" rel="noreferrer">
           <span>PR #{c.pullRequest.number}{c.pullRequest.state ? ` · ${pullStateLabels[c.pullRequest.state]}` : ""}</span>
@@ -496,11 +548,21 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
       {cancelError && <p className="kcancel sub" role="alert">{cancelError}</p>}
       {open && (
         <div className="kdetail">
+          {parent && (
+            <button className="ghost kparent-jump" onClick={() => onJump(parent)}>
+              Parent: {parent.title} ↗
+            </button>
+          )}
           {c.request && <p className="kreq"><b>Request</b><br />{c.request}</p>}
           {c.notes && <p className="kreq">{c.notes}</p>}
           {!hasSavedResult && c.result && <p className="kreq"><b>Result</b><br />{c.result.length > 400 ? `${c.result.slice(0, 400)}…` : c.result}</p>}
           <div className="kactions">
             {c.source === "agent" && <button className="primary" disabled={busy} onClick={() => onRun()}>{running ? "Running…" : c.result ? "Run again" : "Run"}</button>}
+            {c.source !== "app" && !c.parentId && (
+              <button className="ghost" disabled={busy} aria-haspopup="dialog" onClick={onSplit}>
+                {subCards.length ? "Add sub cards" : "Split"}
+              </button>
+            )}
             {c.source !== "app" && (
               <div className="kicon-pair">
                 <button className="ghost kicon" disabled={busy} onClick={onEdit} aria-haspopup="dialog" aria-label="Edit card" title="Edit card">
