@@ -33,18 +33,22 @@ test("editing a sample task assigns, changes and removes its agent without movin
 
   await editCard(id, { agent: "Emmy" });
   assert.equal((await getAgentCard(id)).agent, "Linus");
+  assert.equal((await getAgentCard(id)).request, "Draft an outline");
   running.set(id, Date.now());
   try {
     await assert.rejects(editCard(id, { agent: null }), /run to finish/);
   } finally {
     running.delete(id);
   }
-  await editCard(id, { agent: null, request: "" });
+  await editCard(id, { agent: null });
   const unassigned = (await getBoard()).cards.find(c => c.id === id);
   assert.equal(unassigned.source, "task");
   assert.equal(unassigned.agent, undefined);
-  assert.equal(unassigned.request, undefined);
+  assert.equal(unassigned.request, "Draft an outline");
+  assert.equal(unassigned.column, "week");
   assert.equal(unassigned.fullTitle, "Edited title\nDetail");
+  await editCard(id, { request: "" });
+  assert.equal((await getBoard()).cards.find(c => c.id === id).request, undefined);
   await assert.rejects(editCard("app:s14", { title: "New" }), /task or agent card/);
   await assert.rejects(editCard(id, { title: " " }), /needs a title/);
 });

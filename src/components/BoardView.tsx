@@ -63,6 +63,10 @@ async function writeBoard<T = unknown>(url: string, body: unknown, method = "POS
   return json;
 }
 
+async function saveCardEdits(id: string, edits: CardEdits) {
+  await writeBoard("/api/board", { id, ...edits }, "PATCH");
+}
+
 export default function BoardView() {
   const { data, setData, error, setError, load } = useBoard();
   const [theme, toggleTheme] = useTheme();
@@ -90,7 +94,7 @@ export default function BoardView() {
   const boardReady = !!data;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || jumpOpen || pendingDelete || resultCard) return;
+      if (e.defaultPrevented || e.isComposing || jumpOpen || pendingDelete || resultCard || (editor && editor !== "new")) return;
       const editing = e.target instanceof HTMLElement &&
         (e.target.isContentEditable || e.target.closest("input, textarea, select"));
       if (boardReady && !editing && e.key === "/" && !e.altKey && !e.metaKey && !e.ctrlKey) {
@@ -107,7 +111,7 @@ export default function BoardView() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [boardReady, jumpOpen, pendingDelete, resultCard, addingProject]);
+  }, [boardReady, jumpOpen, pendingDelete, resultCard, addingProject, editor]);
 
   useEffect(() => {
     if (!jumpTarget) return;
@@ -292,7 +296,7 @@ export default function BoardView() {
           void load();
           return id;
         }}
-        onEdit={async (id, edits) => { await writeBoard("/api/board", { id, ...edits }, "PATCH"); closeEditor(); load(); }} />}
+        onEdit={async (id, edits) => { await saveCardEdits(id, edits); void load(); }} />}
 
       {pendingDelete && <DeleteConfirmation
         name={pendingDelete.kind === "card" ? pendingDelete.card.title : pendingDelete.project.name}
@@ -321,6 +325,7 @@ export default function BoardView() {
                     onToggle={() => { setJumpTarget(null); setOpen(o => (o === c.id ? null : c.id)); }}
                     onDragStart={() => setDragId(c.id)} onDragEnd={() => { setDragId(null); setOverCol(null); }}
                     onMove={col => move(c, col)} onAppStatus={s => setAppStatus(c, s)} onRun={() => run(c)} onEdit={() => setEditor(c)}
+                    onAgent={async agent => { await saveCardEdits(c.id, { agent }); await load(); }}
                     onResult={() => setResultCard(c)}
                     onDelete={() => setPendingDelete({ kind: "card", card: c })} columns={data.columns} fetchedAt={data.fetchedAt}
                     pasteEnabled={!editor && !addingProject && !jumpOpen && !pendingDelete && !resultCard} />
@@ -353,15 +358,41 @@ function TrashIcon() {
   );
 }
 
-function CardView({ card: c, color, project, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onDelete, onResult, columns, fetchedAt, pasteEnabled }: {
+function AgentSelect({ agent, disabled, onChange, className }: {
+  agent: NonNullable<Card["agent"]> | ""; disabled?: boolean;
+  onChange: (agent: NonNullable<Card["agent"]> | "") => void; className?: string;
+}) {
+  return (
+    <label className={className}>Agent{" "}
+      <select value={agent} disabled={disabled} onChange={e => onChange(AGENTS.find(x => x === e.target.value) ?? "")}>
+        <option value="">None (it&apos;s mine)</option>
+        {agent && !AGENTS.includes(agent) && <option>{agent}</option>}
+        {AGENTS.map(x => <option key={x}>{x}</option>)}
+      </select>
+    </label>
+  );
+}
+
+function CardView({ card: c, color, project, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onAgent, onDelete, onResult, columns, fetchedAt, pasteEnabled }: {
   card: Card; color: string; project?: Project; open: boolean; highlight: boolean; onToggle: () => void; onDragStart: () => void; onDragEnd: () => void;
   onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: () => void; onEdit: () => void; onDelete: () => void; onResult: () => void; columns: Board["columns"]; fetchedAt: number; pasteEnabled: boolean;
+  onAgent: (agent: Card["agent"] | null) => Promise<void>;
 }) {
+  const [pendingAgent, setPendingAgent] = useState<NonNullable<Card["agent"]> | "" | null>(null);
+  const [agentError, setAgentError] = useState("");
   const draggable = c.source !== "app";
   const running = c.status === "Running";
+  const busy = running || pendingAgent !== null;
   const due = dueTag(c);
   const when = scheduleLabel(c.start, c.end);
   const hasSavedResult = c.source === "agent" && !isLinusWebhookAgent(c.agent);
+  const changeAgent = async (agent: NonNullable<Card["agent"]> | "") => {
+    setPendingAgent(agent);
+    setAgentError("");
+    try { await onAgent(agent || null); }
+    catch (e) { setAgentError((e as Error).message); }
+    finally { setPendingAgent(null); }
+  };
   return (
     <article id={`board-card-${c.id}`} className={`kcard ${open ? "open" : ""} ${running ? "running" : ""} ${highlight ? searchStyles.target : ""}`} draggable={draggable}
       onDragStart={e => { e.dataTransfer.setData("text/plain", c.id); e.dataTransfer.effectAllowed = "move"; onDragStart(); }} onDragEnd={onDragEnd}>
@@ -388,15 +419,15 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
           {c.notes && <p className="kreq">{c.notes}</p>}
           {!hasSavedResult && c.result && <p className="kreq"><b>Result</b><br />{c.result.length > 400 ? `${c.result.slice(0, 400)}…` : c.result}</p>}
           <div className="kactions">
-            {c.source === "agent" && <button className="primary" disabled={running} onClick={onRun}>{running ? "Running…" : c.result ? "Run again" : "Run"}</button>}
+            {c.source === "agent" && <button className="primary" disabled={busy} onClick={onRun}>{running ? "Running…" : c.result ? "Run again" : "Run"}</button>}
             {c.source !== "app" && (
               <div className="kicon-pair">
-                <button className="ghost kicon" disabled={running} onClick={onEdit} aria-label="Edit card" title="Edit card">
+                <button className="ghost kicon" disabled={busy} onClick={onEdit} aria-haspopup="dialog" aria-label="Edit card" title="Edit card">
                   <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="m14 6 4 4M4 20l1-5L16 4a2.83 2.83 0 0 1 4 4L9 19Z" />
                   </svg>
                 </button>
-                <button className="ghost danger kicon" disabled={running} onClick={onDelete} aria-label="Delete" title="Delete">
+                <button className="ghost danger kicon" disabled={busy} onClick={onDelete} aria-label="Delete" title="Delete">
                   <TrashIcon />
                 </button>
               </div>
@@ -415,8 +446,10 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
                 </select>
               </label>
             )}
+            {c.source !== "app" && <AgentSelect className="kselect" agent={pendingAgent ?? c.agent ?? ""} disabled={busy} onChange={changeAgent} />}
             {c.url && c.url !== "#" && <a className="ghost-link" href={c.url} target="_blank" rel="noreferrer">Open in Notion ↗</a>}
           </div>
+          {agentError && <p className="sub" role="alert" style={{ color: "var(--critical)" }}>{agentError}</p>}
           {c.source !== "app" && <CardImages id={c.id} pasteEnabled={pasteEnabled} />}
           <CardActivity id={c.id} fetchedAt={fetchedAt} />
         </div>
@@ -508,7 +541,14 @@ function CardForm({ card, projects, areas, area, projectId, draftProjectId, agen
   const [createdId, setCreatedId] = useState<string>();
   const [draftImages, setDraftImages] = useState<{ file: File; url: string }[]>([]);
   const previewUrls = useRef(new Set<string>());
+  const dialog = useRef<HTMLDialogElement>(null);
   const pickable = projects.filter(x => x.id === p || (x.active && (x.id === draftProjectId || !a || x.area === a)));
+
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
 
   useEffect(() => {
     const urls = previewUrls.current;
@@ -534,6 +574,11 @@ function CardForm({ card, projects, areas, area, projectId, draftProjectId, agen
     setDraftImages(current => current.filter(image => image.url !== url));
   };
 
+  const close = () => {
+    dialog.current?.close();
+    onClose();
+  };
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busy) return;
@@ -555,7 +600,7 @@ function CardForm({ card, projects, areas, area, projectId, draftProjectId, agen
         if (due !== (card.due ?? "")) edits.due = due || null;
         if (start !== (card.start ?? null) || end !== (card.end ?? null)) Object.assign(edits, { start, end });
         if (Object.keys(edits).length) await onEdit(card.id, edits);
-        else onClose();
+        close();
       } else {
         const id = createdId ?? await onCreate({ title, area: a || null, projectId: p || null, agent: agent || null, request: agent ? request : "", column, priority: priority || null, due: due || null, start, end });
         setCreatedId(id);
@@ -569,12 +614,12 @@ function CardForm({ card, projects, areas, area, projectId, draftProjectId, agen
           }
         }
         if (errors.length) throw new Error(`Card created, but some images could not be attached. ${errors.join("; ")}`);
-        onClose();
+        close();
       }
     }
     catch (x) { setErr((x as Error).message); setBusy(false); }
   };
-  return (
+  const form = (
     <form className="card newcard" onSubmit={submit} aria-label={card ? "Edit card" : "New card"} onPaste={event => {
       if (card || busy) return;
       const files = pastedImages(event);
@@ -582,15 +627,15 @@ function CardForm({ card, projects, areas, area, projectId, draftProjectId, agen
       event.preventDefault();
       addImages(files);
     }}>
-      {card && <strong>Edit card</strong>}
+      {card && <strong id="card-edit-title">Edit card</strong>}
       <fieldset className="nc-fields" disabled={!!createdId}>
       {card?.fullTitle
-        ? <textarea autoFocus className="nc-title" aria-label="Title" value={title} onChange={e => setTitle(e.target.value)} rows={2} />
-        : <input autoFocus className="nc-title" aria-label="Title" placeholder={agent ? "What should the agent do? (short title)" : card ? "Card title" : "New card"} value={title} onChange={e => setTitle(e.target.value)} />}
+        ? <textarea className="nc-title" aria-label="Title" value={title} onChange={e => setTitle(e.target.value)} rows={2} />
+        : <input autoFocus={!card} className="nc-title" aria-label="Title" placeholder={agent ? "What should the agent do? (short title)" : card ? "Card title" : "New card"} value={title} onChange={e => setTitle(e.target.value)} />}
       <div className="nc-row">
         <label>Area <select value={a} onChange={e => { setA(e.target.value); setP(""); }}><option value="">None</option>{a && !areas.includes(a) && <option>{a}</option>}{areas.map(x => <option key={x}>{x}</option>)}</select></label>
         <label>Project <select value={p} onChange={e => { setP(e.target.value); const pr = projects.find(x => x.id === e.target.value); if (pr?.area) setA(pr.area); }}><option value="">None</option>{p && !projects.some(x => x.id === p) && <option value={p}>Current project</option>}{pickable.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
-        <label>Agent <select value={agent} onChange={e => setAgent(AGENTS.find(x => x === e.target.value) ?? "")}><option value="">None (it&apos;s mine)</option>{agent && !AGENTS.includes(agent) && <option>{agent}</option>}{AGENTS.map(x => <option key={x}>{x}</option>)}</select></label>
+        <AgentSelect agent={agent} onChange={setAgent} />
         <label>Priority <select value={priority} onChange={e => setPriority(PRIORITIES.find(x => x === e.target.value) ?? "")}><option value="">None</option>{PRIORITIES.map(x => <option key={x}>{x}</option>)}</select></label>
         <label>Due <input type="date" value={due} onChange={e => setDue(e.target.value)} /></label>
         <label>Starts <input type="date" aria-label="Start date" value={startDate} onChange={e => setStartDate(e.target.value)} />
@@ -617,8 +662,14 @@ function CardForm({ card, projects, areas, area, projectId, draftProjectId, agen
         <button className="primary" disabled={busy || !title.trim() || (!!createdId && !draftImages.length)}>
           {card ? (busy ? "Saving…" : "Save changes") : createdId ? (busy ? "Attaching…" : "Attach remaining images") : (busy ? "Adding…" : "Add card")}
         </button>
-        <button type="button" className="ghost" disabled={busy} onClick={onClose}>{createdId ? "Done" : "Cancel"}</button>
+        <button type="button" className="ghost" disabled={busy} onClick={close}>{createdId ? "Done" : "Cancel"}</button>
       </div>
     </form>
   );
+  return card ? (
+    <dialog ref={dialog} className="card-edit-dialog" aria-labelledby="card-edit-title"
+      onCancel={e => { e.preventDefault(); if (!busy) close(); }}>
+      {form}
+    </dialog>
+  ) : form;
 }
