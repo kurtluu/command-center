@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { findBoardCards, type CardScope } from "@/lib/board-search";
-import { AGENTS, APP_STATUSES, compareWeekCards, imageFileError, isLinusWebhookAgent, localDate, PRIORITIES, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
+import { APP_STATUSES, compareWeekCards, imageFileError, isLinusWebhookAgent, localDate, PRIORITIES, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
 import AgentResultDialog from "./AgentResultDialog";
 import BoardJump from "./BoardJump";
 import searchStyles from "./BoardSearch.module.css";
@@ -290,7 +290,7 @@ export default function BoardView() {
 
       {editor && <CardForm key={editor === "new" ? "new" : editor.id} card={editor === "new" ? undefined : editor}
         projects={data.projects} areas={data.areas.map(a => a.name)} area={filterArea} projectId={filterProject} draftProjectId={draftProjectId}
-        agentDefault={filter.kind === "agents"} onClose={closeEditor}
+        agentOptions={data.agentOptions} agentDefault={filter.kind === "agents"} onClose={closeEditor}
         onCreate={async c => {
           const { id } = await writeBoard<{ ok: true; id: string }>("/api/board", c);
           void load();
@@ -325,7 +325,7 @@ export default function BoardView() {
                     onToggle={() => { setJumpTarget(null); setOpen(o => (o === c.id ? null : c.id)); }}
                     onDragStart={() => setDragId(c.id)} onDragEnd={() => { setDragId(null); setOverCol(null); }}
                     onMove={col => move(c, col)} onAppStatus={s => setAppStatus(c, s)} onRun={() => run(c)} onEdit={() => setEditor(c)}
-                    onAgent={async agent => { await saveCardEdits(c.id, { agent }); await load(); }}
+                    agentOptions={data.agentOptions} onAgent={async agent => { await saveCardEdits(c.id, { agent }); await load(); }}
                     onResult={() => setResultCard(c)}
                     onDelete={() => setPendingDelete({ kind: "card", card: c })} columns={data.columns} fetchedAt={data.fetchedAt}
                     pasteEnabled={!editor && !addingProject && !jumpOpen && !pendingDelete && !resultCard} />
@@ -358,25 +358,25 @@ function TrashIcon() {
   );
 }
 
-function AgentSelect({ agent, disabled, onChange, className }: {
-  agent: NonNullable<Card["agent"]> | ""; disabled?: boolean;
+function AgentSelect({ agent, agentOptions, disabled, onChange, className }: {
+  agent: NonNullable<Card["agent"]> | ""; agentOptions: Board["agentOptions"]; disabled?: boolean;
   onChange: (agent: NonNullable<Card["agent"]> | "") => void; className?: string;
 }) {
   return (
     <label className={className}>Agent{" "}
-      <select value={agent} disabled={disabled} onChange={e => onChange(AGENTS.find(x => x === e.target.value) ?? "")}>
+      <select value={agent} disabled={disabled} onChange={e => onChange(agentOptions.find(x => x.value === e.target.value)?.value ?? "")}>
         <option value="">None (it&apos;s mine)</option>
-        {agent && !AGENTS.includes(agent) && <option>{agent}</option>}
-        {AGENTS.map(x => <option key={x}>{x}</option>)}
+        {agent && !agentOptions.some(x => x.value === agent) && <option>{agent}</option>}
+        {agentOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
       </select>
     </label>
   );
 }
 
-function CardView({ card: c, color, project, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onAgent, onDelete, onResult, columns, fetchedAt, pasteEnabled }: {
+function CardView({ card: c, color, project, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onAgent, onDelete, onResult, columns, fetchedAt, pasteEnabled, agentOptions }: {
   card: Card; color: string; project?: Project; open: boolean; highlight: boolean; onToggle: () => void; onDragStart: () => void; onDragEnd: () => void;
   onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: () => void; onEdit: () => void; onDelete: () => void; onResult: () => void; columns: Board["columns"]; fetchedAt: number; pasteEnabled: boolean;
-  onAgent: (agent: Card["agent"] | null) => Promise<void>;
+  agentOptions: Board["agentOptions"]; onAgent: (agent: Card["agent"] | null) => Promise<void>;
 }) {
   const [pendingAgent, setPendingAgent] = useState<NonNullable<Card["agent"]> | "" | null>(null);
   const [agentError, setAgentError] = useState("");
@@ -446,7 +446,7 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
                 </select>
               </label>
             )}
-            {c.source !== "app" && <AgentSelect className="kselect" agent={pendingAgent ?? c.agent ?? ""} disabled={busy} onChange={changeAgent} />}
+            {c.source !== "app" && <AgentSelect className="kselect" agent={pendingAgent ?? c.agent ?? ""} agentOptions={agentOptions} disabled={busy} onChange={changeAgent} />}
             {c.url && c.url !== "#" && <a className="ghost-link" href={c.url} target="_blank" rel="noreferrer">Open in Notion ↗</a>}
           </div>
           {agentError && <p className="sub" role="alert" style={{ color: "var(--critical)" }}>{agentError}</p>}
@@ -516,9 +516,9 @@ function DeleteConfirmation({ name, linkedCount, onCancel, onConfirm }: { name: 
   );
 }
 
-function CardForm({ card, projects, areas, area, projectId, draftProjectId, agentDefault, onClose, onCreate, onEdit }: {
+function CardForm({ card, projects, areas, area, projectId, draftProjectId, agentOptions, agentDefault, onClose, onCreate, onEdit }: {
   card?: Card; projects: Project[]; areas: string[]; area: string | null; projectId: string | null; draftProjectId: string | null; agentDefault: boolean;
-  onClose: () => void; onCreate: (c: NewCard) => Promise<string>; onEdit: (id: string, edits: CardEdits) => Promise<void>;
+  agentOptions: Board["agentOptions"]; onClose: () => void; onCreate: (c: NewCard) => Promise<string>; onEdit: (id: string, edits: CardEdits) => Promise<void>;
 }) {
   const originalTitle = card?.fullTitle ?? card?.title ?? "";
   const [title, setTitle] = useState(originalTitle);
@@ -635,7 +635,7 @@ function CardForm({ card, projects, areas, area, projectId, draftProjectId, agen
       <div className="nc-row">
         <label>Area <select value={a} onChange={e => { setA(e.target.value); setP(""); }}><option value="">None</option>{a && !areas.includes(a) && <option>{a}</option>}{areas.map(x => <option key={x}>{x}</option>)}</select></label>
         <label>Project <select value={p} onChange={e => { setP(e.target.value); const pr = projects.find(x => x.id === e.target.value); if (pr?.area) setA(pr.area); }}><option value="">None</option>{p && !projects.some(x => x.id === p) && <option value={p}>Current project</option>}{pickable.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
-        <AgentSelect agent={agent} onChange={setAgent} />
+        <AgentSelect agent={agent} agentOptions={agentOptions} onChange={setAgent} />
         <label>Priority <select value={priority} onChange={e => setPriority(PRIORITIES.find(x => x === e.target.value) ?? "")}><option value="">None</option>{PRIORITIES.map(x => <option key={x}>{x}</option>)}</select></label>
         <label>Due <input type="date" value={due} onChange={e => setDue(e.target.value)} /></label>
         <label>Starts <input type="date" aria-label="Start date" value={startDate} onChange={e => setStartDate(e.target.value)} />

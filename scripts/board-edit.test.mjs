@@ -97,3 +97,28 @@ test("the board offers Linus and new Notion cards use that name", async t => {
   assert.equal(await createCard({ title: "New Linus card", agent: "Linus" }), "new-linus-card");
   assert.deepEqual(writes, [{ select: { name: "Linus" } }]);
 });
+
+test("legacy Hermes cards read as Aifred and new assignments write Aifred", async t => {
+  useBoardConfig(t, "stub-notion-token");
+  const page = {
+    id: "legacy-hermes-card",
+    parent: { data_source_id: "YOUR_TASKS_DATA_SOURCE_ID" },
+    properties: { Agent: { select: { name: "Hermes" } } },
+  };
+  const writes = [];
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    if (init.method === "PATCH" || url.endsWith("/v1/pages")) {
+      writes.push(JSON.parse(init.body).properties.Agent);
+    }
+    if (url.endsWith("/query")) {
+      return Response.json({ results: url.includes("YOUR_TASKS_DATA_SOURCE_ID") ? [page] : [] });
+    }
+    return Response.json(page);
+  });
+  assert.equal((await getAgentCard(page.id)).agent, "Aifred");
+  assert.ok(AGENTS.includes("Aifred"));
+  assert.ok(!AGENTS.includes("Hermes"));
+  await createCard({ title: "New Aifred card", agent: "Aifred" });
+  await editCard(page.id, { agent: "Hermes" });
+  assert.deepEqual(writes, [{ select: { name: "Aifred" } }, { select: { name: "Aifred" } }]);
+});

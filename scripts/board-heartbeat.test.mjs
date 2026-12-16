@@ -120,7 +120,7 @@ test("authenticated aifred heartbeat lists and claims only unrun This week Auto 
   const { cards: candidates, agents } = await listed.json();
   assert.deepEqual(candidates.map(({ id }) => id), [ready.id, stale.id]);
   assert.equal(candidates[0].request, "Prepare a draft.");
-  assert.ok(agents.includes("Hermes"));
+  assert.ok(agents.includes("Aifred"));
   assert.ok(agents.includes("Linus"));
   assert.deepEqual(writes, [], "listing candidates does not change the board");
 

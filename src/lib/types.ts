@@ -1,3 +1,5 @@
+import type { AgentModels } from "./board-shared.ts";
+
 export type CalEvent = {
   id: string;
   title: string;
@@ -50,6 +52,7 @@ export type BoardConfig = {
   notion: { tasks: string; projects: string }; // data source ids
   apps?: { tab: string; closedDays?: number }; // Apps tab of config.sheet; closed apps stay in Done this many days
   doneDays?: number; // finished tasks stay in Done this many days (default 7)
+  agentModels?: AgentModels;
   agents?: {
     vaultDir: string; // where CLI agents (Claude Code, Antigravity) run (the vault)
     resultsDir: string; // Markdown results, one file per run

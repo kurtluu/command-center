@@ -1,7 +1,18 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { createCard, createProject, deleteProject, getBoard } from "../src/lib/board.ts";
+import { boardAgentOptions } from "../src/lib/board-shared.ts";
 import { loadConfig } from "../src/lib/config.ts";
+
+test("agent picker labels show configured models without changing agent values", () => {
+  assert.deepEqual(boardAgentOptions({ "Claude Code": " Example CLI model ", Aifred: "Example API model", Linus: " " }), [
+    { value: "Auto", label: "Auto" },
+    { value: "Claude Code", label: "Claude Code · Example CLI model" },
+    { value: "Antigravity", label: "Antigravity · Model not set" },
+    { value: "Aifred", label: "Aifred · Example API model" },
+    { value: "Linus", label: "Linus · Model not set" },
+  ]);
+});
 
 function setNotionToken(t: TestContext, token?: string) {
   const prev = process.env.NOTION_TOKEN;
