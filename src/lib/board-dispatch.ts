@@ -1,7 +1,8 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { assertAgentConfigured, startRun } from "./agents.ts";
-import { editCard } from "./board.ts";
+import { editCard, findNotionTaskIdByTitle, moveCard } from "./board.ts";
 import { resolveRoutableAgent, type RoutableAgentName } from "./board-shared.ts";
+import { hasNotion } from "./notion.ts";
 
 export const BOARD_API_SECRET_HEADER = "x-board-api-secret";
 
@@ -38,6 +39,39 @@ export async function dispatchCard(input: { id: string; agent: RoutableAgentName
   return { ok: true, id: cardId, agent: input.agent, started: shouldRun };
 }
 
+function completionTime(input: unknown): string {
+  const invalid = "completed_at must be an ISO timestamp with a time zone";
+  if (typeof input !== "string") throw new Error(invalid);
+  const date = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(input)?.[1];
+  if (!date) throw new Error(invalid);
+  const day = new Date(`${date}T00:00:00Z`);
+  const ms = Date.parse(input);
+  if (!Number.isFinite(ms) || !Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== date) throw new Error(invalid);
+  if (ms > Date.now()) throw new Error("completed_at cannot be in the future");
+  return new Date(ms).toISOString();
+}
+
+async function completeCard(body: Record<string, unknown>, rawId: unknown) {
+  if (body.status !== "done") throw new Error("status must be done");
+  if (body.agent !== undefined || body.run !== undefined) throw new Error("Completion cannot be combined with agent or run");
+  const at = completionTime(body.completed_at);
+  if (!hasNotion()) throw new Error("Notion is not configured");
+
+  let id: string;
+  if (rawId !== undefined) {
+    if (body.title !== undefined) throw new Error("Provide either a card id or an exact title, not both");
+    if (typeof rawId !== "string" || !rawId.trim() || rawId.trim().startsWith("app:")) {
+      throw new Error("Provide a Notion card id");
+    }
+    id = rawId.trim();
+  } else {
+    if (typeof body.title !== "string" || !body.title.trim()) throw new Error("Provide a card id or an exact title");
+    id = await findNotionTaskIdByTitle(body.title);
+  }
+  await moveCard(id, "done", undefined, at);
+  return { ok: true, id, status: "done", completed_at: at };
+}
+
 export async function handleBoardDispatch(request: Request): Promise<Response> {
   const expected = process.env.BOARD_API_SECRET?.trim();
   if (!expected) {
@@ -64,6 +98,13 @@ export async function handleBoardDispatch(request: Request): Promise<Response> {
 
   const body = raw as Record<string, unknown>;
   const rawId = body.id ?? body.card_id;
+  if (body.status !== undefined || body.completed_at !== undefined) {
+    try {
+      return Response.json(await completeCard(body, body.id !== undefined ? body.id : body.card_id));
+    } catch (err) {
+      return Response.json({ error: (err as Error).message }, { status: 400 });
+    }
+  }
   if (typeof rawId !== "string" || !rawId.trim()) {
     return Response.json({ error: "Provide a card id" }, { status: 400 });
   }

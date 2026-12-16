@@ -50,8 +50,11 @@ export function readActivity(key: string, sample: boolean): CardActivity[] {
 }
 
 export function recordActivity(key: string, sample: boolean, ...changes: ActivityInput[]) {
+  writeActivity(key, sample, changes);
+}
+
+function writeActivity(key: string, sample: boolean, changes: ActivityInput[], at = new Date().toISOString()) {
   if (!changes.length) return;
-  const at = new Date().toISOString();
   const entries = changes.map(change => ({ ...change, at, id: randomUUID() }));
   if (sample) {
     sampleActivity.set(key, [...(sampleActivity.get(key) ?? []), ...entries]);
@@ -62,11 +65,11 @@ export function recordActivity(key: string, sample: boolean, ...changes: Activit
   appendFileSync(file, entries.map(entry => JSON.stringify(entry) + "\n").join(""), { mode: 0o600 });
 }
 
-export function recordTransition(key: string, sample: boolean, from: string, to: string, result?: { text: string; file?: string }) {
+export function recordTransition(key: string, sample: boolean, from: string, to: string, result?: { text: string; file?: string }, at?: string) {
   const changes: ActivityInput[] = [];
   if (from !== to) changes.push({ kind: "status", from, to });
   if (result?.text) changes.push({ kind: "result", ...result });
-  recordActivity(key, sample, ...changes);
+  writeActivity(key, sample, changes, at);
 }
 
 export function deleteActivityComment(key: string, sample: boolean, entryId: string): CardActivity[] {
