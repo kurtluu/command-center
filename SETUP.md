@@ -110,9 +110,27 @@ The Board reads and writes Notion's `To-Do's Kanban` and `Projects`. Without a t
    (and Include time for times). Cards show it as `12/16 9 AM – 11:30 AM` or `12/16 – 12/18`.
 
 Applications come from the `Apps` tab and need a Google token with the Sheets scope (see § 1); until then the
-board says so and shows tasks only. Agent cards run Claude Code (`~/.local/bin/claude`, in your notes folder: `board.agents.vaultDir`)
-or Aifred (the Hermes API on 127.0.0.1:8642, key read from `~/.hermes/.env`). Results are saved in
+board says so and shows tasks only. For non-repository agent cards, Claude Code and Antigravity run in your notes
+folder (`board.agents.vaultDir`), and Aifred uses the Hermes API on 127.0.0.1:8642 (key read from `~/.hermes/.env`).
+Click-to-run Claude Code skills still run in the notes folder. Results are saved in
 `~/.local/share/command-center/runs/`. Paths are in `config/command-center.json` under `board`.
+
+**Command Center repository cards:** Add `Workspace: command-center` on its own line in the card request, or
+list your Command Center Notion project page ID in `board.agents.repoProjectIds` to use a worktree for all its cards.
+The board fetches `origin/main` and gives each local run a new `board/…` branch and worktree in
+`~/command-center-worktrees` (override with `board.agents.worktreesDir`, outside the deployment checkout).
+The agent runs and pushes its own branch from there; it must not use the live checkout. Git's `origin` must
+be writable by the agent's account without an interactive credential prompt. For Aifred repository
+runs, install a Hermes CLI that supports `chat --query-file -` and use a local terminal backend with no fixed
+terminal working directory in the CLI's Hermes configuration. The launcher defaults to `hermes` on the
+mini's PATH; override the command with `board.agents.hermes.cli.command` and optional CLI arguments with
+`board.agents.hermes.cli.args`. For SSH CLI configurations, repository worktrees require SSH to the same mini.
+
+At the end of a successful run, the board removes the worktree only if it is clean (including ignored files)
+and either has no commits beyond its starting point or its tip is on the matching remote branch. It keeps the
+branch and leaves failed, cancelled, interrupted, dirty, and unpushed worktrees for recovery. The run result
+lists the worktree path if it was kept. A rerun gets a fresh branch; recover retained work before removing its
+worktree manually.
 
 The board displays and writes **Aifred** for the Hermes runner; existing Notion cards assigned to
 **Hermes** still run through the same `board.agents.hermes` configuration.
@@ -287,4 +305,3 @@ the **Messages app on the mini**, so that Mac must be signed in to iMessage. Ide
 
 Alerts run only in the production server (`next start`). `next dev` leaves them off unless `ALERTS=on`, and
 `ALERTS=off` turns them off in production too.
-

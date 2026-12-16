@@ -54,14 +54,16 @@ export type BoardConfig = {
   doneDays?: number; // finished tasks stay in Done this many days (default 7)
   agentModels?: AgentModels;
   agents?: {
-    vaultDir: string; // where CLI agents (Claude Code, Antigravity) run (the vault)
+    vaultDir: string; // where non-repository CLI agents and skills run
     resultsDir: string; // Markdown results, one file per run
+    worktreesDir?: string; // default ~/command-center-worktrees
+    repoProjectIds?: string[]; // Notion projects whose cards always use a Command Center worktree
     // ssh: start CLI agents through "ssh <host>" instead of directly. On macOS a background service can't open
     // ~/Documents (privacy protection) and the run hangs; over SSH it gets sshd's disk access. Needs Remote Login
     // and a key in authorized_keys (see SETUP.md).
     claude?: CliAgentConfig;
     antigravity?: CliAgentConfig;
-    hermes?: { url: string; envFile: string; keyVar?: string; model?: string; timeoutMin?: number };
+    hermes?: { url: string; envFile: string; keyVar?: string; model?: string; timeoutMin?: number; cli?: CliAgentConfig };
   };
 };
 
