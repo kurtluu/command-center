@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -53,6 +53,16 @@ test("context URL storage supports create, replace and clear without mixing samp
   writeContextUrl("test-card", true, null);
   assert.equal(readContextUrl("test-card", false), undefined);
   assert.equal(readContextUrl("test-card", true), undefined);
+});
+
+test("an unreadable context sidecar is treated as absent", t => {
+  const dir = workDir(t);
+  setEnv(t, { COMMAND_CENTER_ACTIVITY_DIR: dir });
+  writeContextUrl("test-card", false, sessionUrl);
+  const sidecar = join(dir, readdirSync(dir)[0]);
+  rmSync(sidecar);
+  mkdirSync(sidecar);
+  assert.equal(readContextUrl("test-card", false), undefined);
 });
 
 test("authenticated dispatch accepts a conversation URL with an agent or on its own", async t => {

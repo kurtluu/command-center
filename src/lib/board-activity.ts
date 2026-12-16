@@ -23,9 +23,8 @@ export function readContextUrl(key: string, sample: boolean): string | undefined
   try {
     const url = readFileSync(/* turbopackIgnore: true */ contextUrlFile(key), "utf8").trim();
     return isContextUrl(url) ? url : undefined;
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw e;
+  } catch {
+    return undefined;
   }
 }
 
