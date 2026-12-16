@@ -364,19 +364,20 @@ const fakeRun = (card: Card, onCancel?: Cancellation) =>
     });
   });
 
-/** Quotes a value for a POSIX shell command line (used only for the remote command in SSH mode). */
-const sh = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
+/** Quote for both the SSH login shell (including Fish) and the invoked POSIX shell. */
+const sh = (v: string) => `'${v.replace(/['\\]/g, char => `'\\${char}'`)}'`;
 
 function spawnCli(c: CliAgentConfig, args: string[], cwd: string, detached: boolean, env: Record<string, string> = {}, guardVault = false) {
   const path = `${join(homedir(), ".local/bin")}:/opt/homebrew/bin:${process.env.PATH ?? ""}`;
   const guard = guardVault
     ? `if live=$(cd ${sh(process.cwd())} 2>/dev/null && pwd -P); then case "$(pwd -P)" in "$live"|"$live"/*) echo 'board.agents.vaultDir cannot be inside the live Command Center checkout.' >&2; exit 1;; esac; fi; `
     : "";
+  const remote = () => `cd ${sh(cwd)} || exit; ${guard}PATH=${sh(path)} ${Object.entries(env).map(([key, value]) => `${key}=${sh(value)} `).join("")}exec ${[expand(c.command), ...args].map(sh).join(" ")}`;
   return c.ssh
     ? spawn("ssh", [
         "-i", expand(c.ssh.identity), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ServerAliveInterval=30",
         c.ssh.host,
-        `cd ${sh(cwd)} || exit; ${guard}PATH=${sh(path)} ${Object.entries(env).map(([key, value]) => `${key}=${sh(value)} `).join("")}exec ${[expand(c.command), ...args].map(sh).join(" ")}`,
+        `/bin/sh -c ${sh(remote())}`,
       ], { detached, stdio: ["pipe", "pipe", "pipe"] })
     : spawn(expand(c.command), args, { detached, cwd, env: { ...process.env, PATH: path, ...env }, stdio: ["pipe", "pipe", "pipe"] });
 }

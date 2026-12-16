@@ -167,13 +167,18 @@ printf '%s\\n' "stub result"
     assert.equal(readFileSync(join(cwd, "tracked"), "utf8"), "agent changes\n");
   }
   const bin = join(dir, "bin");
+  const vault = "Kurt's \\notes";
   mkdirSync(bin);
-  mkdirSync(join(dir, "notes"));
+  mkdirSync(join(dir, vault));
   writeFileSync(join(bin, "ssh"), `#!/bin/sh
 for last do :; done
+case "$last" in
+  "/bin/sh -c "*) ;;
+  *) echo "Expected explicit POSIX shell for the remote script" >&2; exit 2 ;;
+esac
 cd "$SSH_HOME" && exec /bin/sh -c "$last"
 `, { mode: 0o700 });
-  config.board.agents.vaultDir = "notes";
+  config.board.agents.vaultDir = vault;
   config.board.agents.claude.ssh = { host: "localhost", identity: "unused" };
   writeFileSync(env.COMMAND_CENTER_CONFIG, JSON.stringify(config));
   page.properties.Agent.select.name = "Claude Code";
@@ -181,7 +186,7 @@ cd "$SSH_HOME" && exec /bin/sh -c "$last"
   await startRun(page.id);
   for (let i = 0; i < 200 && isRunning(page.id); i++) await setTimeout(10);
   assert.equal(page.properties.Status.status.name, "Needs review");
-  assert.equal(readFileSync(capture, "utf8").split("\n")[0], join(dir, "notes"));
+  assert.equal(readFileSync(capture, "utf8").split("\n")[0], join(dir, vault));
   config.board.agents.vaultDir = "live";
   writeFileSync(env.COMMAND_CENTER_CONFIG, JSON.stringify(config));
   await startRun(page.id);
