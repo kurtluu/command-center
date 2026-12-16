@@ -1,13 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { CardActivity } from "./board-shared.ts";
+import { isContextUrl, type CardActivity } from "./board-shared.ts";
 import { replaceFile } from "./replace-file.ts";
 
 type ActivityInput<T = CardActivity> = T extends CardActivity ? Omit<T, "id" | "at"> : never;
 
-const g = globalThis as typeof globalThis & { __ccSampleActivity?: Map<string, CardActivity[]> };
+const g = globalThis as typeof globalThis & { __ccSampleActivity?: Map<string, CardActivity[]>; __ccSampleContextUrls?: Map<string, string> };
 const sampleActivity = (g.__ccSampleActivity ??= new Map());
+const sampleContextUrls = (g.__ccSampleContextUrls ??= new Map());
 
 function activityFile(key: string) {
   const name = createHash("sha256").update(key).digest("hex");
@@ -15,6 +16,31 @@ function activityFile(key: string) {
 }
 
 const autoRunFile = (key: string) => `${activityFile(key)}.auto-run`;
+const contextUrlFile = (key: string) => `${activityFile(key)}.context-url`;
+
+export function readContextUrl(key: string, sample: boolean): string | undefined {
+  if (sample) return sampleContextUrls.get(key);
+  try {
+    const url = readFileSync(/* turbopackIgnore: true */ contextUrlFile(key), "utf8").trim();
+    return isContextUrl(url) ? url : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function writeContextUrl(key: string, sample: boolean, url: string | null): void {
+  if (sample) {
+    if (url === null) sampleContextUrls.delete(key);
+    else sampleContextUrls.set(key, url);
+    return;
+  }
+  const file = contextUrlFile(key);
+  if (url === null) rmSync(file, { force: true });
+  else {
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    replaceFile(file, url);
+  }
+}
 
 export function hasAutoRunClaim(key: string) {
   return existsSync(autoRunFile(key));

@@ -70,6 +70,10 @@ export function imageFileError(size: number, type: string): string | null {
   return null;
 }
 
+export function isContextUrl(s: unknown): s is string {
+  return typeof s === "string" && /^https?:\/\//i.test(s.trim()) && URL.canParse(s);
+}
+
 export type Card = {
   id: string; // Notion page id, or "app:<stable id>"
   source: "task" | "agent" | "app";
@@ -83,6 +87,7 @@ export type Card = {
   meta?: string;
   notes?: string;
   url?: string; // open in Notion
+  contextUrl?: string;
   agent?: AgentName;
   canCancelRun?: boolean;
   request?: string;

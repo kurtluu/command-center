@@ -308,6 +308,12 @@ button.ghost.danger:hover:not(:disabled) { color: var(--ink); background: color-
 .kselect select, .newcard select, .newcard input[type="date"], .newcard input[type="time"] { font: inherit; font-size: 12px; color: var(--ink); background: var(--card-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 4px; }
 a.ghost-link { font-size: 12px; color: var(--ink-2); text-decoration: none; }
 a.ghost-link:hover { color: var(--ink); }
+a.ghost-link.context-link, button.ghost.context-link {
+  display: inline-block; color: var(--ink); background: var(--glass-2); border: 1px solid var(--border);
+  border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 12px; font-weight: 600; line-height: 1.4;
+}
+.kactions .context-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.context-link:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .newcard { margin-bottom: 14px; display: flex; flex-direction: column; gap: 10px; }
 .card-edit-dialog { width: min(740px, calc(100% - 32px)); max-height: calc(100dvh - 36px); padding: 0; background: var(--card); color: var(--ink); border: 1px solid var(--border); border-radius: 16px; }
 .card-edit-dialog::backdrop { background: rgba(0,0,0,.55); }
