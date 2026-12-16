@@ -72,14 +72,30 @@ export function recordTransition(key: string, sample: boolean, from: string, to:
   writeActivity(key, sample, changes, at);
 }
 
+export function correctTransitionTime(key: string, status: string, at: string) {
+  const entries = readActivity(key, false);
+  const last = entries.findIndex(entry => entry.kind === "status");
+  const entry = entries[last];
+  if (entry?.kind !== "status" || entry.to !== status) {
+    recordTransition(key, false, "Unknown", status, undefined, at);
+  } else if (entry.at !== at) {
+    entries[last] = { ...entry, at };
+    replaceActivity(key, false, entries);
+  }
+}
+
+function replaceActivity(key: string, sample: boolean, entries: CardActivity[]) {
+  const chronological = entries.slice().reverse();
+  if (sample) sampleActivity.set(key, chronological);
+  else replaceFile(activityFile(key), chronological.map(entry => JSON.stringify(entry) + "\n").join(""));
+}
+
 export function deleteActivityComment(key: string, sample: boolean, entryId: string): CardActivity[] {
   const entries = readActivity(key, sample);
   const comment = entries.find(entry => entry.id === entryId && entry.kind === "comment");
   if (!comment) throw new Error("No comment found on this card");
 
   const remaining = entries.filter(entry => entry !== comment);
-  const chronological = remaining.slice().reverse();
-  if (sample) sampleActivity.set(key, chronological);
-  else replaceFile(activityFile(key), chronological.map(entry => JSON.stringify(entry) + "\n").join(""));
+  replaceActivity(key, sample, remaining);
   return remaining;
 }

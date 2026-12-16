@@ -9,7 +9,7 @@ import { setTimeout } from "node:timers/promises";
 import { configuredRoutableAgents, isRunning, startRun } from "../src/lib/agents.ts";
 import { handleBoardDispatch } from "../src/lib/board-dispatch.ts";
 import { AGENTS, resolveRoutableAgent, ROUTABLE_AGENTS } from "../src/lib/board-shared.ts";
-import { createCard, getAgentCard, getBoard, getCardActivity } from "../src/lib/board.ts";
+import { addCardComment, createCard, getAgentCard, getBoard, getCardActivity } from "../src/lib/board.ts";
 import { AUTO_DISPATCH_CONFIRMATION, emmyPrMarker } from "../src/lib/emmy-pr.ts";
 import { running } from "../src/lib/run-state.ts";
 
@@ -306,7 +306,9 @@ test("POST /api/board/dispatch completes an existing Notion task by id or exact 
     parent: { data_source_id: "YOUR_TASKS_DATA_SOURCE_ID" },
   });
   const pages = [page("first", "Shipped card"), page("second", "Another card"),
-    page("third", "Duplicate"), page("fourth", "Duplicate")];
+    page("third", "Duplicate"), page("fourth", "Duplicate"), page("fifth", "Already shipped")];
+  pages[4].properties.Status.status.name = "Done";
+  pages[4].properties.Completed = { date: { start: "2025-02-11" } };
   const calls = [];
   const writes = [];
   t.mock.method(globalThis, "fetch", (url, init) => {
@@ -356,7 +358,6 @@ test("POST /api/board/dispatch completes an existing Notion task by id or exact 
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { ok: true, id, status: "done", completed_at });
     assert.equal((await send(body)).status, 200);
-    assert.equal((await send({ ...body, completed_at: "2025-02-11T03:00:00Z" })).status, 400);
     const entries = await getCardActivity(id);
     assert.equal(entries.length, 1);
     const { kind, from, to, at } = entries[0];
@@ -366,4 +367,22 @@ test("POST /api/board/dispatch completes an existing Notion task by id or exact 
   assert.deepEqual(writes, ["first", "second"].map(id => ({
     id, properties: { Status: { status: { name: "Done" } }, Completed: { date: { start: "2025-02-11" } } },
   })));
+
+  const [comment, original] = await addCardComment("first", "Keep this comment");
+  const corrected = { status: "done", id: "first", completed_at: "2025-02-09T03:00:00Z" };
+  const correction = await send(corrected);
+  assert.equal(correction.status, 200);
+  assert.deepEqual(await correction.json(), { ...corrected, ok: true, completed_at: "2025-02-09T03:00:00.000Z" });
+  assert.equal((await send(corrected)).status, 200);
+  assert.deepEqual(await getCardActivity("first"), [comment, { ...original, at: "2025-02-09T03:00:00.000Z" }]);
+
+  const missingActivity = { ...input, title: "Already shipped" };
+  assert.equal((await send(missingActivity)).status, 200);
+  const entries = await getCardActivity("fifth");
+  assert.equal(entries.length, 1);
+  assert.deepEqual({ ...entries[0], id: undefined },
+    { id: undefined, kind: "status", from: "Unknown", to: "Done", at: completed_at });
+  assert.equal((await send(missingActivity)).status, 200);
+  assert.deepEqual(await getCardActivity("fifth"), entries);
+  assert.deepEqual(writes.slice(2), [{ id: "first", properties: { Completed: { date: { start: "2025-02-09" } } } }]);
 });

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { getAppActivityId, getAppCards, setAppStatus } from "./apps.ts";
 import { loadConfig } from "./config.ts";
-import { claimAutoRun, deleteActivityComment, hasAutoRunClaim, readActivity, recordActivity, recordTransition } from "./board-activity.ts";
+import { claimAutoRun, correctTransitionTime, deleteActivityComment, hasAutoRunClaim, readActivity, recordActivity, recordTransition } from "./board-activity.ts";
 import { displayDispatchResult, emmyPrMarker } from "./emmy-pr.ts";
 import { findGithubPullByMarker, githubPullPath, isGithubPullMerged } from "./github-pr.ts";
 import { createPage, deleteBlock, getPage, hasNotion, listImageBlocks, type NotionPage, queryDataSource, read, trashPage, updatePage, uploadImageBlock, write } from "./notion.ts";
@@ -224,10 +224,10 @@ async function moveNotionTask(page: NotionPage, status: string, at?: string) {
   const completed = status === COLUMN_TO_STATUS.done ? (at ?? new Date().toISOString()).slice(0, 10) : undefined;
   if (from === status) {
     if (completed && at) {
-      const last = readActivity(key, false).find(entry => entry.kind === "status");
-      if (read.date(page, P.completed) !== completed || last?.to !== status || last.at !== at) {
-        throw new Error("Card is already Done with a different or missing completion time");
+      if (read.date(page, P.completed) !== completed) {
+        await updatePage(page.id, { [P.completed]: write.date(completed) });
       }
+      correctTransitionTime(key, status, at);
     }
     return;
   }

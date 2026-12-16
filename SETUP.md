@@ -182,8 +182,8 @@ To mark a shipped card Done without changing its agent or starting a run, send
 `{"id":"<notion-card-id>","status":"done","completed_at":"2026-12-15T23:42:26Z"}`.
 You can use `title` instead of `id` if exactly one task has that exact title.
 Send a past or current ISO timestamp with a time zone. The UTC date goes into Notion's
-`Completed` property; the full timestamp appears in card activity. Repeating the same
-completion is safe; a card already Done with a different or missing timestamp is rejected.
+`Completed` property; the full timestamp appears in card activity. For a card already
+Done, this corrects its completion date and activity timestamp. Identical retries do not write again.
 
 If Linus reaches the mini from outside your tailnet, expose only `/api/board/dispatch` through a reverse proxy — do not put the full dashboard on Tailscale Funnel.
 
