@@ -135,6 +135,11 @@ sampleBoard.addProject = ({ name, area }: NewProject): Project => {
   projects.push(project);
   return project;
 };
+sampleBoard.updateProjectColor = (id: string, color: string): Project => {
+  const index = projects.findIndex(p => p.id === id);
+  if (index === -1) throw new Error("Not a board project");
+  return (projects[index] = { ...projects[index], color });
+};
 sampleBoard.removeProject = (id: string) => {
   const index = projects.findIndex(p => p.id === id);
   if (index === -1) throw new Error("Not a board project");

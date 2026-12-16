@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { createCard, createProject, deleteProject, getBoard } from "../src/lib/board.ts";
-import { boardAgentOptions } from "../src/lib/board-shared.ts";
+import { createCard, createProject, deleteProject, getBoard, updateProjectColor } from "../src/lib/board.ts";
+import { boardAgentOptions, NOTION_HEX } from "../src/lib/board-shared.ts";
 import { loadConfig } from "../src/lib/config.ts";
 
 test("agent picker labels show configured models without changing agent values", () => {
@@ -62,6 +62,49 @@ test("creating a project writes an active page to the Notion Projects data sourc
 test("creating a project rejects a blank name or an unknown area", async () => {
   await assert.rejects(createProject({ name: "  " }), /needs a name/);
   await assert.rejects(createProject({ name: "Example project", area: "Unsorted" }), /Pick a board area/);
+});
+
+test("changing a sample project's color changes only its color", async t => {
+  setNotionToken(t);
+  const project = await createProject({ name: "Sample project to recolor", area: "Side Projects" });
+  const expected = { ...project, color: NOTION_HEX.green };
+  assert.deepEqual(await updateProjectColor(project.id, "green"), expected);
+  assert.deepEqual((await getBoard()).projects.find(p => p.id === project.id), expected);
+  await assert.rejects(updateProjectColor("unknown-id", "green"), /Not a board project/);
+});
+
+test("changing a Notion project's color writes only Color and reuses the existing option", async t => {
+  setNotionToken(t, "test-token");
+  const { projects } = loadConfig().board!.notion;
+  const page = {
+    id: "project-id",
+    parent: { data_source_id: projects.replaceAll("-", "") },
+    properties: {
+      Name: { title: [{ plain_text: "Example project" }] },
+      Color: { select: { name: "Green" } },
+    },
+  };
+  const fetch = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (url.endsWith(`/data_sources/${projects}`)) return Response.json({
+      properties: { Color: { select: { options: [{ id: "pink-option", name: "Pink" }] } } },
+    });
+    assert.equal(url, "https://api.notion.com/v1/pages/project-id");
+    if (init.method === "PATCH") {
+      assert.deepEqual(JSON.parse(init.body as string), { properties: { Color: { select: { id: "pink-option" } } } });
+      page.properties.Color.select.name = "Pink";
+    }
+    return Response.json(page);
+  });
+
+  await assert.rejects(updateProjectColor(" ", "pink"), /No project id/);
+  await assert.rejects(updateProjectColor(page.id, "constructor"), /Pick a project color/);
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal((await updateProjectColor(page.id, "pink")).color, NOTION_HEX.pink);
+  assert.deepEqual(fetch.mock.calls.map(c => c.arguments[1]?.method), ["GET", "GET", "PATCH"]);
+
+  page.parent.data_source_id = "other-source";
+  await assert.rejects(updateProjectColor(page.id, "blue"), /Not a board project/);
+  assert.deepEqual(fetch.mock.calls.map(c => c.arguments[1]?.method), ["GET", "GET", "PATCH", "GET"]);
 });
 
 test("deleting a sample project keeps its cards and their areas", async t => {

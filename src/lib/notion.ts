@@ -49,6 +49,15 @@ export async function queryDataSource(id: string, filter?: unknown, sorts?: unkn
 export const getPage = (id: string) =>
   call<NotionPage & { parent: { data_source_id?: string } }>(`/pages/${encodeURIComponent(id)}`, { method: "GET" });
 
+export async function selectOptions(dataSourceId: string, property: string): Promise<{ id: string; name: string }[]> {
+  const source = await call<{ properties: Record<string, { select?: { options: { id: string; name: string }[] } }> }>(
+    `/data_sources/${encodeURIComponent(dataSourceId)}`, { method: "GET" },
+  );
+  const options = source.properties[property]?.select?.options;
+  if (!options) throw new Error(`Notion is missing the ${property} select property`);
+  return options;
+}
+
 async function writePageProperties(
   path: string, method: "POST" | "PATCH", properties: Record<string, unknown>,
   optional: readonly string[], parent?: { type: "data_source_id"; data_source_id: string },
