@@ -23,6 +23,34 @@ const images = (g.__ccSampleImages ??= new Map<string, CardImage[]>());
 const card = (c: Partial<Card> & Pick<Card, "title" | "column" | "source">): Card =>
   ({ id: c.source === "app" ? `app:s${++state.n}` : `s${++state.n}`, status: c.status ?? c.column, area: null, projectId: null, sort: state.n, url: "#", ...c });
 
+const discordResult = `# Discord ideas digest
+
+Four ideas surfaced this week. **Two are worth prototyping**: a weekly roundup and a way to flag decisions in busy threads.
+
+## Build first
+
+1. **Weekly roundup.** Collect highlights from opt-in channels and group them by project. Keep a link back to each discussion so readers can catch up in context.
+2. **Decision markers.** Let moderators flag a message as a decision, then include it in the next digest with an owner and a follow-up date.
+
+## Example digest entry
+
+\`\`\`yaml
+project: Community tooling
+decision: Pilot the weekly roundup in one channel
+owner: Community team
+follow_up: Next Friday
+\`\`\`
+
+## Park for later
+
+- **Topic dashboard:** wait until the weekly roundup shows what readers actually look for.
+- **Automatic tagging:** try a small manual taxonomy before introducing a classifier.
+
+## Next steps
+
+Ask one channel to volunteer, draft the first digest by hand, and review it with two readers before automating collection. See the [Discord community moderation guide](https://discord.com/moderation) for guidance on working with channel moderators.
+`;
+
 if (!state.n) state.cards = [
   card({ source: "task", title: "Mock interview: system design", column: "week", area: "Job Search", priority: "High", due: inDays(2), start: `${inDays(1)}T10:00`, end: `${inDays(1)}T11:30` }),
   card({ source: "task", ...cardTitle("Read debriefs\nthree companies"), column: "backlog", area: "Job Search" }),
@@ -36,7 +64,7 @@ if (!state.n) state.cards = [
   card({ source: "agent", title: "Research the next interviewer", column: "backlog", area: "Job Search", agent: "Claude Code", request: "Find the interviewer's background and write 5 tailored questions to ask." }),
   card({ source: "agent", title: "Draft case study outline", column: "week", area: "Portfolio", projectId: "p-pf", priority: "Medium", due: inDays(4), start: inDays(0), end: inDays(3), agent: "Antigravity", request: "Outline the Command Center case study with architecture notes and screenshots to capture." }),
   card({ source: "agent", title: "Review the case study outline", column: "backlog", area: "Portfolio", projectId: "p-pf", agent: "Linus", request: "Suggest improvements to the Command Center case study outline." }),
-  card({ source: "agent", title: "Summarize this week's Discord ideas", column: "waiting", status: "Needs review", area: "Vault / AI", agent: "Hermes", meta: "Agent finished · review the result", result: "Sample result: 4 ideas, 2 worth building." }),
+  card({ source: "agent", title: "Summarize this week's Discord ideas", column: "waiting", status: "Needs review", area: "Vault / AI", agent: "Hermes", meta: "Agent finished · review the result", result: discordResult }),
   card({ source: "app", title: "Acme Voice AI", subtitle: "Solutions Engineer", column: "doing", status: "HM Interview", area: "Job Search", meta: "Next: HM interview · 12/10" }),
   card({ source: "app", title: "Example Labs", subtitle: "Forward Deployed Engineer", column: "waiting", status: "Pending", area: "Job Search", meta: "Applied 12/01" }),
   card({ source: "app", title: "Sample Corp", subtitle: "Sales Engineer", column: "done", status: "Rejected", area: "Job Search", meta: "Applied 11/18" }),

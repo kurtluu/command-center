@@ -247,9 +247,11 @@ button.kmain:focus-visible { outline: 2px solid var(--accent); outline-offset: -
 .km { font-size: 11.5px; color: var(--ink-3); margin-top: 5px; }
 .kcard.running .km { color: var(--ink-2); }
 .kdetail { padding: 0 11px 10px 13px; font-size: 12.5px; }
-.kreq, .kres { margin: 0 0 8px; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
-.kreq b, .kres b { color: var(--ink); font-weight: 600; }
+.kreq { margin: 0 0 8px; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.kreq b { color: var(--ink); font-weight: 600; }
 .kfull { white-space: pre-wrap; font: 12px/1.45 ui-monospace, SFMono-Regular, monospace; background: var(--glass-2); border-radius: 8px; padding: 8px; max-height: 320px; overflow: auto; margin: 0 0 8px; }
+button.kresult-trigger { display: flex; align-items: center; justify-content: space-between; width: calc(100% - 24px); margin: 0 11px 9px 13px; padding: 5px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--glass-2); color: var(--ink); font-size: 12px; cursor: pointer; }
+button.kresult-trigger:hover { background: var(--glass-hover); }
 .kactions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .kactions button.primary { margin: 0; }
 .kicon-pair { display: flex; gap: 6px; }
@@ -301,6 +303,34 @@ a.ghost-link:hover { color: var(--ink); }
 .nc-row { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--ink-2); }
 .nc-actions { display: flex; gap: 8px; align-items: center; }
 .nc-actions button.primary { margin: 0; }
+.result-dialog { width: min(740px, calc(100% - 32px)); max-height: calc(100dvh - 36px); padding: 0; border: 1px solid var(--grid); border-radius: 16px; background: var(--card); color: var(--ink); overflow: hidden; box-shadow: 0 24px 90px #0007; }
+.result-dialog[open] { display: flex; flex-direction: column; }
+.result-dialog::backdrop { background: #090d18ad; }
+html:has(.result-dialog[open]) { overflow: hidden; }
+.result-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 16px clamp(16px, 4vw, 28px); background: var(--card-2); border-bottom: 1px solid var(--grid); }
+.result-label { font-size: 11px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); }
+.result-header h2 { font-size: 17px; line-height: 1.3; margin: 4px 0 0; overflow-wrap: anywhere; }
+.result-body { padding: 20px clamp(16px, 4vw, 28px) 24px; overflow: auto; overscroll-behavior: contain; }
+.result-body > p { margin: 0; }
+.result-markdown { font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.result-markdown > :first-child { margin-top: 0; }
+.result-markdown > :last-child { margin-bottom: 0; }
+.result-markdown :is(h1, h2, h3, h4, h5, h6) { line-height: 1.25; margin: 1em 0 .4em; }
+.result-markdown h1 { font-size: 24px; }
+.result-markdown h2 { font-size: 18px; }
+.result-markdown h3 { font-size: 16px; }
+.result-markdown :is(p, ul, ol, pre, blockquote) { margin: 0 0 .8em; }
+.result-markdown :is(ul, ol) { padding-inline-start: 1.5em; }
+.result-markdown a { color: #9ec9ff; text-underline-offset: .15em; }
+:root[data-theme="light"] .result-markdown a { color: #174e9a; }
+.result-markdown code { background: var(--card-2); border-radius: 4px; padding: .1em .3em; font: 0.9em ui-monospace, SFMono-Regular, monospace; }
+.result-markdown pre { background: var(--card-2); border: 1px solid var(--grid); border-radius: 8px; padding: 12px 14px; overflow: auto; }
+.result-markdown pre code { padding: 0; }
+.result-markdown blockquote { padding-inline-start: 12px; border-inline-start: 3px solid var(--axis); color: var(--ink-2); }
+.result-markdown table { border-collapse: collapse; margin-bottom: .8em; }
+.result-markdown :is(th, td) { border: 1px solid var(--grid); padding: 4px 8px; }
+.result-markdown img { max-width: 100%; }
+.result-markdown hr { border: 0; border-top: 1px solid var(--grid); }
 @media (max-width: 640px) {
   .board { grid-template-columns: repeat(5, 82vw); scroll-snap-type: x mandatory; }
   .col { scroll-snap-align: start; }

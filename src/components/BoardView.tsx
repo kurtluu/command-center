@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { findBoardCards, type CardScope } from "@/lib/board-search";
 import { AGENTS, APP_STATUSES, compareWeekCards, imageFileError, isLinusWebhookAgent, localDate, PRIORITIES, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
+import AgentResultDialog from "./AgentResultDialog";
 import BoardJump from "./BoardJump";
 import searchStyles from "./BoardSearch.module.css";
 import CardActivity from "./CardActivity";
@@ -73,6 +74,7 @@ export default function BoardView() {
   const [jumpOpen, setJumpOpen] = useState(false);
   const [jumpTarget, setJumpTarget] = useState<{ id: string } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  const [resultCard, setResultCard] = useState<Card | null>(null);
   const [editor, setEditor] = useState<"new" | Card | null>(null);
   const [addingProject, setAddingProject] = useState(false);
   const [draftProjectId, setDraftProjectId] = useState<string | null>(null);
@@ -88,7 +90,7 @@ export default function BoardView() {
   const boardReady = !!data;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || jumpOpen || pendingDelete) return;
+      if (e.defaultPrevented || e.isComposing || jumpOpen || pendingDelete || resultCard) return;
       const editing = e.target instanceof HTMLElement &&
         (e.target.isContentEditable || e.target.closest("input, textarea, select"));
       if (boardReady && !editing && e.key === "/" && !e.altKey && !e.metaKey && !e.ctrlKey) {
@@ -105,7 +107,7 @@ export default function BoardView() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [boardReady, jumpOpen, pendingDelete, addingProject]);
+  }, [boardReady, jumpOpen, pendingDelete, resultCard, addingProject]);
 
   useEffect(() => {
     if (!jumpTarget) return;
@@ -319,8 +321,9 @@ export default function BoardView() {
                     onToggle={() => { setJumpTarget(null); setOpen(o => (o === c.id ? null : c.id)); }}
                     onDragStart={() => setDragId(c.id)} onDragEnd={() => { setDragId(null); setOverCol(null); }}
                     onMove={col => move(c, col)} onAppStatus={s => setAppStatus(c, s)} onRun={() => run(c)} onEdit={() => setEditor(c)}
+                    onResult={() => setResultCard(c)}
                     onDelete={() => setPendingDelete({ kind: "card", card: c })} columns={data.columns} fetchedAt={data.fetchedAt}
-                    pasteEnabled={!editor && !addingProject && !jumpOpen && !pendingDelete} />
+                    pasteEnabled={!editor && !addingProject && !jumpOpen && !pendingDelete && !resultCard} />
                 ))}
                 {cards.length === 0 && <div className="col-empty">{dragId ? "Drop here" : "Nothing here"}</div>}
               </div>
@@ -328,6 +331,7 @@ export default function BoardView() {
           );
         })}
       </div>
+      {resultCard && <AgentResultDialog card={resultCard} sample={data.source === "sample"} onClose={() => setResultCard(null)} />}
       <div className="foot">Tasks live in Notion and applications in your Job Search Tracker. Changes here write back to them. Drag a card, or open it to move or edit it · n = new card</div>
     </div>
   );
@@ -349,20 +353,15 @@ function TrashIcon() {
   );
 }
 
-function CardView({ card: c, color, project, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onDelete, columns, fetchedAt, pasteEnabled }: {
+function CardView({ card: c, color, project, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onDelete, onResult, columns, fetchedAt, pasteEnabled }: {
   card: Card; color: string; project?: Project; open: boolean; highlight: boolean; onToggle: () => void; onDragStart: () => void; onDragEnd: () => void;
-  onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: () => void; onEdit: () => void; onDelete: () => void; columns: Board["columns"]; fetchedAt: number; pasteEnabled: boolean;
+  onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: () => void; onEdit: () => void; onDelete: () => void; onResult: () => void; columns: Board["columns"]; fetchedAt: number; pasteEnabled: boolean;
 }) {
-  const [result, setResult] = useState<string | null>(null);
   const draggable = c.source !== "app";
   const running = c.status === "Running";
   const due = dueTag(c);
   const when = scheduleLabel(c.start, c.end);
-  const showResult = async () => {
-    const res = await fetch(`/api/board/result?id=${encodeURIComponent(c.id)}`);
-    const json = await res.json();
-    setResult(res.ok ? json.text : c.result || json.error);
-  };
+  const hasSavedResult = c.source === "agent" && !isLinusWebhookAgent(c.agent);
   return (
     <article id={`board-card-${c.id}`} className={`kcard ${open ? "open" : ""} ${running ? "running" : ""} ${highlight ? searchStyles.target : ""}`} draggable={draggable}
       onDragStart={e => { e.dataTransfer.setData("text/plain", c.id); e.dataTransfer.effectAllowed = "move"; onDragStart(); }} onDragEnd={onDragEnd}>
@@ -381,12 +380,13 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
         </div>
         {c.meta && <div className="km">{c.meta}</div>}
       </button>
+      {hasSavedResult && !running && (c.result || c.status === "Needs review") &&
+        <button className="kresult-trigger" aria-haspopup="dialog" onClick={onResult}>View result <span aria-hidden="true">↗</span></button>}
       {open && (
         <div className="kdetail">
           {c.request && <p className="kreq"><b>Request</b><br />{c.request}</p>}
           {c.notes && <p className="kreq">{c.notes}</p>}
-          {c.result && !result && <p className="kres"><b>Result</b><br />{c.result.length > 400 ? `${c.result.slice(0, 400)}…` : c.result}</p>}
-          {result && <pre className="kfull">{result}</pre>}
+          {!hasSavedResult && c.result && <p className="kreq"><b>Result</b><br />{c.result.length > 400 ? `${c.result.slice(0, 400)}…` : c.result}</p>}
           <div className="kactions">
             {c.source === "agent" && <button className="primary" disabled={running} onClick={onRun}>{running ? "Running…" : c.result ? "Run again" : "Run"}</button>}
             {c.source !== "app" && (
@@ -401,7 +401,6 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
                 </button>
               </div>
             )}
-            {c.source === "agent" && !isLinusWebhookAgent(c.agent) && (c.result || c.status === "Needs review") && !result && <button className="ghost" onClick={showResult}>Full result</button>}
             {c.source === "app" ? (
               <label className="kselect">Status{" "}
                 <select value={APP_STATUSES.includes(c.status) ? c.status : ""} onChange={e => onAppStatus(e.target.value)}>
