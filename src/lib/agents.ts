@@ -3,9 +3,10 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
+import { clearAutoFollowUp, readAutoFollowUp, saveAutoFollowUp } from "./board-activity.ts";
 import { saveRun, type RunStatus } from "./board-runs.ts";
-import { beginAutoRun, getAgentCard, listWeekAutoCards, setAgentState, setCardContextUrl, type AutoRunSelection } from "./board.ts";
-import { isContextUrl, isLinusWebhookAgent, type AgentName, type Card, type RoutableAgentName } from "./board-shared.ts";
+import { beginAutoRun, disarmPreviousRunPull, getAgentCard, listWeekAutoCards, setAgentState, setCardContextUrl, type AutoRunSelection } from "./board.ts";
+import { COMMENT_LIMIT, isContextUrl, isLinusWebhookAgent, type AgentName, type Card, type RoutableAgentName } from "./board-shared.ts";
 import { loadConfig } from "./config.ts";
 import { AUTO_DISPATCH_CONFIRMATION, LINUS_DISPATCH_CONFIRMATION, newEmmyPrMarker } from "./emmy-pr.ts";
 import { hasNotion } from "./notion.ts";
@@ -50,21 +51,53 @@ export function assertAgentConfigured(agent: AgentName): void {
   if (agent === "Aifred" && !cfg.hermes) throw new Error("Aifred isn't configured");
 }
 
-export async function startRun(id: string, { preserveContextUrl = false } = {}): Promise<void> {
+export async function startRun(id: string, followUp?: unknown): Promise<void> {
+  if (followUp !== undefined && (typeof followUp !== "string" || !followUp.trim() || followUp.trim().length > COMMENT_LIMIT)) {
+    throw new Error(`Follow-up notes must be between 1 and ${COMMENT_LIMIT} characters`);
+  }
+  await startCardRun(id, typeof followUp === "string" ? followUp.trim() : undefined);
+}
+
+export async function startRoutedRun(id: string, preserveContextUrl = false): Promise<void> {
+  await startCardRun(id, undefined, true, preserveContextUrl);
+}
+
+async function startCardRun(id: string, followUp?: string, routed = false, preserveContextUrl = false): Promise<void> {
   if (running.has(id)) throw new Error("This card is already running");
   const card = await getAgentCard(id);
   assertAgentConfigured(card.agent!);
-
   if (running.has(id)) throw new Error("This card is already running");
+  const real = hasNotion();
+  const routedRequest = routed && real ? readAutoFollowUp(id) : undefined;
+  if (followUp !== undefined || routedRequest !== undefined) {
+    if (card.column !== "waiting") throw new Error("Follow-ups are only available for cards in Waiting / Needs review");
+    card.request = routedRequest ?? [
+      card.request,
+      card.result && `Previous run result:\n${card.result}`,
+      `Follow-up from the user:\n${followUp}`,
+    ].filter(Boolean).join("\n\n");
+  }
   running.set(id, Date.now());
+  const realFollowUp = real && (followUp !== undefined || routedRequest !== undefined);
+  const awaitDelivery = realFollowUp && isLinusWebhookAgent(card.agent);
+  let restorePreviousPull: (() => Promise<void>) | undefined;
   try {
-    await setAgentState(id, "Running", "");
-    if (card.contextUrl && !preserveContextUrl) await saveRunContext(id, null);
+    if (realFollowUp) restorePreviousPull = await disarmPreviousRunPull(id);
+    if (!awaitDelivery) {
+      await setAgentState(id, "Running", "");
+      if (card.contextUrl && !preserveContextUrl) await saveRunContext(id, null);
+    }
+    if (routedRequest !== undefined && !awaitDelivery) clearAutoFollowUp(id);
   } catch (e) {
+    await restorePreviousPull?.().catch(() => {});
     running.delete(id);
     throw e;
   }
-  runCard(card);
+  const run = runCard(card, awaitDelivery, restorePreviousPull, awaitDelivery && Boolean(card.contextUrl) && !preserveContextUrl);
+  if (awaitDelivery) {
+    await run;
+    if (routedRequest !== undefined) clearAutoFollowUp(id);
+  }
 }
 
 export async function cancelRun(id: string): Promise<boolean> {
@@ -76,7 +109,7 @@ export async function cancelRun(id: string): Promise<boolean> {
 
 type Cancellation = (cancel?: () => void, stop?: () => void) => void;
 
-function runCard(card: Card) {
+function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => Promise<void>, clearContextOnAcceptance = false) {
   const { id } = card;
   const started = running.get(id) ?? Date.now();
   const sample = !hasNotion();
@@ -96,13 +129,14 @@ function runCard(card: Card) {
   const done = (async () => {
     let text: string;
     let status: RunStatus;
+    let deliveryError: unknown;
     try {
       if (isLinusWebhookAgent(card.agent)) {
         text = sample
           ? card.agent === "Auto"
             ? "Sample run only — connect Notion to send Auto cards to Linus for routing."
             : "Sample run only — connect Notion to send cards to Linus."
-          : await runLinus(card);
+          : await runLinus(card, awaitDelivery, clearContextOnAcceptance);
         status = sample ? "completed" : "dispatched";
       } else {
         if (!sample && card.agent === "Aifred") {
@@ -119,6 +153,7 @@ function runCard(card: Card) {
     } catch (e) {
       text = `Run failed: ${(e as Error).message}`;
       status = "failed";
+      deliveryError = e;
     }
     if (cancelled) {
       text = status === "completed" && text.trim() ? `Run cancelled.\n\n${text.trim()}` : "Run cancelled.";
@@ -130,6 +165,11 @@ function runCard(card: Card) {
       file = saveRun(card, status === "dispatched" ? text.split("\n", 1)[0] : text, status, started, sample);
     } catch {
       console.error("Could not save agent run output.");
+    }
+    if (awaitDelivery && status === "failed") {
+      if (!(deliveryError instanceof UncertainLinusDeliveryError)) await restorePreviousPull?.().catch(() => {});
+      await setAgentState(id, "Waiting", undefined, { text, file }).catch(() => {});
+      throw deliveryError;
     }
     if (isLinusWebhookAgent(card.agent)) {
       await setAgentState(id, "Waiting", text).catch(() => {
@@ -146,8 +186,11 @@ function runCard(card: Card) {
     cancellable.delete(id);
     running.delete(id);
   });
-  void done.catch(() => console.error("Could not update agent card after run."));
+  if (!awaitDelivery) void done.catch(() => console.error("Could not update agent card after run."));
+  return done;
 }
+
+class UncertainLinusDeliveryError extends Error {}
 
 function linusWebhookConfig() {
   const configuredUrl = process.env.EMMY_WEBHOOK_URL?.trim();
@@ -162,12 +205,12 @@ function linusWebhookConfig() {
 
 type ContextResponse = { context_url?: unknown; session_url?: unknown; url?: unknown; session_id?: unknown };
 
-async function saveRunContext(id: string, url: string | null) {
-  try { await setCardContextUrl(id, url); }
+async function saveRunContext(id: string, url: string | null, expectedUrl?: string) {
+  try { await setCardContextUrl(id, url, expectedUrl); }
   catch { console.error("[agent-run] Couldn't save the conversation URL."); }
 }
 
-async function runLinus(card: Card): Promise<string> {
+async function runLinus(card: Card, followUp: boolean, clearContextOnAcceptance: boolean): Promise<string> {
   const { url, secret } = linusWebhookConfig();
   const auto = card.agent === "Auto";
   const marker = newEmmyPrMarker(card.id);
@@ -177,6 +220,9 @@ async function runLinus(card: Card): Promise<string> {
     : null;
   const request = [routingInstruction, card.request, `If you open a GitHub pull request for this run, include this exact line in its PR body:\n\n${marker}`]
     .filter(Boolean).join("\n\n");
+  const pending = auto && followUp && card.request;
+  if (pending) saveAutoFollowUp(card.id, pending);
+  else if (auto) clearAutoFollowUp(card.id);
   let res: Response;
   try {
     res = await fetch(url, {
@@ -201,18 +247,26 @@ async function runLinus(card: Card): Promise<string> {
       signal: AbortSignal.timeout(15_000),
     });
   } catch {
-    throw new Error("Couldn't reach the Linus webhook. Check EMMY_WEBHOOK_URL and the server's network connection.");
+    throw new UncertainLinusDeliveryError("Couldn't reach the Linus webhook. Check EMMY_WEBHOOK_URL and the server's network connection.");
   }
-  if (!res.ok || !res.headers.get("content-type")?.toLowerCase().includes("application/json")) {
+  if (!res.ok) {
     void res.body?.cancel().catch(() => {});
-    if (!res.ok) throw new Error(`Linus webhook returned HTTP ${res.status}. Check the webhook settings in Devin.`);
-  } else {
+    const message = `Linus webhook returned HTTP ${res.status}. Check the webhook settings in Devin.`;
+    if (res.status >= 500) throw new UncertainLinusDeliveryError(message);
+    if (pending) clearAutoFollowUp(card.id);
+    throw new Error(message);
+  }
+  let contextUrl: string | undefined;
+  if (res.headers.get("content-type")?.toLowerCase().includes("application/json")) {
     const json: ContextResponse | null = await res.json().catch(() => null);
     const sessionId = json?.session_id;
-    const url = [json?.context_url, json?.session_url, json?.url].find(isContextUrl)
+    contextUrl = [json?.context_url, json?.session_url, json?.url].find(isContextUrl)
       ?? (typeof sessionId === "string" && /^[\w-]+$/.test(sessionId) ? `https://app.devin.ai/sessions/${sessionId}` : undefined);
-    if (url) await saveRunContext(card.id, url);
+  } else {
+    void res.body?.cancel().catch(() => {});
   }
+  if (contextUrl) await saveRunContext(card.id, contextUrl);
+  else if (clearContextOnAcceptance && card.contextUrl) await saveRunContext(card.id, null, card.contextUrl);
   return `${auto ? AUTO_DISPATCH_CONFIRMATION : LINUS_DISPATCH_CONFIRMATION}\n${marker}`;
 }
 
@@ -241,7 +295,7 @@ export async function startAutoCard(id: string, selection?: AutoRunSelection): P
   }
   if (!card) return false;
   if (card.contextUrl) await saveRunContext(card.id, null);
-  runCard(card);
+  void runCard(card);
   return true;
 }
 

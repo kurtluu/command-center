@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -52,16 +52,25 @@ test("Auto cards go to the Linus webhook with routing metadata and instructions"
     "NOTION_TOKEN",
     "EMMY_WEBHOOK_URL",
     "EMMY_WEBHOOK_SECRET",
+    "BOARD_API_SECRET",
     "COMMAND_CENTER_ACTIVITY_DIR",
   ]);
   const secret = "auto-webhook-secret";
   const activity = mkdtempSync(join(tmpdir(), "cc-auto-activity-"));
   t.after(() => rmSync(activity, { recursive: true, force: true }));
-  process.env.COMMAND_CENTER_CONFIG = "config/command-center.example.json";
+  const cfg = JSON.parse(readFileSync("config/command-center.example.json", "utf8"));
+  const hermesEnv = join(activity, "hermes.env");
+  writeFileSync(hermesEnv, "API_SERVER_KEY=stub-hermes");
+  cfg.board.agents.resultsDir = activity;
+  cfg.board.agents.hermes.envFile = hermesEnv;
+  cfg.board.agents.hermes.url = "http://127.0.0.1:8642/test-auto-follow-up";
+  process.env.COMMAND_CENTER_CONFIG = join(activity, "config.json");
+  writeFileSync(process.env.COMMAND_CENTER_CONFIG, JSON.stringify(cfg));
   process.env.COMMAND_CENTER_ACTIVITY_DIR = activity;
   delete process.env.GOOGLE_TOKEN_PATH;
   process.env.NOTION_TOKEN = "stub-notion-token";
   process.env.EMMY_WEBHOOK_SECRET = secret;
+  process.env.BOARD_API_SECRET = "stub-dispatch";
 
   const card = {
     id: "auto-card-1",
@@ -89,11 +98,16 @@ test("Auto cards go to the Linus webhook with routing metadata and instructions"
 
   const liveFetch = globalThis.fetch;
   const writes = [];
+  const prompts = [];
   t.mock.method(globalThis, "fetch", (url, init) => {
+    if (url === cfg.board.agents.hermes.url) {
+      prompts.push(JSON.parse(init.body).messages[0].content);
+      return Response.json({ choices: [{ message: { content: "I reviewed the backlog." } }] });
+    }
     if (!String(url).startsWith("https://api.notion.com/")) return liveFetch(url, init);
     if (init?.method === "PATCH") {
       const { properties } = JSON.parse(init.body);
-      writes.push({ status: properties.Status.status.name, result: properties.Result.rich_text[0]?.text.content });
+      writes.push({ status: properties.Status?.status.name, result: properties.Result?.rich_text[0]?.text.content });
       Object.assign(card.properties, properties);
       return Response.json(card);
     }
@@ -123,6 +137,28 @@ test("Auto cards go to the Linus webhook with routing metadata and instructions"
   assert.deepEqual(writes.map(w => w.status), ["Running", "Waiting"]);
   assert.equal(writes[1].result, `${AUTO_DISPATCH_CONFIRMATION}\n${payload.pull_request_marker}`);
   assert.equal(emmyPrMarker(card.id, writes[1].result), payload.pull_request_marker);
+
+  card.properties.Status.status.name = "Needs review";
+  card.properties.Result = { rich_text: [{ plain_text: "Draft backlog reviewed; two entries lack estimates." }] };
+  await startRun(card.id, "Estimate those two entries.");
+  assert.match(deliveries.at(-1).body.request, /two entries lack estimates\.[\s\S]*Estimate those two entries\./);
+  const route = () => handleBoardDispatch(dispatchRequest(
+    { card_id: card.id, agent: "Aifred" }, { authorization: "Bearer stub-dispatch" },
+  ));
+  const awaitLocalRun = async () => {
+    for (let i = 0; i < 100 && isRunning(card.id); i++) await setTimeout(10);
+    assert.equal(isRunning(card.id), false);
+  };
+  assert.equal((await route()).status, 200);
+  await awaitLocalRun();
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /Sort the backlog[\s\S]*two entries lack estimates\.[\s\S]*Estimate those two entries\./);
+  assert.equal((await getAgentCard(card.id)).request, "Sort the backlog and execute the top item.");
+
+  assert.equal((await route()).status, 200);
+  await awaitLocalRun();
+  assert.equal(prompts.length, 2);
+  assert.doesNotMatch(prompts[1], /Estimate those two entries/, "the routed follow-up is consumed once");
 });
 
 test("POST /api/board/dispatch enforces auth, validates input, sets agent, and triggers Run", async t => {

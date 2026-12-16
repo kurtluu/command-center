@@ -16,6 +16,26 @@ function activityFile(key: string) {
 }
 
 const autoRunFile = (key: string) => `${activityFile(key)}.auto-run`;
+const autoFollowUpFile = (id: string) => `${activityFile(id.replaceAll("-", "").toLowerCase())}.auto-follow-up`;
+
+export function saveAutoFollowUp(id: string, request: string): void {
+  const file = autoFollowUpFile(id);
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  replaceFile(file, request);
+}
+
+export function readAutoFollowUp(id: string): string | undefined {
+  try { return readFileSync(/* turbopackIgnore: true */ autoFollowUpFile(id), "utf8"); }
+  catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw err;
+  }
+}
+
+export function clearAutoFollowUp(id: string): void {
+  rmSync(autoFollowUpFile(id), { force: true });
+}
+
 const contextUrlFile = (key: string) => `${activityFile(key)}.context-url`;
 
 export function readContextUrl(key: string, sample: boolean): string | undefined {

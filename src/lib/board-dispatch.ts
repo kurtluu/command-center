@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { assertAgentConfigured, startRun } from "./agents.ts";
+import { assertAgentConfigured, startRoutedRun } from "./agents.ts";
+import { clearAutoFollowUp } from "./board-activity.ts";
 import { ActiveCardRunError, editCard, findNotionTaskIdByTitle, moveCard, setCardContextUrl, TaskTitleMatchError } from "./board.ts";
 import { isContextUrl, resolveRoutableAgent, ROUTABLE_AGENTS, type RoutableAgentName } from "./board-shared.ts";
 import { hasNotion } from "./notion.ts";
@@ -36,7 +37,8 @@ export async function dispatchCard(input: { id: string; agent: RoutableAgentName
   if (shouldRun) assertAgentConfigured(input.agent);
   const cardId = await editCard(id, { agent: input.agent });
   if (input.contextUrl) await setCardContextUrl(cardId, input.contextUrl);
-  if (shouldRun) await startRun(cardId, { preserveContextUrl: Boolean(input.contextUrl) });
+  if (shouldRun) await startRoutedRun(cardId, Boolean(input.contextUrl));
+  else if (input.agent === "Linus" && hasNotion()) clearAutoFollowUp(cardId);
   return { ok: true, id: cardId, agent: input.agent, started: shouldRun };
 }
 

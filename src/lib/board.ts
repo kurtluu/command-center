@@ -74,6 +74,13 @@ const notionTime = (s: string | null) => (s?.includes("T") ? `${s}:00` : s);
 const writeSchedule = (start: string | null, end: string | null, tz: string) =>
   write.dateRange(notionTime(start), start ? notionTime(end) : null, start?.includes("T") ? tz : null);
 
+function taskContextUrl(page: NotionPage): string | undefined {
+  const url = read.url(page, P.contextUrl);
+  return P.contextUrl in page.properties
+    ? (isContextUrl(url) ? url : undefined)
+    : readContextUrl(taskActivityKey(page.id), false);
+}
+
 function taskCard(p: NotionPage, projects: Map<string, Project>, tz: string): Card {
   let status = taskStatus(p);
   // "Running" in Notion but not running in this process: a restart killed the run. Show it as Waiting
@@ -82,15 +89,12 @@ function taskCard(p: NotionPage, projects: Map<string, Project>, tz: string): Ca
   if (interrupted) status = "Waiting";
   const projectId = read.relation(p, P.project)[0] ?? null;
   const agent = normalizeAgent(read.select(p, P.agent)) as Card["agent"] | null;
-  const contextUrl = read.url(p, P.contextUrl);
   return {
     id: p.id, source: agent ? "agent" : "task", ...cardTitle(read.title(p, P.name) || "(untitled)"),
     column: STATUS_TO_COLUMN[status] ?? "backlog", status,
     area: read.select(p, P.area) ?? (projectId ? projects.get(projectId)?.area ?? null : null),
     projectId, url: p.url,
-    contextUrl: P.contextUrl in p.properties
-      ? (isContextUrl(contextUrl) ? contextUrl : undefined)
-      : readContextUrl(taskActivityKey(p.id), false),
+    contextUrl: taskContextUrl(p),
     agent: agent ?? undefined, request: read.text(p, P.request) || undefined, result: interrupted ? INTERRUPTED : displayDispatchResult(read.text(p, P.result)) || undefined,
     ...(cancellable.has(p.id) ? { canCancelRun: true } : {}),
     meta: status === "Running" ? "Agent running…" : status === "Needs review" ? "Agent finished · review the result"
@@ -532,6 +536,35 @@ export async function deleteCard(id: string): Promise<void> {
 
 type AgentStatus = "Running" | "Needs review" | "Waiting";
 
+export async function disarmPreviousRunPull(id: string): Promise<(() => Promise<void>) | undefined> {
+  let restore: (() => Promise<void>) | undefined;
+  await writeStatusInOrder(taskActivityKey(id), async () => {
+    const page = await getBoardTask(id);
+    if (!REVIEW_STATUSES.includes(taskStatus(page))) {
+      throw new Error("Follow-ups are only available for cards in Waiting / Needs review");
+    }
+    const result = read.text(page, P.result);
+    const marker = emmyPrMarker(page.id, result);
+    const pull = read.url(page, P.pullRequest);
+    if (!marker && !pull) return;
+    const disarmedResult = marker ? result.split("\n").filter(line => line !== marker).join("\n").trim() : result;
+    await updatePage(page.id, {
+      ...(marker ? { [P.result]: write.text(disarmedResult) } : {}),
+      ...(pull ? { [P.pullRequest]: write.url(null) } : {}),
+    });
+    restore = () => writeStatusInOrder(taskActivityKey(page.id), async () => {
+      const current = await getBoardTask(page.id);
+      if (!REVIEW_STATUSES.includes(taskStatus(current)) || read.text(current, P.result) !== disarmedResult
+          || read.url(current, P.pullRequest)) return;
+      await updatePage(page.id, {
+        ...(marker ? { [P.result]: write.text(result) } : {}),
+        ...(pull ? { [P.pullRequest]: write.url(pull) } : {}),
+      });
+    });
+  });
+  return restore;
+}
+
 async function updateAgentPage(page: NotionPage, status: AgentStatus, result?: string, agent?: RoutableAgentName) {
   const resetPull = status === "Waiting" && isLinusWebhookAgent(normalizeAgent(read.select(page, P.agent)))
     && result && emmyPrMarker(page.id, result) && read.url(page, P.pullRequest);
@@ -619,18 +652,20 @@ export async function setAgentState(id: string, status: AgentStatus, result?: st
   });
 }
 
-export async function setCardContextUrl(id: string, url: string | null): Promise<void> {
+export async function setCardContextUrl(id: string, url: string | null, expectedUrl?: string): Promise<void> {
   if (!id.trim() || id.startsWith("app:")) throw new Error("Pick a task or agent card");
   if (url !== null && !isContextUrl(url)) throw new Error("Context URL must be an HTTP or HTTPS URL");
   url = url?.trim() ?? null;
   if (!hasNotion()) {
-    findSampleCard(id);
+    const card = findSampleCard(id);
+    if (expectedUrl !== undefined && card.contextUrl !== expectedUrl) return;
     sampleBoard.setContextUrl(id, url);
     return;
   }
   const page = await getBoardTask(id);
   const key = taskActivityKey(page.id);
   await writeStatusInOrder(key, async () => {
+    if (expectedUrl !== undefined && taskContextUrl(await getBoardTask(page.id)) !== expectedUrl) return;
     writeContextUrl(key, false, url);
     await updatePage(page.id, { [P.contextUrl]: write.url(url) }, OPTIONAL_CARD_PROPERTIES);
   });

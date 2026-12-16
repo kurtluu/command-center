@@ -209,6 +209,48 @@ test("starting an Auto card clears existing context before it dispatches", async
   assert.equal(card.contextUrl, undefined);
 });
 
+test("a Linus follow-up replaces old context only after webhook acceptance", async t => {
+  const nextUrl = "https://app.devin.ai/sessions/follow-up";
+  let response = new Response(null, { status: 403 });
+  const { id, page, contextWrites } = notionRun(t, "Linus", "https://webhook.example.test/run", () => response);
+  page.properties.Status.status.name = "Waiting";
+  await setCardContextUrl(id, sessionUrl);
+  await assert.rejects(startRun(id, "Expand the outline."), /HTTP 403/);
+  assert.equal((await getAgentCard(id)).contextUrl, sessionUrl);
+
+  response = Response.json({ session_url: nextUrl }, { status: 202 });
+  const card = await finishRun(id, () => startRun(id, "Expand the outline."));
+  assert.equal(card.contextUrl, nextUrl);
+  assert.deepEqual(contextWrites, [sessionUrl, nextUrl]);
+});
+
+test("a Linus acknowledgment without a URL preserves context set while delivery is pending", async t => {
+  setEnv(t, { BOARD_API_SECRET: "test-board-secret" });
+  const nextUrl = "https://app.devin.ai/sessions/follow-up";
+  let publishContext = true;
+  const { id, page, contextWrites } = notionRun(t, "Linus", "https://webhook.example.test/run", async () => {
+    if (!publishContext) return new Response(null, { status: 202 });
+    const updated = await handleBoardDispatch(new Request("http://localhost/api/board/dispatch", {
+      method: "POST",
+      headers: { authorization: "Bearer test-board-secret" },
+      body: JSON.stringify({ card_id: id, context_url: nextUrl }),
+    }));
+    assert.equal(updated.status, 200);
+    assert.equal((await getAgentCard(id)).contextUrl, nextUrl);
+    return new Response(null, { status: 202 });
+  });
+  page.properties.Status.status.name = "Waiting";
+  await setCardContextUrl(id, sessionUrl);
+  const card = await finishRun(id, () => startRun(id, "Expand the outline."));
+  assert.equal(card.contextUrl, nextUrl);
+  assert.deepEqual(contextWrites, [sessionUrl, nextUrl]);
+
+  publishContext = false;
+  const withoutReplacement = await finishRun(id, () => startRun(id, "Expand the outline again."));
+  assert.equal(withoutReplacement.contextUrl, undefined);
+  assert.deepEqual(contextWrites, [sessionUrl, nextUrl, null]);
+});
+
 test("Aifred can attach a session URL to its saved result", async t => {
   const { id } = notionRun(t, "Aifred", "https://hermes.example.test/chat", () =>
     Response.json({ choices: [{ message: { content: "Review complete." } }], session_url: "invalid" }, { headers: { "x-session-url": sessionUrl } }));
