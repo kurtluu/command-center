@@ -252,6 +252,7 @@ button.kmain:focus-visible { outline: 2px solid var(--accent); outline-offset: -
 .kfull { white-space: pre-wrap; font: 12px/1.45 ui-monospace, SFMono-Regular, monospace; background: var(--glass-2); border-radius: 8px; padding: 8px; max-height: 320px; overflow: auto; margin: 0 0 8px; }
 .kactions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .kactions button.primary { margin: 0; }
+.kicon-pair { display: flex; gap: 6px; }
 button.ghost.kicon { display: inline-grid; place-items: center; width: 32px; height: 28px; padding: 0; }
 .kactivity { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 8px; }
 .kactivity h4 { margin: 0 0 6px; font-size: inherit; }
