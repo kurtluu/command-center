@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { CardActivity } from "./board-shared.ts";
 import { replaceFile } from "./replace-file.ts";
@@ -15,6 +15,25 @@ function activityFile(key: string) {
 }
 
 const autoRunFile = (key: string) => `${activityFile(key)}.auto-run`;
+const autoFollowUpFile = (id: string) => `${activityFile(id.replaceAll("-", "").toLowerCase())}.auto-follow-up`;
+
+export function saveAutoFollowUp(id: string, request: string): void {
+  const file = autoFollowUpFile(id);
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  replaceFile(file, request);
+}
+
+export function readAutoFollowUp(id: string): string | undefined {
+  try { return readFileSync(/* turbopackIgnore: true */ autoFollowUpFile(id), "utf8"); }
+  catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw err;
+  }
+}
+
+export function clearAutoFollowUp(id: string): void {
+  rmSync(autoFollowUpFile(id), { force: true });
+}
 
 export function hasAutoRunClaim(key: string) {
   return existsSync(autoRunFile(key));

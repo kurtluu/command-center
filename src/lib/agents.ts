@@ -4,6 +4,7 @@ import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "n
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { beginAutoRun, disarmPreviousRunPull, getAgentCard, listWeekAutoCards, setAgentState, type AutoRunSelection } from "./board.ts";
+import { clearAutoFollowUp, readAutoFollowUp, saveAutoFollowUp } from "./board-activity.ts";
 import { COMMENT_LIMIT, isLinusWebhookAgent, type AgentName, type Card, type RoutableAgentName } from "./board-shared.ts";
 import { loadConfig } from "./config.ts";
 import { AUTO_DISPATCH_CONFIRMATION, LINUS_DISPATCH_CONFIRMATION, newEmmyPrMarker } from "./emmy-pr.ts";
@@ -53,31 +54,44 @@ export async function startRun(id: string, followUp?: unknown): Promise<void> {
   if (followUp !== undefined && (typeof followUp !== "string" || !followUp.trim() || followUp.trim().length > COMMENT_LIMIT)) {
     throw new Error(`Follow-up notes must be between 1 and ${COMMENT_LIMIT} characters`);
   }
+  await startCardRun(id, typeof followUp === "string" ? followUp.trim() : undefined);
+}
+
+export async function startRoutedRun(id: string): Promise<void> {
+  await startCardRun(id, undefined, true);
+}
+
+async function startCardRun(id: string, followUp?: string, routed = false): Promise<void> {
   if (running.has(id)) throw new Error("This card is already running");
   const card = await getAgentCard(id);
-  if (typeof followUp === "string") {
+  assertAgentConfigured(card.agent!);
+  if (running.has(id)) throw new Error("This card is already running");
+  const real = hasNotion();
+  const routedRequest = routed && real ? readAutoFollowUp(id) : undefined;
+  if (followUp !== undefined || routedRequest !== undefined) {
     if (card.column !== "waiting") throw new Error("Follow-ups are only available for cards in Waiting / Needs review");
-    card.request = [
+    card.request = routedRequest ?? [
       card.request,
       card.result && `Previous run result:\n${card.result}`,
-      `Follow-up from the user:\n${followUp.trim()}`,
+      `Follow-up from the user:\n${followUp}`,
     ].filter(Boolean).join("\n\n");
   }
-  assertAgentConfigured(card.agent!);
-
-  if (running.has(id)) throw new Error("This card is already running");
   running.set(id, Date.now());
-  const realFollowUp = typeof followUp === "string" && hasNotion();
+  const realFollowUp = real && (followUp !== undefined || routedRequest !== undefined);
   const awaitDelivery = realFollowUp && isLinusWebhookAgent(card.agent);
   try {
     if (realFollowUp) await disarmPreviousRunPull(id);
     if (!awaitDelivery) await setAgentState(id, "Running", "");
+    if (routedRequest !== undefined && !awaitDelivery) clearAutoFollowUp(id);
   } catch (e) {
     running.delete(id);
     throw e;
   }
   const run = runCard(card, awaitDelivery);
-  if (awaitDelivery) await run;
+  if (awaitDelivery) {
+    await run;
+    if (routedRequest !== undefined) clearAutoFollowUp(id);
+  }
 }
 
 async function runCard(card: Card, reportDeliveryFailure = false) {
@@ -92,7 +106,7 @@ async function runCard(card: Card, reportDeliveryFailure = false) {
         await setAgentState(id, "Waiting", sampleMessage);
         return;
       }
-      const summary = await runLinus(card);
+      const summary = await runLinus(card, reportDeliveryFailure);
       try {
         await setAgentState(id, "Waiting", summary);
       } catch {
@@ -135,7 +149,7 @@ function linusWebhookConfig() {
   return { url, secret };
 }
 
-async function runLinus(card: Card): Promise<string> {
+async function runLinus(card: Card, followUp: boolean): Promise<string> {
   const { url, secret } = linusWebhookConfig();
   const auto = card.agent === "Auto";
   const marker = newEmmyPrMarker(card.id);
@@ -145,6 +159,9 @@ async function runLinus(card: Card): Promise<string> {
     : null;
   const request = [routingInstruction, card.request, `If you open a GitHub pull request for this run, include this exact line in its PR body:\n\n${marker}`]
     .filter(Boolean).join("\n\n");
+  const pending = auto && followUp && card.request;
+  if (pending) saveAutoFollowUp(card.id, pending);
+  else if (auto) clearAutoFollowUp(card.id);
   let res: Response;
   try {
     res = await fetch(url, {
@@ -172,7 +189,10 @@ async function runLinus(card: Card): Promise<string> {
     throw new Error("Couldn't reach the Linus webhook. Check EMMY_WEBHOOK_URL and the server's network connection.");
   }
   void res.body?.cancel().catch(() => {});
-  if (!res.ok) throw new Error(`Linus webhook returned HTTP ${res.status}. Check the webhook settings in Devin.`);
+  if (!res.ok) {
+    if (pending && res.status < 500) clearAutoFollowUp(card.id);
+    throw new Error(`Linus webhook returned HTTP ${res.status}. Check the webhook settings in Devin.`);
+  }
   return `${auto ? AUTO_DISPATCH_CONFIRMATION : LINUS_DISPATCH_CONFIRMATION}\n${marker}`;
 }
 
