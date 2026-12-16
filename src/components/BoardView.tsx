@@ -390,11 +390,16 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
           <div className="kactions">
             {c.source === "agent" && <button className="primary" disabled={running} onClick={onRun}>{running ? "Running…" : c.result ? "Run again" : "Run"}</button>}
             {c.source !== "app" && (
-              <button className="ghost kicon" disabled={running} onClick={onEdit} aria-label="Edit card" title="Edit card">
-                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="m14 6 4 4M4 20l1-5L16 4a2.83 2.83 0 0 1 4 4L9 19Z" />
-                </svg>
-              </button>
+              <div className="kicon-pair">
+                <button className="ghost kicon" disabled={running} onClick={onEdit} aria-label="Edit card" title="Edit card">
+                  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="m14 6 4 4M4 20l1-5L16 4a2.83 2.83 0 0 1 4 4L9 19Z" />
+                  </svg>
+                </button>
+                <button className="ghost danger kicon" disabled={running} onClick={onDelete} aria-label="Delete" title="Delete">
+                  <TrashIcon />
+                </button>
+              </div>
             )}
             {c.source === "agent" && !isLinusWebhookAgent(c.agent) && (c.result || c.status === "Needs review") && !result && <button className="ghost" onClick={showResult}>Full result</button>}
             {c.source === "app" ? (
@@ -412,11 +417,6 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
               </label>
             )}
             {c.url && c.url !== "#" && <a className="ghost-link" href={c.url} target="_blank" rel="noreferrer">Open in Notion ↗</a>}
-            {c.source !== "app" && (
-              <button className="ghost danger kicon" disabled={running} onClick={onDelete} aria-label="Delete" title="Delete">
-                <TrashIcon />
-              </button>
-            )}
           </div>
           {c.source !== "app" && <CardImages id={c.id} pasteEnabled={pasteEnabled} />}
           <CardActivity id={c.id} fetchedAt={fetchedAt} />
