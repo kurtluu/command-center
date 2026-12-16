@@ -524,8 +524,13 @@ function isUnrunAuto(page: NotionPage) {
 }
 
 function autoRunVersion(page: NotionPage) {
+  const schedule = read.dateRange(page, P.schedule);
   return createHash("sha256").update(JSON.stringify([
-    page.last_edited_time, read.title(page, P.name), read.text(page, P.request),
+    page.last_edited_time,
+    read.title(page, P.name), read.text(page, P.request),
+    read.date(page, P.due), read.select(page, P.priority),
+    read.select(page, P.area), taskStatus(page), read.select(page, P.agent),
+    schedule?.start, schedule?.end, schedule?.time_zone,
   ])).digest("hex");
 }
 

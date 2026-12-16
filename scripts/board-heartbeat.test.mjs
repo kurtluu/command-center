@@ -143,7 +143,26 @@ test("authenticated aifred heartbeat lists and claims only unrun This week Auto 
   const { cards: [revised] } = await (await request()).json();
   assert.equal(revised.id, ready.id);
   assert.notEqual(revised.version, candidates[0].version);
-  const input = { id: ready.id, agent: "Linus", version: revised.version };
+
+  let reviewed = revised;
+  const editedAt = ready.last_edited_time;
+  for (const [property, value, field, expected] of [
+    ["Due", { date: { start: "2026-12-17" } }, "due", "2026-12-17"],
+    ["Priority", { select: { name: "High" } }, "priority", "High"],
+  ]) {
+    ready.properties[property] = value;
+    const staleDecision = await request({ id: ready.id, agent: "Linus", version: reviewed.version });
+    assert.equal(staleDecision.status, 409, `${property} changed within the same Notion timestamp`);
+    const { cards: [updated] } = await (await request()).json();
+    assert.equal(updated[field], expected);
+    assert.notEqual(updated.version, reviewed.version);
+    reviewed = updated;
+  }
+  assert.equal(ready.last_edited_time, editedAt);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(deliveries, []);
+
+  const input = { id: ready.id, agent: "Linus", version: reviewed.version };
   const [first, duplicate] = await Promise.all([request(input), request(input)]);
   assert.deepEqual([first.status, duplicate.status], [200, 409]);
   for (let i = 0; i < 100 && isRunning(ready.id); i++) await setTimeout(10);
