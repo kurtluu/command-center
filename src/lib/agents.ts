@@ -67,26 +67,29 @@ export async function startRun(id: string): Promise<void> {
 }
 
 export async function cancelRun(id: string): Promise<boolean> {
-  const cancel = cancellable.get(id);
-  if (!cancel) return false;
-  await cancel();
+  const run = cancellable.get(id);
+  if (!run) return false;
+  await run.cancel();
   return true;
 }
 
-type Cancellation = (stop?: () => void) => void;
+type Cancellation = (cancel?: () => void, stop?: () => void) => void;
 
 function runCard(card: Card) {
   const { id } = card;
   const started = running.get(id) ?? Date.now();
   const sample = !hasNotion();
   let cancelled = false;
-  const onCancel: Cancellation = stop => {
-    if (!stop) cancellable.delete(id);
-    else cancellable.set(id, () => {
-      stop();
-      cancelled = true;
-      cancellable.delete(id);
-      return done;
+  const onCancel: Cancellation = (cancel, stop) => {
+    if (!cancel) cancellable.delete(id);
+    else cancellable.set(id, {
+      stop,
+      cancel: () => {
+        cancel();
+        cancelled = true;
+        cancellable.delete(id);
+        return done;
+      },
     });
   };
   const done = (async () => {
@@ -305,10 +308,11 @@ function collectOutput(child: ChildProcessByStdio<Writable | null, Readable, Rea
         catch (e) { if ((e as NodeJS.ErrnoException).code !== "ESRCH") throw e; }
       } else child.kill(signal);
     };
+    const kill = () => stop("SIGKILL");
     if (child.pid) onCancel?.(() => {
-      stop("SIGKILL");
+      kill();
       cancelled = true;
-    });
+    }, kill);
     child.stdout.on("data", d => { if (out.length < 400_000) out += d; });
     child.stderr.on("data", d => { if (err.length < 20_000) err += d; });
     const finish = () => { clearTimeout(timer); onCancel?.(); };
