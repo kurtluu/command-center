@@ -229,3 +229,75 @@ test("splitCard rolls back earlier sub cards when creating a later row fails", a
 
   assert.deepEqual(trashedIds, ["sub-rollback-1"]);
 });
+
+test("deleting a Notion parent clears local parent-id sidecars so surviving sub cards can be split", async t => {
+  useBoardConfig(t);
+  const previousToken = process.env.NOTION_TOKEN;
+  process.env.NOTION_TOKEN = "secret-test-token";
+  t.after(() => {
+    if (previousToken === undefined) delete process.env.NOTION_TOKEN;
+    else process.env.NOTION_TOKEN = previousToken;
+  });
+
+  const pages = new Map([
+    ["parent-del-id", {
+      id: "parent-del-id",
+      url: "https://www.notion.so/parent-del-id",
+      last_edited_time: "2026-12-16T00:00:00.000Z",
+      created_time: "2026-12-16T00:00:00.000Z",
+      parent: { data_source_id: "YOUR_TASKS_DATA_SOURCE_ID" },
+      properties: {
+        Name: { title: [{ plain_text: "Parent to delete" }] },
+        Status: { status: { name: "This week" } },
+      },
+    }],
+  ]);
+
+  let createdCount = 0;
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    if (url === "https://api.notion.com/v1/pages" && init.method === "POST") {
+      const body = JSON.parse(init.body);
+      if ("Parent" in body.properties) {
+        return new Response(JSON.stringify({ message: "Parent is not a property that exists." }), { status: 400 });
+      }
+      const id = `sub-del-${++createdCount}`;
+      const page = {
+        id,
+        url: `https://www.notion.so/${id}`,
+        last_edited_time: "2026-12-16T00:01:00.000Z",
+        created_time: "2026-12-16T00:01:00.000Z",
+        parent: { data_source_id: "YOUR_TASKS_DATA_SOURCE_ID" },
+        properties: body.properties,
+      };
+      pages.set(id, page);
+      return Response.json(page);
+    }
+    const pageMatch = url.match(/^https:\/\/api\.notion\.com\/v1\/pages\/([^/]+)$/);
+    if (pageMatch && init.method === "GET") {
+      return Response.json(pages.get(pageMatch[1]));
+    }
+    if (pageMatch && init.method === "PATCH") {
+      const body = JSON.parse(init.body);
+      if (body.in_trash) pages.delete(pageMatch[1]);
+      return Response.json({ id: pageMatch[1], in_trash: true });
+    }
+    if (url.endsWith("/query")) {
+      const results = url.includes("YOUR_TASKS_DATA_SOURCE_ID") ? [...pages.values()] : [];
+      return Response.json({ results, has_more: false, next_cursor: null });
+    }
+    throw new Error(`Unexpected fetch: ${init.method} ${url}`);
+  });
+
+  const [childId] = await splitCard("parent-del-id", [{ title: "Surviving child", agent: "Claude Code" }]);
+  assert.equal(childId, "sub-del-1");
+
+  // Delete parent; surviving child should lose its local parentId and become splittable again.
+  await deleteCard("parent-del-id");
+
+  const boardAfterDelete = await getBoard({ includePullRequests: false });
+  const surviving = boardAfterDelete.cards.find(c => c.id === childId);
+  assert.equal(surviving?.parentId, undefined);
+
+  const [grandchildId] = await splitCard(childId, [{ title: "Follow-up task", agent: "Linus" }]);
+  assert.equal(grandchildId, "sub-del-2");
+});

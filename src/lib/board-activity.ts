@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isContextUrl, type CardActivity } from "./board-shared.ts";
 import { replaceFile } from "./replace-file.ts";
@@ -15,9 +15,13 @@ const sampleActivity = (g.__ccSampleActivity ??= new Map());
 const sampleContextUrls = (g.__ccSampleContextUrls ??= new Map());
 const sampleParentIds = (g.__ccSampleParentIds ??= new Map());
 
+function activityDir() {
+  return process.env.COMMAND_CENTER_ACTIVITY_DIR || "fixtures/card-activity";
+}
+
 function activityFile(key: string) {
   const name = createHash("sha256").update(key).digest("hex");
-  return join(process.env.COMMAND_CENTER_ACTIVITY_DIR || "fixtures/card-activity", `${name}.jsonl`);
+  return join(activityDir(), `${name}.jsonl`);
 }
 
 const autoRunFile = (key: string) => `${activityFile(key)}.auto-run`;
@@ -90,6 +94,35 @@ export function writeParentId(key: string, sample: boolean, parentId: string | n
   else {
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     replaceFile(file, parentId);
+  }
+}
+
+const sameParentId = (a: string, b: string) =>
+  a.replaceAll("-", "").toLowerCase() === b.replaceAll("-", "").toLowerCase();
+
+export function clearParentIdReferences(parentId: string, sample: boolean): void {
+  if (sample) {
+    for (const [key, value] of sampleParentIds) {
+      if (sameParentId(value, parentId)) sampleParentIds.delete(key);
+    }
+    return;
+  }
+  const dir = activityDir();
+  let entries: string[];
+  try {
+    entries = readdirSync(/* turbopackIgnore: true */ dir);
+  } catch {
+    return;
+  }
+  for (const name of entries) {
+    if (!name.endsWith(".parent-id")) continue;
+    const file = join(dir, name);
+    try {
+      const stored = readFileSync(/* turbopackIgnore: true */ file, "utf8").trim();
+      if (stored && sameParentId(stored, parentId)) rmSync(file, { force: true });
+    } catch {
+      // Ignore unreadable or concurrently removed sidecars.
+    }
   }
 }
 

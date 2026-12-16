@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { getAppActivityId, getAppCards, setAppStatus } from "./apps.ts";
 import { loadConfig } from "./config.ts";
-import { claimAutoRun, correctTransitionTime, deleteActivityComment, hasAutoRunClaim, readActivity, readContextUrl, readParentId, recordActivity, recordTransition, writeContextUrl, writeParentId } from "./board-activity.ts";
+import { claimAutoRun, clearParentIdReferences, correctTransitionTime, deleteActivityComment, hasAutoRunClaim, readActivity, readContextUrl, readParentId, recordActivity, recordTransition, writeContextUrl, writeParentId } from "./board-activity.ts";
 import { displayDispatchResult, emmyPrMarker } from "./emmy-pr.ts";
 import { findGithubPullByMarker, getBoardPullState, githubPullPath, isGithubPullMerged } from "./github-pr.ts";
 import { createPage, deleteBlock, getPage, hasNotion, listImageBlocks, type NotionPage, queryDataSource, read, selectOptions, trashPage, updatePage, uploadImageBlock, write } from "./notion.ts";
@@ -628,6 +628,7 @@ export async function deleteCard(id: string): Promise<void> {
   if (isRunning(page.id)) throw new Error("Wait for the run to finish before deleting this card");
   await trashPage(page.id);
   writeParentId(taskActivityKey(page.id), false, null);
+  clearParentIdReferences(page.id, false);
 }
 
 type AgentStatus = "Running" | "Needs review" | "Waiting";
