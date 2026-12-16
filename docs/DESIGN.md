@@ -145,9 +145,10 @@ Side Projects shows only side-project cards; clicking one project narrows to it.
 
 **Agent cards:** you write the request and pick the agent on the card. Nothing starts until you press **Run**.
 Then the card moves Running → Needs review → Done, and the result is saved as Markdown and linked from the card.
-Claude Code runs headless on the mini with the vault's skills; Hermes gets the card through the channel it already
-uses. Nightshift builds and skill-button runs show up as cards too. Agents never send anything outward-facing (that
-rule from §5 stands).
+Local Command Center repository cards run in a separate Git worktree per run; see [Setup](../SETUP.md#5-board-tab-notion-once-on-the-mini).
+For other cards, Claude Code runs headless in the vault and Aifred gets the card through the Hermes API.
+Nightshift builds and skill-button runs show up as cards too. Agents never send anything outward-facing (that rule
+from §5 stands).
 
 **Needs before building:** a Notion integration token on the mini with `To-Do's Kanban` and `Projects`
 shared to it; OK to add the Projects database, the new Status options and the `Agent` field in Notion.

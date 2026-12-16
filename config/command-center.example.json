@@ -73,6 +73,8 @@
     "agentModels": {},
     "agents": {
       "vaultDir": "~/notes",
+      "worktreesDir": "~/command-center-worktrees",
+      "repoProjectIds": [],
       "resultsDir": "~/.local/share/command-center/runs",
       "claude": {
         "command": "~/.local/bin/claude",

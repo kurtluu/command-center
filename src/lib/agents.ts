@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
+import { createAgentWorktree, isInDeployment, isRepositoryCard, removeFinishedWorktree, type AgentWorktree } from "./agent-worktrees.ts";
 import { clearAutoFollowUp, readAutoFollowUp, saveAutoFollowUp } from "./board-activity.ts";
 import { saveRun, type RunStatus } from "./board-runs.ts";
 import { beginAutoRun, disarmPreviousRunPull, getAgentCard, listWeekAutoCards, setAgentState, setCardContextUrl, type AutoRunSelection } from "./board.ts";
@@ -11,6 +12,7 @@ import { loadConfig } from "./config.ts";
 import { AUTO_DISPATCH_CONFIRMATION, LINUS_DISPATCH_CONFIRMATION, newEmmyPrMarker } from "./emmy-pr.ts";
 import { hasNotion } from "./notion.ts";
 import { cancellable, running } from "./run-state.ts";
+import type { CliAgentConfig } from "./types.ts";
 
 // Runs an agent card when you press Run. Local agents save a Markdown result and move to Needs review;
 // Linus runs externally and moves to Waiting after webhook delivery. Failures move to Waiting with an error.
@@ -20,14 +22,17 @@ const expand = (p: string) => (p.startsWith("~/") ? join(homedir(), p.slice(2)) 
 export { isRunning } from "./run-state.ts";
 export { latestResult, savedResult } from "./board-runs.ts";
 
-function prompt(card: Card): string {
+function prompt(card: Card, worktree?: AgentWorktree): string {
   return [
     `You're running as an agent card from the user's Command Center board.`,
     ``,
     `Task: ${card.title}${card.subtitle ? ` (${card.subtitle})` : ""}`,
     card.request ? `\n${card.request}` : "",
     ``,
-    `Rules: never send, post, apply or publish anything outward-facing (emails, messages, LinkedIn, applications). Write a draft instead and say where it is. Don't push to git.`,
+    `Rules: never send, post, apply or publish anything outward-facing (emails, messages, LinkedIn, applications). Write a draft instead and say where it is.`,
+    worktree
+      ? `Your only repository workspace is ${worktree.cwd}. Do all repository work there, including terminal commands. Never use or edit the live Command Center checkout, even if the task asks you to. Stay on ${worktree.branch}; commit your changes and push only that branch with git push -u origin ${worktree.branch}. Do not merge or push to any other branch.`
+      : `This run is not a repository workspace. Never use or edit the live Command Center checkout and don't push to git. If this task requires Command Center repository work, stop and ask for a run with Workspace: command-center.`,
     `End with a short summary: what you did, what the user should review, and where any files you wrote are.`,
   ].join("\n");
 }
@@ -130,6 +135,7 @@ function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => 
     let text: string;
     let status: RunStatus;
     let deliveryError: unknown;
+    let worktree: AgentWorktree | undefined;
     try {
       if (isLinusWebhookAgent(card.agent)) {
         text = sample
@@ -138,15 +144,35 @@ function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => 
             : "Sample run only — connect Notion to send cards to Linus."
           : await runLinus(card, awaitDelivery, clearContextOnAcceptance);
         status = sample ? "completed" : "dispatched";
+      } else if (sample) {
+        text = await fakeRun(card, card.agent === "Aifred" ? undefined : onCancel);
+        status = "completed";
       } else {
-        if (!sample && card.agent === "Aifred") {
+        const cfg = loadConfig().board!.agents!;
+        const agent = card.agent === "Aifred" ? cfg.hermes?.cli ?? { command: "hermes", timeoutMin: cfg.hermes?.timeoutMin }
+          : card.agent === "Antigravity" ? cfg.antigravity : cfg.claude;
+        if (isRepositoryCard(card, cfg.repoProjectIds)) {
+          if (!agent) throw new Error("This agent is not configured.");
+          if (card.agent === "Aifred" && agent.ssh) {
+            throw new Error("Aifred repository runs require a local Hermes CLI so cancellation can stop the agent.");
+          }
+          if (agent.ssh && !["localhost", "127.0.0.1", "::1"].includes(agent.ssh.host)) {
+            throw new Error("Repository worktrees require a local agent or SSH to the same machine.");
+          }
+          worktree = await createAgentWorktree(id, cfg.worktreesDir, process.cwd(), cfg.repoDir);
+        } else if (card.agent !== "Aifred" && !agent?.ssh && await isInDeployment(cfg.vaultDir)) {
+          throw new Error("board.agents.vaultDir cannot be inside the live Command Center checkout. Use a notes folder or mark the card as repository work.");
+        }
+
+        if (card.agent === "Aifred" && !worktree) {
           const result = await runHermes(prompt(card));
           text = result.text;
           if (result.contextUrl) await saveRunContext(id, result.contextUrl);
         } else {
-          text = sample ? await fakeRun(card, card.agent === "Aifred" ? undefined : onCancel)
-            : card.agent === "Antigravity" ? await runAntigravity(prompt(card), onCancel)
-            : await runClaude(prompt(card), { onCancel });
+          const input = prompt(card, worktree);
+          text = card.agent === "Aifred" ? await runHermesCli(input, agent!, worktree!.cwd, onCancel)
+            : card.agent === "Antigravity" ? await runAntigravity(input, onCancel, worktree?.cwd)
+            : await runClaude(input, { onCancel, cwd: worktree?.cwd, guardVault: !worktree });
         }
         status = "completed";
       }
@@ -159,6 +185,10 @@ function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => 
       text = status === "completed" && text.trim() ? `Run cancelled.\n\n${text.trim()}` : "Run cancelled.";
       status = "cancelled";
     }
+    const retained = worktree && (status !== "completed" || !await removeFinishedWorktree(worktree))
+      ? `Worktree kept at ${worktree.cwd} (branch ${worktree.branch}).`
+      : undefined;
+    if (retained) text += `\n\n${retained}`;
 
     let file: string | undefined;
     try {
@@ -179,7 +209,7 @@ function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => 
       const summary = text.trim().slice(-1500) || "Agent completed without output."; // the summary is asked for last
       await setAgentState(id, "Needs review", sample ? summary : `${summary}\n\nFull result: ${file ?? "(not saved)"}`, { text: summary, file });
     } else {
-      const summary = status === "cancelled" ? "Run cancelled." : text;
+      const summary = status === "cancelled" ? ["Run cancelled.", retained].filter(Boolean).join("\n\n") : text;
       await setAgentState(id, "Waiting", summary, { text: summary, file });
     }
   })().finally(() => {
@@ -334,44 +364,58 @@ const fakeRun = (card: Card, onCancel?: Cancellation) =>
     });
   });
 
-/** Quotes a value for a POSIX shell command line (used only for the remote command in SSH mode). */
-const sh = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
+/** Quote for both the SSH login shell (including Fish) and the invoked POSIX shell. */
+const sh = (v: string) => `'${v.replace(/['\\]/g, char => `'\\${char}'`)}'`;
 
-/** Claude Code headless in the vault. Also used by the click-to-run skill buttons (skill-runs.ts). */
-export function runClaude(text: string, opts: { extraArgs?: string[]; timeoutMin?: number; onCancel?: Cancellation } = {}): Promise<string> {
-  const cfg = loadConfig().board!.agents!;
-  const c = { ...cfg.claude!, timeoutMin: opts.timeoutMin ?? cfg.claude!.timeoutMin };
-  const args = ["-p", "--output-format", "text", ...(c.args ?? []), ...(opts.extraArgs ?? [])];
+function spawnCli(c: CliAgentConfig, args: string[], cwd: string, detached: boolean, env: Record<string, string> = {}, guardVault = false) {
   const path = `${join(homedir(), ".local/bin")}:/opt/homebrew/bin:${process.env.PATH ?? ""}`;
-  const detached = !!opts.onCancel && process.platform !== "win32";
-  // The request always goes in on stdin, never on a command line, so it is never interpreted by a shell.
-  const child = c.ssh
+  const guard = guardVault
+    ? `if live=$(cd ${sh(process.cwd())} 2>/dev/null && pwd -P); then case "$(pwd -P)" in "$live"|"$live"/*) echo 'board.agents.vaultDir cannot be inside the live Command Center checkout.' >&2; exit 1;; esac; fi; `
+    : "";
+  const remote = () => `cd ${sh(cwd)} || exit; ${guard}PATH=${sh(path)} ${Object.entries(env).map(([key, value]) => `${key}=${sh(value)} `).join("")}exec ${[expand(c.command), ...args].map(sh).join(" ")}`;
+  return c.ssh
     ? spawn("ssh", [
         "-i", expand(c.ssh.identity), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ServerAliveInterval=30",
         c.ssh.host,
-        `cd ${sh(expand(cfg.vaultDir))} && PATH=${sh(path)} exec ${[expand(c.command), ...args].map(sh).join(" ")}`,
+        `/bin/sh -c ${sh(remote())}`,
       ], { detached, stdio: ["pipe", "pipe", "pipe"] })
-    : spawn(expand(c.command), args, { detached, cwd: expand(cfg.vaultDir), env: { ...process.env, PATH: path }, stdio: ["pipe", "pipe", "pipe"] });
+    : spawn(expand(c.command), args, { detached, cwd, env: { ...process.env, PATH: path, ...env }, stdio: ["pipe", "pipe", "pipe"] });
+}
+
+function sendInput(child: ReturnType<typeof spawnCli>, text?: string) {
   child.stdin.on("error", () => {});
   child.stdin.end(text);
+}
+
+/** The click-to-run skill buttons (skill-runs.ts) leave cwd unset to run in the vault. */
+export function runClaude(text: string, opts: { extraArgs?: string[]; timeoutMin?: number; onCancel?: Cancellation; cwd?: string; guardVault?: boolean } = {}): Promise<string> {
+  const cfg = loadConfig().board!.agents!;
+  const c = { ...cfg.claude!, timeoutMin: opts.timeoutMin ?? cfg.claude!.timeoutMin };
+  const args = ["-p", "--output-format", "text", ...(c.args ?? []), ...(opts.extraArgs ?? [])];
+  const detached = !!opts.onCancel && process.platform !== "win32";
+  // The request always goes in on stdin, never on a command line, so it is never interpreted by a shell.
+  const child = spawnCli(c, args, opts.cwd ?? expand(cfg.vaultDir), detached, {}, opts.guardVault);
+  sendInput(child, text);
   return collectOutput(child, "claude", c.timeoutMin ?? 30, detached, opts.onCancel);
 }
 
-/** Antigravity CLI (`agy`) headless in the vault. */
-function runAntigravity(text: string, onCancel: Cancellation): Promise<string> {
+function runAntigravity(text: string, onCancel: Cancellation, cwd?: string): Promise<string> {
   const cfg = loadConfig().board!.agents!;
   const a = cfg.antigravity!;
   const args = ["--output-format", "text", ...(a.args ?? []), `--print=${text}`];
-  const path = `${join(homedir(), ".local/bin")}:/opt/homebrew/bin:${process.env.PATH ?? ""}`;
   const detached = process.platform !== "win32";
-  const child = a.ssh
-    ? spawn("ssh", [
-        "-i", expand(a.ssh.identity), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ServerAliveInterval=30",
-        a.ssh.host,
-        `cd ${sh(expand(cfg.vaultDir))} && PATH=${sh(path)} exec ${[expand(a.command), ...args].map(sh).join(" ")}`,
-      ], { detached, stdio: ["ignore", "pipe", "pipe"] })
-    : spawn(expand(a.command), args, { detached, cwd: expand(cfg.vaultDir), env: { ...process.env, PATH: path }, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawnCli(a, args, cwd ?? expand(cfg.vaultDir), detached, {}, !cwd);
+  sendInput(child);
   return collectOutput(child, "antigravity", a.timeoutMin ?? 30, detached, onCancel);
+}
+
+function runHermesCli(text: string, c: CliAgentConfig, cwd: string, onCancel: Cancellation): Promise<string> {
+  const detached = process.platform !== "win32";
+  const child = spawnCli(c, ["chat", "--quiet", ...(c.args ?? []), "--query-file", "-"], cwd, detached, {
+    TERMINAL_ENV: "local", TERMINAL_CWD: cwd,
+  });
+  sendInput(child, text);
+  return collectOutput(child, "hermes", c.timeoutMin ?? 10, detached, onCancel);
 }
 
 function collectOutput(child: ChildProcessByStdio<Writable | null, Readable, Readable>, agent: string, timeoutMin: number, detached: boolean, onCancel?: Cancellation): Promise<string> {
