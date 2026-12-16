@@ -60,6 +60,16 @@ h2 { font-size: 13px; font-weight: 600; margin: 0 0 2px; letter-spacing: 0.01em;
 .tag.live { color: var(--good-ink); border-color: color-mix(in srgb, var(--good) 40%, transparent); }
 .tag.preview { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 40%, transparent); }
 
+.drift-head, .drift-controls, .drift-entry { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.drift-head { justify-content: space-between; margin-bottom: 12px; }
+.drift-alerts .sub { margin: 0; }
+.drift-alerts [role="alert"] { margin: 0 0 8px; }
+.drift-log { list-style: none; padding: 0; margin: 0; max-height: 15rem; overflow-y: auto; }
+.drift-log li { border-top: 1px solid var(--border); padding: 10px 0; overflow-wrap: anywhere; }
+.drift-log li:last-child { padding-bottom: 0; }
+.drift-entry { margin-bottom: 4px; }
+.drift-entry time { color: var(--ink-2); font-size: 12.5px; }
+
 /* hero */
 .hero-top { display: flex; gap: 28px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 14px; }
 .hero-fig { font-size: 56px; font-weight: 650; letter-spacing: -0.03em; line-height: 1; }
