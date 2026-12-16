@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { findBoardCards, type CardScope } from "@/lib/board-search";
-import { APP_STATUSES, compareWeekCards, imageFileError, isLinusWebhookAgent, localDate, PRIORITIES, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
+import { APP_STATUSES, compareWeekCards, imageFileError, isLinusWebhookAgent, localDate, NOTION_HEX, PRIORITIES, PROJECT_COLORS, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
 import AgentResultDialog from "./AgentResultDialog";
 import BoardJump from "./BoardJump";
 import BoardRunHistory from "./BoardRunHistory";
@@ -83,6 +83,7 @@ export default function BoardView() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [editor, setEditor] = useState<"new" | Card | null>(null);
   const [addingProject, setAddingProject] = useState(false);
+  const [colorProject, setColorProject] = useState<Project | null>(null);
   const [draftProjectId, setDraftProjectId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<DeleteTarget | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
@@ -96,7 +97,7 @@ export default function BoardView() {
   const boardReady = !!data;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || jumpOpen || pendingDelete || resultCard || (editor && editor !== "new")) return;
+      if (e.defaultPrevented || e.isComposing || jumpOpen || pendingDelete || resultCard || colorProject || (editor && editor !== "new")) return;
       const editing = e.target instanceof HTMLElement &&
         (e.target.isContentEditable || e.target.closest("input, textarea, select"));
       if (boardReady && !editing && e.key === "/" && !e.altKey && !e.metaKey && !e.ctrlKey) {
@@ -113,7 +114,7 @@ export default function BoardView() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [boardReady, jumpOpen, pendingDelete, resultCard, addingProject, editor]);
+  }, [boardReady, jumpOpen, pendingDelete, resultCard, addingProject, colorProject, editor]);
 
   useEffect(() => {
     if (!jumpTarget) return;
@@ -257,8 +258,11 @@ export default function BoardView() {
             <Chip key={p.id} small on={filter.kind === "project" && filter.value === p.id} color={p.color} label={p.name} n={count(c => c.projectId === p.id)}
               onClick={() => setFilter(filter.kind === "project" && filter.value === p.id ? (p.area ? { kind: "area", value: p.area } : { kind: "all" }) : { kind: "project", value: p.id })} />
           ))}
-          {selectedProject && <button className="ghost danger project-delete" aria-haspopup="dialog"
-            onClick={() => setPendingDelete({ kind: "project", project: selectedProject })}><TrashIcon /> Delete project</button>}
+          {selectedProject && <>
+            <button className="ghost" aria-haspopup="dialog" onClick={() => setColorProject(selectedProject)}>Edit color</button>
+            <button className="ghost danger project-delete" aria-haspopup="dialog"
+              onClick={() => setPendingDelete({ kind: "project", project: selectedProject })}><TrashIcon /> Delete project</button>
+          </>}
         </div>
       )}
 
@@ -289,6 +293,13 @@ export default function BoardView() {
           if (editor) setDraftProjectId(project.id);
           else setFilter({ kind: "project", value: project.id });
           setAddingProject(false);
+        }} />}
+
+      {colorProject && <ProjectColorForm project={colorProject} onClose={() => setColorProject(null)}
+        onSave={async color => {
+          const updated = await writeBoard<Project>("/api/board/projects", { id: colorProject.id, color }, "PATCH");
+          setData(board => board && { ...board, projects: board.projects.map(p => p.id === updated.id ? { ...p, color: updated.color } : p) });
+          setColorProject(null);
         }} />}
 
       {editor && <CardForm key={editor === "new" ? "new" : editor.id} card={editor === "new" ? undefined : editor}
@@ -336,7 +347,7 @@ export default function BoardView() {
                       finally { await load(); }
                     }}
                     onDelete={() => setPendingDelete({ kind: "card", card: c })} columns={data.columns} fetchedAt={data.fetchedAt}
-                    pasteEnabled={!editor && !addingProject && !jumpOpen && !pendingDelete && !resultCard} />
+                    pasteEnabled={!editor && !addingProject && !colorProject && !jumpOpen && !pendingDelete && !resultCard} />
                 ))}
                 {cards.length === 0 && <div className="col-empty">{dragId ? "Drop here" : "Nothing here"}</div>}
               </div>
@@ -511,6 +522,47 @@ function NewProjectForm({ areas, area, onClose, onCreate }: {
         <button type="button" className="ghost" disabled={busy} onClick={onClose}>Cancel</button>
       </div>
     </form>
+  );
+}
+
+function ProjectColorForm({ project, onClose, onSave }: { project: Project; onClose: () => void; onSave: (color: string) => Promise<void> }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [color, setColor] = useState(() => PROJECT_COLORS.find(c => NOTION_HEX[c] === project.color) ?? "gray");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setErr(null);
+    try { await onSave(color); }
+    catch (x) { setErr((x as Error).message); setBusy(false); }
+  };
+  return (
+    <dialog ref={dialog} className="project-color-dialog" aria-labelledby="project-color-title" aria-describedby="project-color-name"
+      onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}>
+      <h2 id="project-color-title">Edit project color</h2>
+      <p id="project-color-name">{project.name}</p>
+      <form onSubmit={submit}>
+        <label className="project-color-label">
+          Color
+          <select value={color} disabled={busy} onChange={e => setColor(e.target.value)}>
+            {PROJECT_COLORS.map(c => <option key={c} value={c}>{c[0].toUpperCase() + c.slice(1)}</option>)}
+          </select>
+          <span className="project-color-swatch" style={{ backgroundColor: NOTION_HEX[color] }} aria-hidden="true" />
+        </label>
+        {err && <p className="sub" role="alert" style={{ color: "var(--critical)" }}>{err}</p>}
+        <div className="project-color-actions">
+          <button type="button" className="ghost" disabled={busy} onClick={onClose}>Cancel</button>
+          <button className="primary" disabled={busy || NOTION_HEX[color] === project.color}>{busy ? "Saving…" : "Save color"}</button>
+        </div>
+      </form>
+    </dialog>
   );
 }
 

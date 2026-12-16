@@ -4,12 +4,12 @@ import { loadConfig } from "./config.ts";
 import { claimAutoRun, correctTransitionTime, deleteActivityComment, hasAutoRunClaim, readActivity, readContextUrl, recordActivity, recordTransition, writeContextUrl } from "./board-activity.ts";
 import { displayDispatchResult, emmyPrMarker } from "./emmy-pr.ts";
 import { findGithubPullByMarker, githubPullPath, isGithubPullMerged } from "./github-pr.ts";
-import { createPage, deleteBlock, getPage, hasNotion, listImageBlocks, type NotionPage, queryDataSource, read, trashPage, updatePage, uploadImageBlock, write } from "./notion.ts";
+import { createPage, deleteBlock, getPage, hasNotion, listImageBlocks, type NotionPage, queryDataSource, read, selectOptions, trashPage, updatePage, uploadImageBlock, write } from "./notion.ts";
 import { sampleBoard } from "./board-sample.ts";
 import { cancellable, isRunning } from "./run-state.ts";
 import { localParts, parseIsoDate, weekRangeLabel, zonedToUtc } from "./time.ts";
 import type { AppConfig } from "./types.ts";
-import { AGENTS, AREAS, boardAgentOptions, cardTitle, compareWeekCards, COLUMNS, COMMENT_LIMIT, imageFileError, isContextUrl, isDueDate, isLinusWebhookAgent, normalizeAgent, NOTION_HEX, PRIORITIES, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type Column, type NewCard, type NewProject, type Project, type RoutableAgentName } from "./board-shared.ts";
+import { AGENTS, AREAS, boardAgentOptions, cardTitle, compareWeekCards, COLUMNS, COMMENT_LIMIT, imageFileError, isContextUrl, isDueDate, isLinusWebhookAgent, normalizeAgent, NOTION_HEX, PRIORITIES, PROJECT_COLORS, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type Column, type NewCard, type NewProject, type Project, type RoutableAgentName } from "./board-shared.ts";
 
 // One Kanban for Notion tasks, Apps-sheet applications and agent cards. Each source stays its own source of
 // truth: this module maps its statuses onto the shared columns, and maps a move back to a status.
@@ -128,6 +128,28 @@ export async function createProject(input: NewProject): Promise<Project> {
   return projectFrom(page);
 }
 
+async function getProjectPage(id: string, projects: string) {
+  const page = await getPage(id);
+  if (page.parent.data_source_id?.replaceAll("-", "") !== projects.replaceAll("-", "")) throw new Error("Not a board project");
+  return page;
+}
+
+export async function updateProjectColor(id: unknown, color: unknown): Promise<Project> {
+  if (typeof id !== "string" || !id.trim()) throw new Error("No project id");
+  if (typeof color !== "string" || !PROJECT_COLORS.includes(color)) throw new Error("Pick a project color");
+  const projectId = id.trim();
+  if (!hasNotion()) return sampleBoard.updateProjectColor(projectId, NOTION_HEX[color]);
+
+  const projects = loadConfig().board?.notion.projects;
+  if (!projects) throw new Error("No projects data source configured");
+  const page = await getProjectPage(projectId, projects);
+  const options = await selectOptions(projects, "Color");
+  const option = options.find(o => o.name.toLowerCase() === color);
+  const updated = await updatePage(page.id, { Color: option ? { select: { id: option.id } } : write.select(color) });
+  if (!updated) throw new Error("Notion did not return the updated project");
+  return projectFrom(updated);
+}
+
 export async function deleteProject(id: string): Promise<void> {
   if (typeof id !== "string" || !id.trim()) throw new Error("No project id");
   id = id.trim();
@@ -136,8 +158,7 @@ export async function deleteProject(id: string): Promise<void> {
   const { projects, tasks } = loadConfig().board?.notion ?? {};
   if (!projects) throw new Error("No projects data source configured");
   if (!tasks) throw new Error("No tasks data source configured");
-  const page = await getPage(id);
-  if (page.parent.data_source_id?.replaceAll("-", "") !== projects.replaceAll("-", "")) throw new Error("Not a board project");
+  const page = await getProjectPage(id, projects);
 
   const projectArea = read.select(page, "Area");
   const linkedTasks = await queryDataSource(tasks, { property: P.project, relation: { contains: page.id } });
