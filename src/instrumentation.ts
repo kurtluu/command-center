@@ -6,6 +6,10 @@ export async function register() {
     const { startPrMergeLoop } = await import("./lib/board.ts");
     startPrMergeLoop(githubToken);
   }
+  if (process.env.NODE_ENV === "production" && process.env.NOTION_TOKEN && process.env.BOARD_AUTO_RUN !== "off") {
+    const { startAutoRunLoop } = await import("./lib/agents.ts");
+    startAutoRunLoop();
+  }
   const on = process.env.ALERTS === "on" || (process.env.NODE_ENV === "production" && process.env.ALERTS !== "off");
   if (!on) return;
   const { startAlertLoop } = await import("./lib/alerts.ts");

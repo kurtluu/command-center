@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { CardActivity } from "./board-shared.ts";
 import { replaceFile } from "./replace-file.ts";
@@ -12,6 +12,24 @@ const sampleActivity = (g.__ccSampleActivity ??= new Map());
 function activityFile(key: string) {
   const name = createHash("sha256").update(key).digest("hex");
   return join(process.env.COMMAND_CENTER_ACTIVITY_DIR || "fixtures/card-activity", `${name}.jsonl`);
+}
+
+const autoRunFile = (key: string) => `${activityFile(key)}.auto-run`;
+
+export function hasAutoRunClaim(key: string) {
+  return existsSync(autoRunFile(key));
+}
+
+export function claimAutoRun(key: string): boolean {
+  const file = autoRunFile(key);
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  try {
+    writeFileSync(file, "", { flag: "wx", mode: 0o600 });
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw err;
+  }
 }
 
 export function migrateLegacyActivity(from: string, to: string) {

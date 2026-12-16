@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { getAgentCard, setAgentState } from "./board.ts";
+import { beginAutoRun, getAgentCard, listWeekAutoCardIds, setAgentState } from "./board.ts";
 import { isLinusWebhookAgent, type AgentName, type Card, type RoutableAgentName } from "./board-shared.ts";
 import { loadConfig } from "./config.ts";
 import { AUTO_DISPATCH_CONFIRMATION, LINUS_DISPATCH_CONFIRMATION, newEmmyPrMarker } from "./emmy-pr.ts";
@@ -62,6 +62,11 @@ export async function startRun(id: string): Promise<void> {
     running.delete(id);
     throw e;
   }
+  runCard(card);
+}
+
+function runCard(card: Card) {
+  const { id } = card;
   void (async () => {
     const started = Date.now();
     try {
@@ -102,7 +107,7 @@ export async function startRun(id: string): Promise<void> {
   })();
 }
 
-async function runLinus(card: Card): Promise<string> {
+function linusWebhookConfig() {
   const configuredUrl = process.env.EMMY_WEBHOOK_URL?.trim();
   const secret = process.env.EMMY_WEBHOOK_SECRET?.trim();
   if (!configuredUrl || !secret) throw new Error("Linus isn't configured: set EMMY_WEBHOOK_URL and EMMY_WEBHOOK_SECRET in .env.local.");
@@ -110,7 +115,11 @@ async function runLinus(card: Card): Promise<string> {
   if (!url || (url.protocol !== "https:" && !(url.protocol === "http:" && url.hostname === "127.0.0.1"))) {
     throw new Error("Set EMMY_WEBHOOK_URL to a valid HTTPS URL.");
   }
+  return { url, secret };
+}
 
+async function runLinus(card: Card): Promise<string> {
+  const { url, secret } = linusWebhookConfig();
   const auto = card.agent === "Auto";
   const marker = newEmmyPrMarker(card.id);
   const availableAgents = auto ? configuredRoutableAgents() : null;
@@ -148,6 +157,37 @@ async function runLinus(card: Card): Promise<string> {
   void res.body?.cancel().catch(() => {});
   if (!res.ok) throw new Error(`Linus webhook returned HTTP ${res.status}. Check the webhook settings in Devin.`);
   return `${auto ? AUTO_DISPATCH_CONFIRMATION : LINUS_DISPATCH_CONFIRMATION}\n${marker}`;
+}
+
+const g = globalThis as typeof globalThis & { __ccAutoRunLoop?: boolean };
+
+export async function runReadyAutoCards() {
+  if (!hasNotion() || !process.env.EMMY_WEBHOOK_URL?.trim() || !process.env.EMMY_WEBHOOK_SECRET?.trim()) return;
+  linusWebhookConfig();
+  for (const id of await listWeekAutoCardIds()) {
+    if (running.has(id)) continue;
+    running.set(id, Date.now());
+    let card: Card | undefined;
+    try {
+      card = await beginAutoRun(id);
+    } catch (err) {
+      console.error(`[auto-run] Could not start ${id}:`, err);
+    } finally {
+      if (!card) running.delete(id);
+    }
+    if (card) runCard(card);
+  }
+}
+
+export function startAutoRunLoop() {
+  if (g.__ccAutoRunLoop) return;
+  g.__ccAutoRunLoop = true;
+  const tick = async () => {
+    try { await runReadyAutoCards(); }
+    catch (err) { console.error("[auto-run] Check failed:", err); }
+    setTimeout(tick, 30 * 60_000).unref();
+  };
+  void tick();
 }
 
 const fakeRun = (card: Card) =>
