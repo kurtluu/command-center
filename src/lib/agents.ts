@@ -153,6 +153,9 @@ function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => 
           : card.agent === "Antigravity" ? cfg.antigravity : cfg.claude;
         if (isRepositoryCard(card, cfg.repoProjectIds)) {
           if (!agent) throw new Error("This agent is not configured.");
+          if (card.agent === "Aifred" && agent.ssh) {
+            throw new Error("Aifred repository runs require a local Hermes CLI so cancellation can stop the agent.");
+          }
           if (agent.ssh && !["localhost", "127.0.0.1", "::1"].includes(agent.ssh.host)) {
             throw new Error("Repository worktrees require a local agent or SSH to the same machine.");
           }

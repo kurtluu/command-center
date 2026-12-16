@@ -126,7 +126,8 @@ be writable by the agent's account without an interactive credential prompt. For
 runs, install a Hermes CLI that supports `chat --query-file -` and use a local terminal backend with no fixed
 terminal working directory in the CLI's Hermes configuration. The launcher defaults to `hermes` on the
 mini's PATH; override the command with `board.agents.hermes.cli.command` and optional CLI arguments with
-`board.agents.hermes.cli.args`. For SSH CLI configurations, repository worktrees require SSH to the same mini.
+`board.agents.hermes.cli.args`. Aifred repository runs must launch directly, not over SSH, so the board can
+stop the process on cancellation. Claude Code and Antigravity can use SSH to the same mini.
 
 At the end of a successful run, the board removes the worktree only if it is clean (including ignored files)
 and either has no commits beyond its starting point or its tip is on the matching remote branch. It keeps the

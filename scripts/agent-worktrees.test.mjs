@@ -117,6 +117,8 @@ printf '%s\\n' "stub result"
     COMMAND_CENTER_CONFIG: join(dir, "config.json"),
     COMMAND_CENTER_ACTIVITY_DIR: join(dir, "activity"),
     CAPTURE: capture,
+    PATH: `${join(dir, "bin")}:${process.env.PATH}`,
+    SSH_HOME: dir,
   };
   const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
   const originalCwd = process.cwd();
@@ -171,8 +173,6 @@ printf '%s\\n' "stub result"
 for last do :; done
 cd "$SSH_HOME" && exec /bin/sh -c "$last"
 `, { mode: 0o700 });
-  t.mock.property(process.env, "PATH", `${bin}:${process.env.PATH}`);
-  t.mock.property(process.env, "SSH_HOME", dir);
   config.board.agents.vaultDir = "notes";
   config.board.agents.claude.ssh = { host: "localhost", identity: "unused" };
   writeFileSync(env.COMMAND_CENTER_CONFIG, JSON.stringify(config));
@@ -188,5 +188,18 @@ cd "$SSH_HOME" && exec /bin/sh -c "$last"
   for (let i = 0; i < 200 && isRunning(page.id); i++) await setTimeout(10);
   assert.equal(page.properties.Status.status.name, "Waiting");
   assert.match(page.properties.Result.rich_text[0].text.content, /vaultDir cannot be inside/);
+
+  const previousCapture = readFileSync(capture, "utf8");
+  const existingWorktrees = git(live, "worktree", "list", "--porcelain");
+  config.board.agents.hermes.cli.ssh = { host: "localhost", identity: "unused" };
+  writeFileSync(env.COMMAND_CENTER_CONFIG, JSON.stringify(config));
+  page.properties.Agent.select.name = "Aifred";
+  page.properties.Request.rich_text = [{ plain_text: "Workspace: command-center" }];
+  await startRun(page.id);
+  for (let i = 0; i < 200 && isRunning(page.id); i++) await setTimeout(10);
+  assert.equal(page.properties.Status.status.name, "Waiting");
+  assert.match(page.properties.Result.rich_text[0].text.content, /require a local Hermes CLI/);
+  assert.equal(readFileSync(capture, "utf8"), previousCapture);
+  assert.equal(git(live, "worktree", "list", "--porcelain"), existingWorktrees);
   assert.equal(git(live, "status", "--porcelain"), "");
 });
