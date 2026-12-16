@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { assertAgentConfigured, startRun } from "./agents.ts";
-import { editCard, findNotionTaskIdByTitle, moveCard } from "./board.ts";
+import { ActiveCardRunError, editCard, findNotionTaskIdByTitle, moveCard, TaskTitleMatchError } from "./board.ts";
 import { resolveRoutableAgent, type RoutableAgentName } from "./board-shared.ts";
 import { hasNotion } from "./notion.ts";
 
@@ -102,6 +102,12 @@ export async function handleBoardDispatch(request: Request): Promise<Response> {
     try {
       return Response.json(await completeCard(body, body.id !== undefined ? body.id : body.card_id));
     } catch (err) {
+      if (err instanceof TaskTitleMatchError) {
+        return Response.json({ error: err.message, candidates: err.candidates }, { status: 400 });
+      }
+      if (err instanceof ActiveCardRunError) {
+        return Response.json({ error: err.message }, { status: 409 });
+      }
       return Response.json({ error: (err as Error).message }, { status: 400 });
     }
   }

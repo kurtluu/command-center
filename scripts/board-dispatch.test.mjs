@@ -306,7 +306,10 @@ test("POST /api/board/dispatch completes an existing Notion task by id or exact 
     parent: { data_source_id: "YOUR_TASKS_DATA_SOURCE_ID" },
   });
   const pages = [page("first", "Shipped card"), page("second", "Another card"),
-    page("third", "Duplicate"), page("fourth", "Duplicate"), page("fifth", "Already shipped")];
+    page("third", "Duplicate"), page("fourth", "Duplicate"), page("fifth", "Already shipped"),
+    page("punctuation", "BOARD — Edit card details   inline"),
+    page("reordered", "Inline editing for card details"),
+    ...Array.from({ length: 11 }, (_, i) => page(`board-${i}`, `Board task ${i}`))];
   pages[4].properties.Status.status.name = "Done";
   pages[4].properties.Completed = { date: { start: "2025-02-11" } };
   const calls = [];
@@ -315,11 +318,16 @@ test("POST /api/board/dispatch completes an existing Notion task by id or exact 
     calls.push(String(url));
     if (String(url).endsWith("/data_sources/YOUR_TASKS_DATA_SOURCE_ID/query")) {
       const { filter, start_cursor } = JSON.parse(init.body);
-      assert.equal(filter.property, "Name");
-      const title = filter.title.equals;
-      const matches = pages.filter(p => p.properties.Name.title[0].plain_text.toLowerCase() === title.toLowerCase());
-      const index = start_cursor ? 1 : 0;
-      return Response.json({ results: matches.slice(index, index + 1), has_more: matches.length > index + 1, next_cursor: "next" });
+      const matches = pages.filter(p => {
+        const title = p.properties.Name.title[0].plain_text.toLowerCase();
+        return (filter.or ?? [filter]).some(condition => {
+          assert.equal(condition.property, "Name");
+          return condition.title.equals !== undefined ? title === condition.title.equals.toLowerCase()
+            : title.includes(condition.title.contains.toLowerCase());
+        });
+      });
+      const index = Number(start_cursor ?? 0);
+      return Response.json({ results: matches.slice(index, index + 1), has_more: matches.length > index + 1, next_cursor: String(index + 1) });
     }
     const target = pages.find(p => String(url) === `https://api.notion.com/v1/pages/${p.id}`);
     if (!target) return new Response("Not found", { status: 404 });
@@ -335,6 +343,9 @@ test("POST /api/board/dispatch completes an existing Notion task by id or exact 
   const send = (body, headers = { authorization: "Bearer dispatch-secret" }) =>
     handleBoardDispatch(dispatchRequest(body, headers));
   assert.equal((await send({ ...input, id: "first" }, {})).status, 401);
+  const unauthorized = await send({ ...input, title: "Board: edit card details inline" }, {});
+  assert.equal(unauthorized.status, 401);
+  assert.deepEqual(await unauthorized.json(), { error: "Unauthorized" });
   for (const body of [
     { ...input, id: "first", completed_at: undefined },
     { ...input, id: "first", completed_at: "2025-02-30T12:00:00Z" },
@@ -349,7 +360,37 @@ test("POST /api/board/dispatch completes an existing Notion task by id or exact 
   for (const title of ["Nonexistent", "shipped card", "Duplicate"]) {
     assert.equal((await send({ ...input, title })).status, 400);
   }
+  const lookupError = "Expected exactly one board task with that title";
+  const candidate = (id, title) => ({ id, title, status: "Needs review" });
+  const missing = await send({ ...input, title: "Nonexistent" });
+  assert.deepEqual(await missing.json(), { error: lookupError, candidates: [] });
+  const duplicates = await send({ ...input, title: "Duplicate" });
+  assert.deepEqual(await duplicates.json(), { error: lookupError, candidates: [
+    candidate("third", "Duplicate"), candidate("fourth", "Duplicate"),
+  ] });
+  const near = await send({ ...input, title: "Board: edit card details inline" });
+  assert.equal(near.status, 400);
+  const result = await near.json();
+  assert.equal(result.error, lookupError);
+  assert.equal(result.candidates.length, 10);
+  assert.deepEqual(result.candidates.slice(0, 2), [
+    candidate("punctuation", "BOARD — Edit card details   inline"),
+    candidate("reordered", "Inline editing for card details"),
+  ]);
   assert.equal(writes.length, 0);
+
+  running.set("first", Date.now());
+  try {
+    for (const selector of [{ id: "first" }, { title: "Shipped card" }]) {
+      const conflict = await send({ ...input, ...selector });
+      assert.equal(conflict.status, 409);
+      assert.deepEqual(await conflict.json(), { error: "Card has an active agent run; wait for it to finish" });
+    }
+    assert.equal(writes.length, 0);
+    assert.deepEqual(await getCardActivity("first"), []);
+  } finally {
+    running.delete("first");
+  }
 
   const completed_at = "2025-02-11T01:45:12.000Z";
   for (const [id, selector] of [["first", { id: "first" }], ["second", { title: "Another card" }]]) {

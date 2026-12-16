@@ -184,6 +184,10 @@ You can use `title` instead of `id` if exactly one task has that exact title.
 Send a past or current ISO timestamp with a time zone. The UTC date goes into Notion's
 `Completed` property; the full timestamp appears in card activity. For a card already
 Done, this corrects its completion date and activity timestamp. Identical retries do not write again.
+If the title does not identify exactly one task, the API returns `400` with
+`candidates: [{id, title, status}]` for exact duplicates or up to ten near matches.
+Use the confirmed card's `id` to retry. If the selected card has an active agent run,
+the API returns `409` without changing the card.
 
 If Linus reaches the mini from outside your tailnet, expose only `/api/board/dispatch` through a reverse proxy — do not put the full dashboard on Tailscale Funnel.
 
