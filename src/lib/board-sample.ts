@@ -1,19 +1,27 @@
-import { AREAS, COLUMNS, NOTION_HEX, type Board, type Card, type Column, type NewCard, type Project } from "./board-shared.ts";
+import { AREAS, cardTitle, COLUMNS, isLinusWebhookAgent, localDate, NOTION_HEX, type Board, type Card, type CardEdits, type CardImage, type Column, type NewCard, type NewProject, type Project } from "./board-shared.ts";
 import { appColumn } from "./apps.ts";
 
-// In-memory board for development without NOTION_TOKEN. Moves and new cards last until the server restarts.
+// In-memory board for development without NOTION_TOKEN. Changes last until the server restarts.
 
-const projects: Project[] = [
+const g = globalThis as typeof globalThis & {
+  __ccSampleCards?: { cards: Card[]; n: number };
+  __ccSampleProjects?: Project[];
+  __ccSampleImages?: Map<string, CardImage[]>;
+};
+const projects = (g.__ccSampleProjects ??= [
   { id: "p-cc", name: "Command Center", area: "Side Projects", color: NOTION_HEX.purple, active: true, link: null, url: "#" },
   { id: "p-ns", name: "Nightshift", area: "Vault / AI", color: NOTION_HEX.blue, active: true, link: null, url: "#" },
   { id: "p-hm", name: "Home agent (Hermes)", area: "Vault / AI", color: NOTION_HEX.pink, active: true, link: null, url: "#" },
   { id: "p-pf", name: "Portfolio site", area: "Portfolio", color: NOTION_HEX.green, active: true, link: null, url: "#" },
   { id: "p-dj", name: "DJ Tool", area: "Side Projects", color: NOTION_HEX.orange, active: false, link: null, url: "#" },
-];
+]);
 
-let n = 0;
+const inDays = (n: number) => localDate(new Date(Date.now() + n * 86_400_000));
+
+const state = (g.__ccSampleCards ??= { cards: [], n: 0 });
+const images = (g.__ccSampleImages ??= new Map<string, CardImage[]>());
 const card = (c: Partial<Card> & Pick<Card, "title" | "column" | "source">): Card =>
-  ({ id: c.source === "app" ? `app:s${++n}` : `s${++n}`, status: c.status ?? c.column, area: null, projectId: null, sort: n, url: "#", ...c });
+  ({ id: c.source === "app" ? `app:s${++state.n}` : `s${++state.n}`, status: c.status ?? c.column, area: null, projectId: null, sort: state.n, url: "#", ...c });
 
 const discordResult = `# Discord ideas digest
 
@@ -43,39 +51,92 @@ follow_up: Next Friday
 Ask one channel to volunteer, draft the first digest by hand, and review it with two readers before automating collection. See the [Discord community moderation guide](https://discord.com/moderation) for guidance on working with channel moderators.
 `;
 
-let cards: Card[] = [
-  card({ source: "task", title: "Mock interview: system design", column: "week", area: "Job Search" }),
-  card({ source: "task", title: "Read debriefs", subtitle: "three companies", column: "backlog", area: "Job Search" }),
+if (!state.n) state.cards = [
+  card({ source: "task", title: "Mock interview: system design", column: "week", area: "Job Search", priority: "High", due: inDays(2), start: `${inDays(1)}T10:00`, end: `${inDays(1)}T11:30` }),
+  card({ source: "task", ...cardTitle("Read debriefs\nthree companies"), column: "backlog", area: "Job Search" }),
   card({ source: "task", title: "Board tab: drag and drop", column: "doing", area: "Side Projects", projectId: "p-cc" }),
   card({ source: "task", title: "Weather card", column: "done", area: "Side Projects", projectId: "p-cc" }),
   card({ source: "task", title: "Planner prompt: fewer fun builds", column: "backlog", area: "Vault / AI", projectId: "p-ns" }),
   card({ source: "task", title: "Memory handling: RAG vs. notes", column: "doing", area: "Vault / AI", projectId: "p-hm" }),
-  card({ source: "task", title: "Case study page for the board", column: "week", area: "Portfolio", projectId: "p-pf" }),
+  card({ source: "task", title: "Case study page for the board", column: "week", area: "Portfolio", projectId: "p-pf", due: inDays(5) }),
   card({ source: "task", title: "Book dentist", column: "backlog", area: "Personal" }),
   card({ source: "task", title: "Return shoes", column: "waiting", area: "Personal" }),
   card({ source: "agent", title: "Research the next interviewer", column: "backlog", area: "Job Search", agent: "Claude Code", request: "Find the interviewer's background and write 5 tailored questions to ask." }),
+  card({ source: "agent", title: "Draft case study outline", column: "week", area: "Portfolio", projectId: "p-pf", priority: "Medium", due: inDays(4), start: inDays(0), end: inDays(3), agent: "Antigravity", request: "Outline the Command Center case study with architecture notes and screenshots to capture." }),
+  card({ source: "agent", title: "Review the case study outline", column: "backlog", area: "Portfolio", projectId: "p-pf", agent: "Linus", request: "Suggest improvements to the Command Center case study outline." }),
   card({ source: "agent", title: "Summarize this week's Discord ideas", column: "waiting", status: "Needs review", area: "Vault / AI", agent: "Hermes", meta: "Agent finished · review the result", result: discordResult }),
   card({ source: "app", title: "Acme Voice AI", subtitle: "Solutions Engineer", column: "doing", status: "HM Interview", area: "Job Search", meta: "Next: HM interview · 12/10" }),
   card({ source: "app", title: "Example Labs", subtitle: "Forward Deployed Engineer", column: "waiting", status: "Pending", area: "Job Search", meta: "Applied 12/01" }),
   card({ source: "app", title: "Sample Corp", subtitle: "Sales Engineer", column: "done", status: "Rejected", area: "Job Search", meta: "Applied 11/18" }),
+  card({ source: "task", title: "Send thank-you notes", column: "week", area: "Job Search", priority: "High", due: inDays(-1) }),
+  card({ source: "task", title: "Renew passport", column: "week", area: "Personal", priority: "Low" }),
+  card({ source: "agent", title: "Triage weekly backlog and pick an agent", column: "week", area: "Vault / AI", projectId: "p-cc", agent: "Auto", request: "Pick whether Hermes, Claude Code, Antigravity, or Linus should handle this task and run it." }),
 ];
 
-function sampleBoard(): Board {
-  return { source: "sample", columns: COLUMNS, areas: AREAS, projects, cards: cards.map(c => ({ ...c })), warnings: [], fetchedAt: Date.now() };
+function sampleBoard(): Omit<Board, "weekLabel"> {
+  const visibleCards = state.cards.map(c => ({ ...c, area: c.area ?? projects.find(p => p.id === c.projectId)?.area ?? null }));
+  return { source: "sample", columns: COLUMNS, areas: AREAS, projects: projects.map(p => ({ ...p })), cards: visibleCards, warnings: [], fetchedAt: Date.now() };
 }
 
-const touch = (id: string, f: (c: Card) => Card) => { cards = cards.map(c => (c.id === id ? { ...f(c), sort: -Date.now() } : c)); };
+const touch = (id: string, f: (c: Card) => Card) => { state.cards = state.cards.map(c => (c.id === id ? { ...f(c), sort: -Date.now() } : c)); };
 
 sampleBoard.move = async (id: string, column: Column) => touch(id, c => ({ ...c, column, status: column }));
 sampleBoard.setApp = async (id: string, status: string) => touch(id, c => ({ ...c, status, column: appColumn(status, 0) ?? "waiting" }));
 sampleBoard.add = async (c: NewCard & { column: Column }) => {
-  cards.push(card({ source: c.agent ? "agent" : "task", title: c.title, column: c.column, area: c.area ?? null, projectId: c.projectId ?? null, agent: c.agent ?? undefined, request: c.request }));
-  cards[cards.length - 1].sort = -Date.now();
+  const added = card({ source: c.agent ? "agent" : "task", ...cardTitle(c.title), column: c.column, area: c.area ?? null, projectId: c.projectId ?? null, agent: c.agent ?? undefined, request: c.request, priority: c.priority ?? undefined, due: c.due ?? undefined, start: c.start ?? undefined, end: (c.start && c.end) || undefined, sort: -Date.now() });
+  state.cards.push(added);
+  return added.id;
+};
+sampleBoard.images = (id: string) => images.get(id) ?? [];
+sampleBoard.addImage = (id: string, image: CardImage) => {
+  const next = [...sampleBoard.images(id), image];
+  images.set(id, next);
+  return next;
+};
+sampleBoard.removeImage = (id: string, imageId: string) => {
+  const current = sampleBoard.images(id);
+  const next = current.filter(image => image.id !== imageId);
+  if (next.length === current.length) throw new Error("No image found on this card");
+  if (next.length) images.set(id, next);
+  else images.delete(id);
+  return next;
+};
+sampleBoard.edit = async (id: string, { title, area, projectId, agent, request, priority, due, start, end }: CardEdits) => {
+  if (!state.cards.some(c => c.id === id && c.source !== "app")) throw new Error("Not a board task");
+  touch(id, c => ({
+    ...c,
+    ...(title !== undefined ? cardTitle(title) : {}),
+    ...(projectId !== undefined ? { projectId } : {}),
+    ...(area !== undefined ? { area } : {}),
+    ...(agent !== undefined ? { agent: agent ?? undefined, source: agent ? "agent" : "task" } : {}),
+    ...(request !== undefined ? { request: request || undefined } : {}),
+    ...(priority !== undefined ? { priority: priority ?? undefined } : {}),
+    ...(due !== undefined ? { due: due || undefined } : {}),
+    ...(start !== undefined ? { start: start || undefined, end: (start && end) || undefined } : {}),
+  }));
+};
+sampleBoard.remove = async (id: string) => {
+  if (!state.cards.some(c => c.id === id && c.source !== "app")) throw new Error("Not a board task");
+  state.cards = state.cards.filter(c => c.id !== id);
+  images.delete(id);
+};
+sampleBoard.addProject = ({ name, area }: NewProject): Project => {
+  const project = { id: `p-${crypto.randomUUID()}`, name, area: area ?? null, color: NOTION_HEX.gray, active: true, link: null, url: "#" };
+  projects.push(project);
+  return project;
+};
+sampleBoard.removeProject = (id: string) => {
+  const index = projects.findIndex(p => p.id === id);
+  if (index === -1) throw new Error("Not a board project");
+  const project = projects[index];
+  state.cards = state.cards.map(c => c.projectId === id ? { ...c, projectId: null, area: c.area ?? project.area } : c);
+  projects.splice(index, 1);
 };
 sampleBoard.agent = async (id: string, status: string, result?: string) =>
   touch(id, c => ({
     ...c, status, column: status === "Running" ? "doing" : "waiting",
-    meta: status === "Running" ? "Agent running…" : status === "Needs review" ? "Agent finished · review the result" : "Agent run failed",
+    meta: status === "Running" ? "Agent running…" : status === "Needs review" ? "Agent finished · review the result"
+      : isLinusWebhookAgent(c.agent) ? undefined : "Agent run failed",
     result: result ?? c.result,
   }));
 

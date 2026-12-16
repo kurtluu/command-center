@@ -9,11 +9,63 @@ export const COLUMNS = [
 ] as const;
 export type Column = (typeof COLUMNS)[number]["id"];
 
+export const ROUTABLE_AGENTS = ["Claude Code", "Antigravity", "Hermes", "Linus"] as const;
+export type RoutableAgentName = (typeof ROUTABLE_AGENTS)[number];
+
+export const AGENTS = ["Auto", ...ROUTABLE_AGENTS] as const;
+export type AgentName = (typeof AGENTS)[number];
+
+export const normalizeAgent = <T extends string | null | undefined>(agent: T) =>
+  agent === "Emmy" ? "Linus" as const : agent;
+
+export const isLinusWebhookAgent = (agent: string | null | undefined): boolean =>
+  agent === "Linus" || agent === "Auto";
+
+const ROUTABLE_AGENT_ALIASES: Record<string, RoutableAgentName> = {
+  claude: "Claude Code",
+  "claude code": "Claude Code",
+  antigravity: "Antigravity",
+  hermes: "Hermes",
+  linus: "Linus",
+};
+
+export function resolveRoutableAgent(input: unknown): RoutableAgentName | null {
+  if (typeof input !== "string") return null;
+  return ROUTABLE_AGENT_ALIASES[input.trim().toLowerCase()] ?? null;
+}
+
+export const PRIORITIES = ["High", "Medium", "Low"] as const;
+export type Priority = (typeof PRIORITIES)[number];
+
+export type CardActivity = {
+  id: string;
+  at: string;
+} & (
+  | { kind: "comment"; text: string }
+  | { kind: "status"; from: string; to: string }
+  | { kind: "result"; text: string; file?: string }
+);
+
+export const COMMENT_LIMIT = 4000;
+
+export type CardImage = { id: string; url: string; name: string; createdAt?: string };
+
+export const IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+const imageTypes = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml", "image/heic", "image/bmp"]);
+
+export function imageFileError(size: number, type: string): string | null {
+  if (!size) return "The image is empty";
+  if (!imageTypes.has(type)) return "Choose a PNG, JPEG, GIF, WebP, SVG, HEIC, or BMP image";
+  if (size > IMAGE_MAX_BYTES) return "Images can be at most 20 MB each";
+  return null;
+}
+
 export type Card = {
-  id: string; // notion page id, or "app:<row>"
+  id: string; // Notion page id, or "app:<stable id>"
   source: "task" | "agent" | "app";
   title: string;
   subtitle?: string;
+  fullTitle?: string;
   column: Column;
   status: string; // the source's own status text
   area: string | null;
@@ -21,9 +73,13 @@ export type Card = {
   meta?: string;
   notes?: string;
   url?: string; // open in Notion
-  agent?: "Claude Code" | "Hermes";
+  agent?: AgentName;
   request?: string;
   result?: string;
+  priority?: Priority;
+  due?: string; // YYYY-MM-DD
+  start?: string; // YYYY-MM-DD or YYYY-MM-DDTHH:mm, wall time in the board's time zone
+  end?: string; // same form as start
   sort: number; // lower first within a column
 };
 
@@ -33,6 +89,7 @@ export type Area = { name: string; color: string };
 export type Board = {
   source: "notion" | "sample";
   columns: typeof COLUMNS;
+  weekLabel: string;
   areas: Area[];
   projects: Project[];
   cards: Card[];
@@ -54,7 +111,70 @@ export const AREAS: Area[] = [
   { name: "Personal", color: NOTION_HEX.gray },
 ];
 
-export type NewCard = { title: string; area?: string | null; projectId?: string | null; agent?: Card["agent"] | null; request?: string; column?: Column };
+export type NewCard = {
+  title: string; area?: string | null; projectId?: string | null; agent?: Card["agent"] | null; request?: string; column?: Column;
+  priority?: Priority | null; due?: string | null;
+  start?: string | null; end?: string | null;
+};
+export type NewProject = { name: string; area?: string | null };
+export type CardEdits = Partial<Omit<NewCard, "column">>;
+
+export function isDueDate(s: unknown): s is string {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const t = Date.parse(`${s}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === s;
+}
+
+/** A schedule point: a real date, optionally with a 24h HH:mm time. */
+export function isScheduleTime(s: unknown): s is string {
+  if (typeof s !== "string") return false;
+  const m = /^(\d{4}-\d{2}-\d{2})(?:T([01]\d|2[0-3]):[0-5]\d)?$/.exec(s);
+  return Boolean(m && isDueDate(m[1]));
+}
+
+/** Why a start/end pair can't be saved, or null when it can. */
+export function scheduleError(start: unknown, end: unknown): string | null {
+  if (start != null && !isScheduleTime(start)) return "Start must be a date, optionally with a time";
+  if (end != null && !isScheduleTime(end)) return "End must be a date, optionally with a time";
+  if (end != null && start == null) return "Give a start before an end";
+  if (typeof start === "string" && typeof end === "string") {
+    if (start.includes("T") !== end.includes("T")) return "Give both start and end a time, or neither";
+    if (end < start) return "End can't be before start";
+  }
+  return null;
+}
+
+const shortDay = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+function clock(hm: string) {
+  const [h, m] = hm.split(":").map(Number);
+  return `${h % 12 || 12}${m ? `:${String(m).padStart(2, "0")}` : ""} ${h < 12 ? "AM" : "PM"}`;
+}
+const point = (s: string) => (s.includes("T") ? `${shortDay(s)} ${clock(s.slice(11, 16))}` : shortDay(s));
+
+/** A card's start and end, e.g. "12/16 9 AM – 11:30 AM", "12/16 – 12/18" or "Starts 12/16 9 AM". */
+export function scheduleLabel(start?: string, end?: string): string | null {
+  if (!start) return null;
+  if (!end || end === start) return end ? point(start) : `Starts ${point(start)}`;
+  if (start.includes("T") && start.slice(0, 10) === end.slice(0, 10)) return `${point(start)} – ${clock(end.slice(11, 16))}`;
+  return `${point(start)} – ${point(end)}`;
+}
+
+const priorityRank = (c: Card) => (c.priority ? PRIORITIES.indexOf(c.priority) : PRIORITIES.length);
+/** This week's order: highest priority first, then the earliest due date, then the earliest start, then the most recently changed. */
+export function compareWeekCards(a: Card, b: Card) {
+  return priorityRank(a) - priorityRank(b) || (a.due ?? "9999-12-31").localeCompare(b.due ?? "9999-12-31") ||
+    (a.start ?? "9999-12-31").localeCompare(b.start ?? "9999-12-31") || a.sort - b.sort;
+}
+
+/** Today as YYYY-MM-DD in the browser's (or server's) local time. */
+export function localDate(now = new Date()) {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+export function cardTitle(fullTitle: string) {
+  const [title, ...rest] = fullTitle.split("\n");
+  return { title, subtitle: rest.join(" · ") || undefined, fullTitle: rest.length ? fullTitle : undefined };
+}
 
 /** Status options offered on application cards, in pipeline order. */
 export const APP_STATUSES = ["Pending", "Recruiter Screen", "HM Interview", "Final Round", "Offer", "Rejected", "Withdrew"];

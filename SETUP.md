@@ -15,6 +15,7 @@ Google Calendar ──► Mac mini: next start (127.0.0.1:4321, launchd) ──�
    In "Testing" mode Google expires refresh tokens after 7 days. Unverified-but-published is fine for personal use
    (you'll click through an "unverified app" warning once).
 3. *Credentials* → Create credentials → OAuth client ID → **Desktop app** → download the JSON.
+   Keep OAuth downloads outside this checkout (for example, in `~/Downloads`).
 4. On the machine that will run the server:
    ```bash
    npm run google-auth -- ~/Downloads/client_secret_XXXX.json
@@ -46,6 +47,29 @@ This copies the code (never `fixtures/` or `.env*.local`), runs `npm ci` + `next
 `local.command-center` LaunchAgent, which starts at login and restarts on crash. Logs go to `~/Library/Logs/command-center*.log`.
 
 Changed only rules/targets? `deploy/deploy-mini.sh --no-build`. Config is re-read on every request.
+
+### Auto-update on pushes to `main` (once, on the mini)
+
+After this change lands on `main`, run the following as the logged-in Mac mini user. Use a
+GitHub URL that the mini can fetch without an interactive prompt for subsequent updates.
+
+```bash
+setup="$(mktemp -d)"
+git clone --depth 1 --branch main https://github.com/kurtluu/command-center.git "$setup"
+"$setup/deploy/install-auto-update.sh"
+```
+
+For a different clone URL (for example, SSH), use it in the clone command and set `REPO_URL`
+when running the installer. The installer converts the old rsynced `~/command-center` to a Git
+checkout: it replaces tracked files with `main`, keeping the mini's `.env.local`,
+`config/command-center.json`, and `fixtures/`. Back up any local edits to tracked files first.
+
+While that user is logged in, the updater checks GitHub every minute and builds and restarts
+Command Center when there is a new commit. No inbound connection or Tailscale change is needed.
+See `~/Library/Logs/command-center-updater.log` and `~/Library/Logs/command-center-updater.err.log`
+for results. After enabling it, stop using the MacBook rsync deploy so it cannot dirty the mini's
+checkout; push tracked changes to `main` instead. To disable automatic updates without stopping
+Command Center, run `~/command-center/deploy/install-auto-update.sh --uninstall` on the mini.
 
 ## 4. Tailscale (once, on the mini)
 
@@ -79,11 +103,99 @@ The Board reads and writes Notion's `To-Do's Kanban` and `Projects`. Without a t
    echo "NOTION_TOKEN=paste_secret_here" >> ~/command-center/.env.local
    launchctl kickstart -k gui/$(id -u)/local.command-center
    ```
+4. For card priority and due dates, add two properties to **To-Do's Kanban**: `Priority` (Select: High, Medium, Low)
+   and `Due` (Date). The This week column sorts by priority, then the earliest due date, then the earliest start,
+   then the most recently changed.
+5. For start and end times on cards, add a `Schedule` (Date) property to **To-Do's Kanban**. Turn on its End date
+   (and Include time for times). Cards show it as `12/16 9 AM – 11:30 AM` or `12/16 – 12/18`.
 
 Applications come from the `Apps` tab and need a Google token with the Sheets scope (see § 1); until then the
 board says so and shows tasks only. Agent cards run Claude Code (`~/.local/bin/claude`, in your notes folder: `board.agents.vaultDir`)
 or Hermes (its API on 127.0.0.1:8642, key read from `~/.hermes/.env`). Results are saved in
 `~/.local/share/command-center/runs/`. Paths are in `config/command-center.json` under `board`.
+
+Open a card to add a comment and view its activity history. Command Center keeps comments, status changes it
+makes, and agent results in the mini's local `fixtures/card-activity/` directory; keep it when migrating the board.
+It doesn't backfill earlier activity or track edits made directly in Notion or Sheets.
+
+The board reuses an `Application ID` column in the Apps sheet, or adds one and fills in missing IDs.
+When sorting a range, include that column so IDs move with their rows. When copying a row for a new
+application, leave the copied ID blank. If a card with an ID has no history, the board can adopt its
+older activity when the old key matches just one current row.
+
+To send an agent card to Linus, copy the HTTPS webhook URL and secret from the
+[Linus automation settings](https://app.devin.ai/automations/27aff9b3865b4b4d894e253f00aae74e)
+into `EMMY_WEBHOOK_URL` and `EMMY_WEBHOOK_SECRET` in the mini's gitignored
+`~/command-center/.env.local`, then restart the service. Select **Linus** (or **Auto** to let Linus pick the agent)
+when creating a card and press **Run** to send it. After Devin accepts it, the card
+moves to **Waiting** with a dispatch confirmation; results come back via Linus,
+not through the board. Existing Notion cards assigned to Emmy display as Linus
+and use the same webhook.
+
+For **Auto** cards, the webhook payload sets `routing: "auto"`, `requested_agent: "Auto"`,
+and `available_agents`, and tells Linus to pick between Hermes, Claude Code, Antigravity,
+or Linus.
+
+On the mini, the production server checks at startup and every 30 minutes for Notion cards in **This week**
+assigned to **Auto** that have no previous run result or activity. It uses the same Linus webhook as **Run**
+and doesn't need another LLM or a board read endpoint. The mini records each automatic attempt in
+`fixtures/card-activity/` (or `COMMAND_CENTER_ACTIVITY_DIR`) before sending, so moving the card back to
+**This week** or restarting the mini won't send it again. If an attempt fails or is interrupted, use **Run**
+to retry manually. Set `BOARD_AUTO_RUN=off` in `.env.local` and restart to turn off the check.
+
+### Board dispatch API (let Linus route cards to local agents)
+
+`POST /api/board/dispatch` lets Linus reassign a board card's agent and trigger its **Run** on the Mac mini.
+
+1. Generate a random secret and add it only to the mini's gitignored `~/command-center/.env.local` (never commit it):
+   ```bash
+   echo "BOARD_API_SECRET=$(openssl rand -hex 32)" >> ~/command-center/.env.local
+   launchctl kickstart -k gui/$(id -u)/local.command-center
+   ```
+   Store the same secret in Linus's Devin secrets. If `BOARD_API_SECRET` is unset, the endpoint returns `503`.
+2. Authenticate every request with `Authorization: Bearer <BOARD_API_SECRET>` (or `X-Board-Api-Secret: <BOARD_API_SECRET>`).
+   Missing or invalid credentials return `401`.
+3. Send a JSON body:
+   ```json
+   {
+     "id": "<notion-card-id>",
+     "agent": "Hermes",
+     "run": true
+   }
+   ```
+   - `id` (or `card_id`): the board card's Notion page ID (the same `card_id` sent in the webhook payload).
+   - `agent`: one of `Hermes`, `Claude` (or `Claude Code`), `Antigravity`, or `Linus` (case-insensitive). `Auto` is rejected here.
+   - `run` (optional boolean): whether to trigger **Run** after setting the agent. Defaults to `true` for local agents (`Hermes`, `Claude Code`, `Antigravity`) and `false` for `Linus` so Linus can claim a card without re-triggering its own webhook.
+4. Response (`200 OK`):
+   ```json
+   { "ok": true, "id": "<notion-card-id>", "agent": "Hermes", "started": true }
+   ```
+   Example:
+   ```bash
+   curl -X POST http://127.0.0.1:4321/api/board/dispatch \
+     -H "Authorization: Bearer $BOARD_API_SECRET" \
+     -H "Content-Type: application/json" \
+     -d '{"id":"<notion-card-id>","agent":"Claude"}'
+   ```
+   If Linus reaches the mini from outside your tailnet, expose only `/api/board/dispatch` through a reverse proxy — do not put the full dashboard on Tailscale Funnel.
+
+### Move cards to Done when their pull request merges
+
+1. Add a URL property named `Pull Request` to **To-Do's Kanban** in Notion.
+2. On the mini, set `GITHUB_TOKEN` in `~/command-center/.env.local` to a GitHub token
+   with read-only **Pull requests** permission for the repositories being tracked,
+   and set `GITHUB_PR_SEARCH_OWNER=kurtluu` (or the GitHub user/organization that owns
+   the target repositories). Restart the service as above.
+
+For new Linus runs, the dispatch includes a `pull_request_marker` and asks Linus to copy
+it verbatim onto its own line in the PR body. The board fills `Pull Request` when it
+finds one matching PR. Linus does not need to write to Notion. PRs opened from runs
+dispatched before this feature have no marker; link those manually in Notion if needed.
+
+The production server checks linked **Waiting / Needs review** cards every five minutes,
+even when the board is closed. It only moves a card when GitHub confirms its PR merged;
+open, closed-but-unmerged, or inaccessible PRs leave the card where it is.
+No inbound webhook or Tailscale change is needed.
 
 **Notes folder inside ~/Documents, ~/Desktop or iCloud Drive?** macOS doesn't let a background service open
 those folders, so a Claude Code run hangs before it starts. Either give the service's `node` Full Disk Access
@@ -115,7 +227,8 @@ the **Messages app on the mini**, so that Mac must be signed in to iMessage. Ide
 1. In `config/command-center.json`, set `alerts.imessage.to` to your phone number (`+15551234567`) or Apple ID email.
    Empty means dry run: alerts are logged but not sent. Tune the rest of `alerts` (caps, quiet hours, checkpoints)
    to taste. `npm run alerts:preview -- --sweep 2026-11-30 7` shows what a past week would have sent.
-2. Deploy (`deploy/deploy-mini.sh --no-build` if only the config changed).
+2. If auto-update is enabled, edit that local config on the mini rather than redeploying from the MacBook.
+   Otherwise, deploy as above (`deploy/deploy-mini.sh --no-build` if only the config changed).
 3. Send a test **on the mini** while you can see its screen (Screen Sharing works):
    ```bash
    curl -X POST http://127.0.0.1:4321/api/alerts/test

@@ -1,16 +1,21 @@
-import { getAppCards, setAppStatus } from "./apps.ts";
+import { randomUUID } from "node:crypto";
+import { getAppActivityId, getAppCards, setAppStatus } from "./apps.ts";
 import { loadConfig } from "./config.ts";
-import { createPage, hasNotion, type NotionPage, queryDataSource, read, updatePage, write } from "./notion.ts";
+import { claimAutoRun, deleteActivityComment, hasAutoRunClaim, readActivity, recordActivity, recordTransition } from "./board-activity.ts";
+import { displayDispatchResult, emmyPrMarker } from "./emmy-pr.ts";
+import { findGithubPullByMarker, githubPullPath, isGithubPullMerged } from "./github-pr.ts";
+import { createPage, deleteBlock, getPage, hasNotion, listImageBlocks, type NotionPage, queryDataSource, read, trashPage, updatePage, uploadImageBlock, write } from "./notion.ts";
 import { sampleBoard } from "./board-sample.ts";
 import { isRunning } from "./run-state.ts";
+import { localParts, parseIsoDate, weekRangeLabel, zonedToUtc } from "./time.ts";
 import type { AppConfig } from "./types.ts";
-import { AREAS, COLUMNS, NOTION_HEX, type Board, type Card, type Column, type NewCard, type Project } from "./board-shared.ts";
+import { AGENTS, AREAS, cardTitle, COLUMNS, COMMENT_LIMIT, imageFileError, isDueDate, isLinusWebhookAgent, normalizeAgent, NOTION_HEX, PRIORITIES, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type Column, type NewCard, type NewProject, type Project } from "./board-shared.ts";
 
 // One Kanban for Notion tasks, Apps-sheet applications and agent cards. Each source stays its own source of
 // truth: this module maps its statuses onto the shared columns, and maps a move back to a status.
 
 export { AREAS, COLUMNS, NOTION_HEX } from "./board-shared.ts";
-export type { Area, Board, Card, Column, NewCard, Project } from "./board-shared.ts";
+export type { Area, Board, Card, CardEdits, Column, NewCard, Priority, Project } from "./board-shared.ts";
 
 // Task status ⇄ column. "Running" and "Needs review" belong to agent runs.
 const STATUS_TO_COLUMN: Record<string, Column> = {
@@ -18,28 +23,75 @@ const STATUS_TO_COLUMN: Record<string, Column> = {
 };
 const COLUMN_TO_STATUS: Record<Column, string> = { backlog: "To-Do's", week: "This week", doing: "In progress", waiting: "Waiting", done: "Done" };
 
-const P = { name: "Name", status: "Status", area: "Project", project: "Linked project", agent: "Agent", request: "Request", result: "Result", completed: "Completed" };
+const P = { name: "Name", status: "Status", area: "Project", project: "Linked project", agent: "Agent", request: "Request", result: "Result", completed: "Completed", priority: "Priority", due: "Due", schedule: "Schedule", pullRequest: "Pull Request" };
+const OPTIONAL_CARD_PROPERTIES = [P.priority, P.due, P.schedule];
 
 const INTERRUPTED = "Run interrupted: the Command Center restarted while this was running. Press Run again.";
+const taskStatus = (p: NotionPage) => read.status(p, P.status) || COLUMN_TO_STATUS.backlog;
+const taskActivityKey = (id: string) => id.replaceAll("-", "").toLowerCase();
+const sampleStatus = (card: Card) => card.status === card.column ? COLUMN_TO_STATUS[card.column] : card.status;
 
-function taskCard(p: NotionPage, projects: Map<string, Project>): Card {
-  let status = read.status(p, P.status) || "To-Do's";
+const g = globalThis as typeof globalThis & { __ccStatusWrites?: Map<string, Promise<void>>; __ccPrMergeLoop?: boolean };
+const statusWrites = (g.__ccStatusWrites ??= new Map());
+
+async function writeStatusInOrder(id: string, writeStatus: () => Promise<void>) {
+  const write = (statusWrites.get(id) ?? Promise.resolve()).catch(() => {}).then(writeStatus);
+  statusWrites.set(id, write);
+  try { await write; }
+  finally { if (statusWrites.get(id) === write) statusWrites.delete(id); }
+}
+
+const priorityOf = (name: string | null) => PRIORITIES.find(x => x.toLowerCase() === name?.trim().toLowerCase());
+
+function checkSchedule({ priority, due, start, end }: Pick<NewCard, "priority" | "due" | "start" | "end">) {
+  if (priority != null && !PRIORITIES.includes(priority)) throw new Error("Pick High, Medium or Low priority");
+  if (due != null && !isDueDate(due)) throw new Error("Due date must be YYYY-MM-DD");
+  const err = scheduleError(start, end);
+  if (err) throw new Error(err);
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+/** A Notion date as the card keeps it: YYYY-MM-DD, or YYYY-MM-DDTHH:mm wall time in the board's zone. */
+function wallTime(iso: string | null | undefined, zone: string | null, tz: string): string | undefined {
+  if (!iso) return undefined;
+  if (iso.length === 10) return iso;
+  const hasOffset = /(Z|[+-]\d{2}:\d{2})$/.test(iso);
+  if (!hasOffset && (!zone || zone === tz)) return iso.slice(0, 16);
+  const day = parseIsoDate(iso.slice(0, 10));
+  const ms = hasOffset ? Date.parse(iso) : day ? zonedToUtc(day, zone!, Number(iso.slice(11, 13)), Number(iso.slice(14, 16))) : NaN;
+  if (Number.isNaN(ms)) return undefined;
+  const p = localParts(ms, tz);
+  return `${p.y}-${pad(p.m)}-${pad(p.d)}T${pad(p.h)}:${pad(p.mi)}`;
+}
+
+function scheduleOf(p: NotionPage, tz: string): Pick<Card, "start" | "end"> {
+  const range = read.dateRange(p, P.schedule);
+  const start = wallTime(range?.start, range?.time_zone ?? null, tz);
+  return { start, end: start ? wallTime(range?.end, range?.time_zone ?? null, tz) : undefined };
+}
+
+const notionTime = (s: string | null) => (s?.includes("T") ? `${s}:00` : s);
+const writeSchedule = (start: string | null, end: string | null, tz: string) =>
+  write.dateRange(notionTime(start), start ? notionTime(end) : null, start?.includes("T") ? tz : null);
+
+function taskCard(p: NotionPage, projects: Map<string, Project>, tz: string): Card {
+  let status = taskStatus(p);
   // "Running" in Notion but not running in this process: a restart killed the run. Show it as Waiting
   // (getBoard writes that back to Notion) instead of leaving it on Running forever.
   const interrupted = status === "Running" && !isRunning(p.id);
   if (interrupted) status = "Waiting";
   const projectId = read.relation(p, P.project)[0] ?? null;
-  const agent = read.select(p, P.agent) as Card["agent"] | null;
-  const title = read.title(p, P.name);
-  const [first, ...rest] = (title || "(untitled)").split("\n");
+  const agent = normalizeAgent(read.select(p, P.agent)) as Card["agent"] | null;
   return {
-    id: p.id, source: agent ? "agent" : "task", title: first, subtitle: rest.join(" · ") || undefined,
+    id: p.id, source: agent ? "agent" : "task", ...cardTitle(read.title(p, P.name) || "(untitled)"),
     column: STATUS_TO_COLUMN[status] ?? "backlog", status,
     area: read.select(p, P.area) ?? (projectId ? projects.get(projectId)?.area ?? null : null),
     projectId, url: p.url,
-    agent: agent ?? undefined, request: read.text(p, P.request) || undefined, result: interrupted ? INTERRUPTED : read.text(p, P.result) || undefined,
+    agent: agent ?? undefined, request: read.text(p, P.request) || undefined, result: interrupted ? INTERRUPTED : displayDispatchResult(read.text(p, P.result)) || undefined,
     meta: status === "Running" ? "Agent running…" : status === "Needs review" ? "Agent finished · review the result"
       : interrupted ? "Run interrupted · press Run again" : undefined,
+    priority: priorityOf(read.select(p, P.priority)), due: read.date(p, P.due)?.slice(0, 10) || undefined,
+    ...scheduleOf(p, tz),
     sort: -Date.parse(p.last_edited_time),
   };
 }
@@ -52,11 +104,53 @@ function projectFrom(p: NotionPage): Project {
   };
 }
 
+export async function createProject(input: NewProject): Promise<Project> {
+  const name = typeof input?.name === "string" ? input.name.trim() : "";
+  if (!name) throw new Error("A project needs a name");
+  const area = input.area ?? null;
+  if (area !== null && !AREAS.some(a => a.name === area)) throw new Error("Pick a board area or leave it blank");
+
+  const board = loadConfig().board;
+  if (!board) throw new Error("No board section in config/command-center.json");
+  if (!hasNotion()) return sampleBoard.addProject({ name, area });
+
+  const page = await createPage(board.notion.projects, {
+    Name: write.title(name),
+    Active: { checkbox: true },
+    ...(area ? { Area: write.select(area) } : {}),
+  });
+  if (!page) throw new Error("Notion did not return the new project");
+  return projectFrom(page);
+}
+
+export async function deleteProject(id: string): Promise<void> {
+  if (typeof id !== "string" || !id.trim()) throw new Error("No project id");
+  id = id.trim();
+  if (!hasNotion()) return sampleBoard.removeProject(id);
+
+  const { projects, tasks } = loadConfig().board?.notion ?? {};
+  if (!projects) throw new Error("No projects data source configured");
+  if (!tasks) throw new Error("No tasks data source configured");
+  const page = await getPage(id);
+  if (page.parent.data_source_id?.replaceAll("-", "") !== projects.replaceAll("-", "")) throw new Error("Not a board project");
+
+  const projectArea = read.select(page, "Area");
+  const linkedTasks = await queryDataSource(tasks, { property: P.project, relation: { contains: page.id } });
+  for (const task of linkedTasks) {
+    await updatePage(task.id, {
+      [P.project]: write.relation([]),
+      ...(!read.select(task, P.area) && projectArea ? { [P.area]: write.select(projectArea) } : {}),
+    });
+  }
+  await trashPage(page.id);
+}
+
 export async function getBoard(): Promise<Board> {
   const config = loadConfig();
   const b = config.board;
   if (!b) throw new Error("No board section in config/command-center.json");
-  if (!hasNotion()) return sampleBoard();
+  const weekLabel = weekRangeLabel(Date.now(), config.timezone);
+  if (!hasNotion()) return { ...sampleBoard(), weekLabel };
 
   const doneDays = b.doneDays ?? 7;
   const since = new Date(Date.now() - doneDays * 86_400_000).toISOString();
@@ -71,56 +165,345 @@ export async function getBoard(): Promise<Board> {
   ]);
   const projects = projectPages.map(projectFrom);
   const byId = new Map(projects.map(p => [p.id, p]));
-  const cards = taskPages.map(p => taskCard(p, byId));
-  for (const p of taskPages) {
-    if (read.status(p, P.status) === "Running" && !isRunning(p.id)) {
-      updatePage(p.id, { [P.status]: write.status("Waiting"), [P.result]: write.text(INTERRUPTED) }).catch(() => {});
-    }
-  }
+  const cards = taskPages.map(p => taskCard(p, byId, config.timezone));
+  await Promise.all(taskPages.filter(p => taskStatus(p) === "Running" && !isRunning(p.id)).map(p =>
+    writeStatusInOrder(taskActivityKey(p.id), async () => {
+      const page = await getPage(p.id);
+      if (taskStatus(page) === "Running" && !isRunning(p.id)) {
+        await updatePage(p.id, { [P.status]: write.status("Waiting"), [P.result]: write.text(INTERRUPTED) });
+        recordTransition(taskActivityKey(p.id), false, "Running", "Waiting", { text: INTERRUPTED });
+      }
+    }).catch(() => {})
+  ));
 
   const warnings: string[] = [];
   try { cards.push(...(await getAppCards(config))); }
   catch (e) { warnings.push(`Applications aren't shown: ${(e as Error).message}.`); }
 
-  return { source: "notion", columns: COLUMNS, areas: AREAS, projects, cards, warnings, fetchedAt: Date.now() };
+  return { source: "notion", columns: COLUMNS, weekLabel, areas: AREAS, projects, cards, warnings, fetchedAt: Date.now() };
 }
 
 /** Moves a card to a column (tasks, agent cards) or sets an application's status. */
 export async function moveCard(id: string, column: Column | null, appStatus?: string): Promise<void> {
   const config = loadConfig();
+  const sample = !hasNotion();
   if (id.startsWith("app:")) {
-    if (!appStatus) throw new Error("Pick a status for an application");
-    if (!hasNotion()) return sampleBoard.setApp(id, appStatus);
-    return setAppStatus(config, Number(id.slice(4)), appStatus);
+    if (typeof appStatus !== "string" || !(appStatus = appStatus.trim())) throw new Error("Pick a status for an application");
+    const status = appStatus;
+    return writeStatusInOrder(id, async () => {
+      if (sample) {
+        const card = findSampleCard(id);
+        if (card.status === status) return;
+        await sampleBoard.setApp(id, status);
+        recordTransition(id, true, card.status, status);
+      } else {
+        const from = await setAppStatus(config, id, status);
+        recordTransition(id, false, from, status);
+      }
+    });
   }
   if (!column) throw new Error("No column");
-  if (!hasNotion()) return sampleBoard.move(id, column);
   const status = COLUMN_TO_STATUS[column];
-  await updatePage(id, {
-    [P.status]: write.status(status),
-    ...(column === "done" ? { [P.completed]: write.date(new Date().toISOString().slice(0, 10)) } : {}),
+  const key = sample ? id : taskActivityKey(id);
+  await writeStatusInOrder(key, async () => {
+    if (sample) {
+      const from = sampleStatus(findSampleCard(id));
+      if (from === status) return;
+      await sampleBoard.move(id, column);
+      recordTransition(key, true, from, status);
+    } else {
+      const page = await getBoardTask(id);
+      await moveNotionTask(page, status);
+    }
   });
 }
 
+async function moveNotionTask(page: NotionPage, status: string) {
+  const from = taskStatus(page);
+  if (from === status) return;
+  await updatePage(page.id, {
+    [P.status]: write.status(status),
+    ...(status === COLUMN_TO_STATUS.done ? { [P.completed]: write.date(new Date().toISOString().slice(0, 10)) } : {}),
+  });
+  recordTransition(taskActivityKey(page.id), false, from, status);
+}
 
-export async function createCard(input: NewCard): Promise<void> {
+const REVIEW_STATUSES = ["Waiting", "Needs review"];
+const awaitingReview = (page: NotionPage) => REVIEW_STATUSES.includes(taskStatus(page)) && !isRunning(page.id);
+const emmyMarkerAwaitingLink = (page: NotionPage) =>
+  awaitingReview(page) && isLinusWebhookAgent(normalizeAgent(read.select(page, P.agent))) && page.properties[P.pullRequest]?.type === "url"
+    && !read.url(page, P.pullRequest) ? emmyPrMarker(page.id, read.text(page, P.result)) : null;
+
+async function linkEmmyPull(page: NotionPage, owner: string, token: string): Promise<string | null> {
+  const marker = emmyMarkerAwaitingLink(page);
+  if (!marker) return null;
+  const link = await findGithubPullByMarker(marker, owner, token);
+  if (!link) return null;
+  let linked = false;
+  await writeStatusInOrder(taskActivityKey(page.id), async () => {
+    const current = await getBoardTask(page.id);
+    if (emmyMarkerAwaitingLink(current) !== marker) return;
+    await updatePage(page.id, { [P.pullRequest]: write.url(link) });
+    linked = true;
+  });
+  return linked ? link : null;
+}
+
+export async function syncMergedPullRequests(token: string, searchOwner = process.env.GITHUB_PR_SEARCH_OWNER?.trim()) {
+  const tasks = loadConfig().board?.notion.tasks;
+  if (!tasks || !hasNotion()) return;
+  const owner = searchOwner && /^[a-z\d-]+$/i.test(searchOwner) ? searchOwner : null;
+  const pages = await queryDataSource(tasks, {
+    or: REVIEW_STATUSES.map(equals => ({ property: P.status, status: { equals } })),
+  });
+  for (const page of pages) {
+    if (!awaitingReview(page)) continue;
+    try {
+      const link = read.url(page, P.pullRequest) ?? (owner ? await linkEmmyPull(page, owner, token) : null);
+      const pull = githubPullPath(link);
+      if (!pull || !await isGithubPullMerged(pull, token)) continue;
+      await writeStatusInOrder(taskActivityKey(page.id), async () => {
+        const current = await getBoardTask(page.id);
+        if (awaitingReview(current) && githubPullPath(read.url(current, P.pullRequest)) === pull) {
+          await moveNotionTask(current, COLUMN_TO_STATUS.done);
+        }
+      });
+    } catch (err) {
+      console.error(`[pr-sync] Could not check ${page.id}:`, err);
+    }
+  }
+}
+
+export function startPrMergeLoop(token: string) {
+  if (g.__ccPrMergeLoop || !hasNotion()) return;
+  g.__ccPrMergeLoop = true;
+  const tick = async () => {
+    try { await syncMergedPullRequests(token); }
+    catch (err) { console.error("[pr-sync] Check failed:", err); }
+    setTimeout(tick, 5 * 60_000).unref();
+  };
+  void tick();
+}
+
+function findSampleCard(id: string) {
+  const card = sampleBoard().cards.find(c => c.id === id);
+  if (!card) throw new Error("No board card found");
+  return card;
+}
+
+async function getBoardTask(id: string) {
+  const tasks = loadConfig().board?.notion.tasks;
+  if (!tasks) throw new Error("No tasks data source configured");
+  const page = await getPage(id);
+  if (page.parent.data_source_id?.replaceAll("-", "") !== tasks.replaceAll("-", "")) throw new Error("Not a board task");
+  return page;
+}
+
+async function activityTarget(id: string) {
+  if (typeof id !== "string" || !id.trim()) throw new Error("No card id");
+  if (!hasNotion()) return { key: findSampleCard(id).id, sample: true };
+  const key = id.startsWith("app:") ? await getAppActivityId(loadConfig(), id) : taskActivityKey((await getBoardTask(id)).id);
+  return { key, sample: false };
+}
+
+export async function getCardActivity(id: string) {
+  const { key, sample } = await activityTarget(id);
+  return readActivity(key, sample).map(displayActivity);
+}
+
+const displayActivity = (entry: CardActivity): CardActivity =>
+  entry.kind === "result" ? { ...entry, text: displayDispatchResult(entry.text) } : entry;
+
+export async function addCardComment(id: string, text: string) {
+  if (typeof text !== "string" || !(text = text.trim())) throw new Error("Write a comment first");
+  if (text.length > COMMENT_LIMIT) throw new Error(`Comments can be at most ${COMMENT_LIMIT} characters`);
+  const { key, sample } = await activityTarget(id);
+  recordActivity(key, sample, { kind: "comment", text });
+  return readActivity(key, sample).map(displayActivity);
+}
+
+export async function deleteCardComment(id: string, entryId: string) {
+  if (typeof entryId !== "string" || !entryId.trim()) throw new Error("No comment id");
+  const { key, sample } = await activityTarget(id);
+  return deleteActivityComment(key, sample, entryId).map(displayActivity);
+}
+
+async function imageTarget(id: string) {
+  if (typeof id !== "string" || !id.trim()) throw new Error("No card id");
+  if (id.startsWith("app:")) throw new Error("Only task or agent cards support images");
+  if (!hasNotion()) return { key: findSampleCard(id).id, sample: true };
+  return { key: (await getBoardTask(id)).id, sample: false };
+}
+
+export async function getCardImages(id: string) {
+  const { key, sample } = await imageTarget(id);
+  return sample ? sampleBoard.images(key) : listImageBlocks(key);
+}
+
+export async function addCardImage(id: string, file: { name: string; type: string; data: Uint8Array }) {
+  const error = imageFileError(file.data.byteLength, file.type);
+  if (error) throw new Error(error);
+  const name = file.name.trim() || "Image";
+  const { key, sample } = await imageTarget(id);
+  if (sample) {
+    return sampleBoard.addImage(key, {
+      id: randomUUID(), name, createdAt: new Date().toISOString(),
+      url: `data:${file.type};base64,${Buffer.from(file.data).toString("base64")}`,
+    });
+  }
+  await uploadImageBlock(key, { ...file, name });
+  return listImageBlocks(key);
+}
+
+export async function deleteCardImage(id: string, imageId: string) {
+  if (typeof imageId !== "string" || !imageId.trim()) throw new Error("No image id");
+  const { key, sample } = await imageTarget(id);
+  if (sample) return sampleBoard.removeImage(key, imageId);
+  const images = await listImageBlocks(key);
+  if (!images.some(image => image.id === imageId)) throw new Error("No image found on this card");
+  await deleteBlock(imageId);
+  return images.filter(image => image.id !== imageId);
+}
+
+export async function createCard(input: NewCard): Promise<string> {
   const config: AppConfig = loadConfig();
   const title = input.title.trim();
   if (!title) throw new Error("A card needs a title");
   const column = input.column ?? "backlog";
-  if (!hasNotion()) return sampleBoard.add({ ...input, title, column });
+  const agent = normalizeAgent(input.agent);
+  checkSchedule(input);
+  if (!hasNotion()) return sampleBoard.add({ ...input, title, column, agent });
   const props: Record<string, unknown> = { [P.name]: write.title(title), [P.status]: write.status(COLUMN_TO_STATUS[column]) };
   if (input.area) props[P.area] = write.select(input.area);
   if (input.projectId) props[P.project] = write.relation([input.projectId]);
-  if (input.agent) props[P.agent] = write.select(input.agent);
+  if (agent) props[P.agent] = write.select(agent);
   if (input.request) props[P.request] = write.text(input.request);
-  await createPage(config.board!.notion.tasks, props);
+  if (input.priority) props[P.priority] = write.select(input.priority);
+  if (input.due) props[P.due] = write.date(input.due);
+  if (input.start) props[P.schedule] = writeSchedule(input.start, input.end ?? null, config.timezone);
+  return (await createPage(config.board!.notion.tasks, props, OPTIONAL_CARD_PROPERTIES)).id;
+}
+
+export async function editCard(id: string, input: CardEdits): Promise<string> {
+  if (typeof id !== "string" || !id.trim() || id.startsWith("app:")) throw new Error("Pick a task or agent card to edit");
+  const { area, projectId, request, priority, due, start, end } = input;
+  const agent = normalizeAgent(input.agent);
+  let { title } = input;
+  if (title !== undefined) {
+    if (typeof title !== "string" || !(title = title.trim())) throw new Error("A card needs a title");
+  }
+  if (agent != null && !AGENTS.some(name => name === agent)) throw new Error("Pick a supported agent");
+  if (area != null && typeof area !== "string") throw new Error("Invalid area");
+  if (projectId != null && typeof projectId !== "string") throw new Error("Invalid project");
+  if (request !== undefined && typeof request !== "string") throw new Error("Invalid request");
+  if ((start === undefined) !== (end === undefined)) throw new Error("Edit start and end together");
+  checkSchedule({ priority, due, start, end });
+
+  if (isRunning(id)) throw new Error("Wait for the run to finish before editing this card");
+  if (!hasNotion()) {
+    await sampleBoard.edit(id, { title, area, projectId, agent, request, priority, due, start, end });
+    return id;
+  }
+  const tasks = loadConfig().board?.notion.tasks;
+  if (!tasks) throw new Error("No tasks data source configured");
+  const page = await getPage(id);
+  if (page.parent.data_source_id?.replaceAll("-", "") !== tasks.replaceAll("-", "")) throw new Error("Not a board task");
+  if (isRunning(page.id)) throw new Error("Wait for the run to finish before editing this card");
+
+  const props: Record<string, unknown> = {};
+  if (title !== undefined && title !== read.title(page, P.name)) props[P.name] = write.title(title);
+  if (area !== undefined) props[P.area] = write.select(area);
+  if (projectId !== undefined) props[P.project] = write.relation(projectId ? [projectId] : []);
+  if (agent !== undefined) props[P.agent] = write.select(agent);
+  if (request !== undefined && request.trim() !== read.text(page, P.request)) props[P.request] = write.text(request);
+  if (priority !== undefined) props[P.priority] = write.select(priority);
+  if (due !== undefined) props[P.due] = write.date(due);
+  if (start !== undefined) props[P.schedule] = writeSchedule(start, end ?? null, loadConfig().timezone);
+  await updatePage(page.id, props, OPTIONAL_CARD_PROPERTIES);
+  return page.id;
+}
+
+export async function deleteCard(id: string): Promise<void> {
+  if (id.startsWith("app:")) throw new Error("Only task or agent cards can be deleted");
+  if (isRunning(id)) throw new Error("Wait for the run to finish before deleting this card");
+  if (!hasNotion()) return sampleBoard.remove(id);
+
+  const tasks = loadConfig().board?.notion.tasks;
+  if (!tasks) throw new Error("No tasks data source configured");
+  const page = await getPage(id);
+  if (page.parent.data_source_id?.replaceAll("-", "") !== tasks.replaceAll("-", "")) throw new Error("Not a board task");
+  if (isRunning(page.id)) throw new Error("Wait for the run to finish before deleting this card");
+  await trashPage(page.id);
+}
+
+type AgentStatus = "Running" | "Needs review" | "Waiting";
+
+async function updateAgentPage(page: NotionPage, status: AgentStatus, result?: string) {
+  const resetPull = status === "Waiting" && isLinusWebhookAgent(normalizeAgent(read.select(page, P.agent)))
+    && result && emmyPrMarker(page.id, result) && read.url(page, P.pullRequest);
+  await updatePage(page.id, {
+    [P.status]: write.status(status),
+    ...(result !== undefined ? { [P.result]: write.text(result) } : {}),
+    ...(resetPull ? { [P.pullRequest]: write.url(null) } : {}),
+  });
+}
+
+function isUnrunAuto(page: NotionPage) {
+  if (taskStatus(page) !== COLUMN_TO_STATUS.week || read.select(page, P.agent) !== "Auto" || read.text(page, P.result)) return false;
+  const key = taskActivityKey(page.id);
+  return !hasAutoRunClaim(key) && !readActivity(key, false).some(entry =>
+    entry.kind === "result" || (entry.kind === "status" && entry.to === "Running"));
+}
+
+export async function listWeekAutoCardIds(): Promise<string[]> {
+  const tasks = loadConfig().board?.notion.tasks;
+  if (!tasks || !hasNotion()) return [];
+  const pages = await queryDataSource(tasks, {
+    and: [
+      { property: P.status, status: { equals: COLUMN_TO_STATUS.week } },
+      { property: P.agent, select: { equals: "Auto" } },
+    ],
+  });
+  return pages.map(page => page.id);
+}
+
+export async function beginAutoRun(id: string): Promise<Card | undefined> {
+  const key = taskActivityKey(id);
+  let card: Card | undefined;
+  await writeStatusInOrder(key, async () => {
+    const page = await getBoardTask(id);
+    if (!isUnrunAuto(page)) return;
+    const config = loadConfig();
+    const projects = new Map<string, Project>();
+    if (!read.select(page, P.area) && read.relation(page, P.project).length) {
+      for (const project of await queryDataSource(config.board!.notion.projects)) {
+        projects.set(project.id, projectFrom(project));
+      }
+    }
+    if (!claimAutoRun(key)) return;
+    await updateAgentPage(page, "Running", "");
+    recordTransition(key, false, taskStatus(page), "Running");
+    card = taskCard(page, projects, config.timezone);
+  });
+  return card;
 }
 
 /** Used by the agent runner: status + result text on an agent card. */
-export async function setAgentState(id: string, status: "Running" | "Needs review" | "Waiting", result?: string): Promise<void> {
-  if (!hasNotion()) return sampleBoard.agent(id, status, result);
-  await updatePage(id, { [P.status]: write.status(status), ...(result !== undefined ? { [P.result]: write.text(result) } : {}) });
+export async function setAgentState(id: string, status: AgentStatus, result?: string, saved?: { text: string; file?: string }): Promise<void> {
+  const sample = !hasNotion();
+  const key = sample ? id : taskActivityKey(id);
+  await writeStatusInOrder(key, async () => {
+    let from: string;
+    if (sample) {
+      from = sampleStatus(findSampleCard(id));
+      await sampleBoard.agent(id, status, result);
+    } else {
+      const page = await getPage(id);
+      from = taskStatus(page);
+      await updateAgentPage(page, status, result);
+    }
+    recordTransition(key, sample, from, status, saved ?? (result ? { text: result } : undefined));
+  });
 }
 
 /** One agent card, for the runner. */

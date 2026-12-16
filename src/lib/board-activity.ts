@@ -1,0 +1,82 @@
+import { createHash, randomUUID } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { CardActivity } from "./board-shared.ts";
+import { replaceFile } from "./replace-file.ts";
+
+type ActivityInput<T = CardActivity> = T extends CardActivity ? Omit<T, "id" | "at"> : never;
+
+const g = globalThis as typeof globalThis & { __ccSampleActivity?: Map<string, CardActivity[]> };
+const sampleActivity = (g.__ccSampleActivity ??= new Map());
+
+function activityFile(key: string) {
+  const name = createHash("sha256").update(key).digest("hex");
+  return join(process.env.COMMAND_CENTER_ACTIVITY_DIR || "fixtures/card-activity", `${name}.jsonl`);
+}
+
+const autoRunFile = (key: string) => `${activityFile(key)}.auto-run`;
+
+export function hasAutoRunClaim(key: string) {
+  return existsSync(autoRunFile(key));
+}
+
+export function claimAutoRun(key: string): boolean {
+  const file = autoRunFile(key);
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  try {
+    writeFileSync(file, "", { flag: "wx", mode: 0o600 });
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw err;
+  }
+}
+
+export function migrateLegacyActivity(from: string, to: string) {
+  const oldFile = activityFile(from);
+  const newFile = activityFile(to);
+  if (existsSync(oldFile) && !existsSync(newFile)) renameSync(oldFile, newFile);
+}
+
+export function readActivity(key: string, sample: boolean): CardActivity[] {
+  if (sample) return (sampleActivity.get(key) ?? []).slice().reverse();
+  try {
+    const lines = readFileSync(/* turbopackIgnore: true */ activityFile(key), "utf8").trim();
+    return lines ? lines.split("\n").reverse().map(line => JSON.parse(line) as CardActivity) : [];
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw e;
+  }
+}
+
+export function recordActivity(key: string, sample: boolean, ...changes: ActivityInput[]) {
+  if (!changes.length) return;
+  const at = new Date().toISOString();
+  const entries = changes.map(change => ({ ...change, at, id: randomUUID() }));
+  if (sample) {
+    sampleActivity.set(key, [...(sampleActivity.get(key) ?? []), ...entries]);
+    return;
+  }
+  const file = activityFile(key);
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  appendFileSync(file, entries.map(entry => JSON.stringify(entry) + "\n").join(""), { mode: 0o600 });
+}
+
+export function recordTransition(key: string, sample: boolean, from: string, to: string, result?: { text: string; file?: string }) {
+  const changes: ActivityInput[] = [];
+  if (from !== to) changes.push({ kind: "status", from, to });
+  if (result?.text) changes.push({ kind: "result", ...result });
+  recordActivity(key, sample, ...changes);
+}
+
+export function deleteActivityComment(key: string, sample: boolean, entryId: string): CardActivity[] {
+  const entries = readActivity(key, sample);
+  const comment = entries.find(entry => entry.id === entryId && entry.kind === "comment");
+  if (!comment) throw new Error("No comment found on this card");
+
+  const remaining = entries.filter(entry => entry !== comment);
+  const chronological = remaining.slice().reverse();
+  if (sample) sampleActivity.set(key, chronological);
+  else replaceFile(activityFile(key), chronological.map(entry => JSON.stringify(entry) + "\n").join(""));
+  return remaining;
+}
