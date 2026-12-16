@@ -9,7 +9,7 @@ import { setTimeout } from "node:timers/promises";
 import { configuredRoutableAgents, isRunning, startRun } from "../src/lib/agents.ts";
 import { handleBoardDispatch } from "../src/lib/board-dispatch.ts";
 import { AGENTS, resolveRoutableAgent, ROUTABLE_AGENTS } from "../src/lib/board-shared.ts";
-import { createCard, getAgentCard, getBoard } from "../src/lib/board.ts";
+import { addCardComment, createCard, getAgentCard, getBoard, getCardActivity } from "../src/lib/board.ts";
 import { AUTO_DISPATCH_CONFIRMATION, emmyPrMarker } from "../src/lib/emmy-pr.ts";
 import { running } from "../src/lib/run-state.ts";
 
@@ -285,4 +285,104 @@ test("POST /api/board/dispatch canonicalizes hyphenless Notion page IDs before s
   assert.deepEqual(await res.json(), { ok: true, id: canonicalId, agent: "Linus", started: true });
   for (let i = 0; i < 100 && isRunning(canonicalId); i++) await setTimeout(10);
   assert.equal(isRunning(canonicalId), false);
+});
+
+test("POST /api/board/dispatch completes an existing Notion task by id or exact title with its historical timestamp", async t => {
+  restoreEnv(t, ["COMMAND_CENTER_CONFIG", "NOTION_TOKEN", "BOARD_API_SECRET", "COMMAND_CENTER_ACTIVITY_DIR"]);
+  const activity = mkdtempSync(join(tmpdir(), "cc-dispatch-complete-"));
+  t.after(() => rmSync(activity, { recursive: true, force: true }));
+  process.env.COMMAND_CENTER_CONFIG = "config/command-center.example.json";
+  process.env.COMMAND_CENTER_ACTIVITY_DIR = activity;
+  process.env.NOTION_TOKEN = "stub-notion";
+  process.env.BOARD_API_SECRET = "dispatch-secret";
+
+  const page = (id, name) => ({
+    id,
+    properties: {
+      Name: { title: [{ plain_text: name }] },
+      Agent: { select: { name: "Auto" } },
+      Status: { status: { name: "Needs review" } },
+    },
+    parent: { data_source_id: "YOUR_TASKS_DATA_SOURCE_ID" },
+  });
+  const pages = [page("first", "Shipped card"), page("second", "Another card"),
+    page("third", "Duplicate"), page("fourth", "Duplicate"), page("fifth", "Already shipped")];
+  pages[4].properties.Status.status.name = "Done";
+  pages[4].properties.Completed = { date: { start: "2025-02-11" } };
+  const calls = [];
+  const writes = [];
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    calls.push(String(url));
+    if (String(url).endsWith("/data_sources/YOUR_TASKS_DATA_SOURCE_ID/query")) {
+      const { filter, start_cursor } = JSON.parse(init.body);
+      assert.equal(filter.property, "Name");
+      const title = filter.title.equals;
+      const matches = pages.filter(p => p.properties.Name.title[0].plain_text.toLowerCase() === title.toLowerCase());
+      const index = start_cursor ? 1 : 0;
+      return Response.json({ results: matches.slice(index, index + 1), has_more: matches.length > index + 1, next_cursor: "next" });
+    }
+    const target = pages.find(p => String(url) === `https://api.notion.com/v1/pages/${p.id}`);
+    if (!target) return new Response("Not found", { status: 404 });
+    if (init?.method === "PATCH") {
+      const { properties } = JSON.parse(init.body);
+      writes.push({ id: target.id, properties });
+      Object.assign(target.properties, properties);
+    }
+    return Response.json(target);
+  });
+
+  const input = { status: "done", completed_at: "2025-02-10T23:45:12-02:00" };
+  const send = (body, headers = { authorization: "Bearer dispatch-secret" }) =>
+    handleBoardDispatch(dispatchRequest(body, headers));
+  assert.equal((await send({ ...input, id: "first" }, {})).status, 401);
+  for (const body of [
+    { ...input, id: "first", completed_at: undefined },
+    { ...input, id: "first", completed_at: "2025-02-30T12:00:00Z" },
+    { ...input, id: "first", completed_at: "2025-02-10T12:00:00" },
+    { ...input, id: "first", completed_at: new Date(Date.now() + 86_400_000).toISOString() },
+    { ...input, id: "first", run: true },
+    { ...input, id: "first", title: "Another card" },
+    { ...input, id: "app:first" },
+    { ...input, id: "first", status: "waiting" },
+  ]) assert.equal((await send(body)).status, 400);
+  assert.equal(calls.length, 0);
+  for (const title of ["Nonexistent", "shipped card", "Duplicate"]) {
+    assert.equal((await send({ ...input, title })).status, 400);
+  }
+  assert.equal(writes.length, 0);
+
+  const completed_at = "2025-02-11T01:45:12.000Z";
+  for (const [id, selector] of [["first", { id: "first" }], ["second", { title: "Another card" }]]) {
+    const body = { ...input, ...selector };
+    const response = await send(body);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true, id, status: "done", completed_at });
+    assert.equal((await send(body)).status, 200);
+    const entries = await getCardActivity(id);
+    assert.equal(entries.length, 1);
+    const { kind, from, to, at } = entries[0];
+    assert.deepEqual({ kind, from, to, at }, { kind: "status", from: "Needs review", to: "Done", at: completed_at });
+    assert.equal(isRunning(id), false);
+  }
+  assert.deepEqual(writes, ["first", "second"].map(id => ({
+    id, properties: { Status: { status: { name: "Done" } }, Completed: { date: { start: "2025-02-11" } } },
+  })));
+
+  const [comment, original] = await addCardComment("first", "Keep this comment");
+  const corrected = { status: "done", id: "first", completed_at: "2025-02-09T03:00:00Z" };
+  const correction = await send(corrected);
+  assert.equal(correction.status, 200);
+  assert.deepEqual(await correction.json(), { ...corrected, ok: true, completed_at: "2025-02-09T03:00:00.000Z" });
+  assert.equal((await send(corrected)).status, 200);
+  assert.deepEqual(await getCardActivity("first"), [comment, { ...original, at: "2025-02-09T03:00:00.000Z" }]);
+
+  const missingActivity = { ...input, title: "Already shipped" };
+  assert.equal((await send(missingActivity)).status, 200);
+  const entries = await getCardActivity("fifth");
+  assert.equal(entries.length, 1);
+  assert.deepEqual({ ...entries[0], id: undefined },
+    { id: undefined, kind: "status", from: "Unknown", to: "Done", at: completed_at });
+  assert.equal((await send(missingActivity)).status, 200);
+  assert.deepEqual(await getCardActivity("fifth"), entries);
+  assert.deepEqual(writes.slice(2), [{ id: "first", properties: { Completed: { date: { start: "2025-02-09" } } } }]);
 });

@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { handleBoardDispatch } from "@/lib/board-dispatch";
 
-/** Authenticated API for Linus to set a card's agent and trigger its Run on the Mac mini. */
+/** Authenticated API to dispatch or complete a board card. */
 export async function POST(request: NextRequest) {
   return handleBoardDispatch(request);
 }

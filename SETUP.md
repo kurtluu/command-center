@@ -177,7 +177,15 @@ to retry manually. Set `BOARD_AUTO_RUN=off` in `.env.local` and restart to turn 
      -H "Content-Type: application/json" \
      -d '{"id":"<notion-card-id>","agent":"Claude"}'
    ```
-   If Linus reaches the mini from outside your tailnet, expose only `/api/board/dispatch` through a reverse proxy — do not put the full dashboard on Tailscale Funnel.
+
+To mark a shipped card Done without changing its agent or starting a run, send
+`{"id":"<notion-card-id>","status":"done","completed_at":"2026-12-15T23:42:26Z"}`.
+You can use `title` instead of `id` if exactly one task has that exact title.
+Send a past or current ISO timestamp with a time zone. The UTC date goes into Notion's
+`Completed` property; the full timestamp appears in card activity. For a card already
+Done, this corrects its completion date and activity timestamp. Identical retries do not write again.
+
+If Linus reaches the mini from outside your tailnet, expose only `/api/board/dispatch` through a reverse proxy — do not put the full dashboard on Tailscale Funnel.
 
 ### Move cards to Done when their pull request merges
 

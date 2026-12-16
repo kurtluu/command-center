@@ -50,8 +50,11 @@ export function readActivity(key: string, sample: boolean): CardActivity[] {
 }
 
 export function recordActivity(key: string, sample: boolean, ...changes: ActivityInput[]) {
+  writeActivity(key, sample, changes);
+}
+
+function writeActivity(key: string, sample: boolean, changes: ActivityInput[], at = new Date().toISOString()) {
   if (!changes.length) return;
-  const at = new Date().toISOString();
   const entries = changes.map(change => ({ ...change, at, id: randomUUID() }));
   if (sample) {
     sampleActivity.set(key, [...(sampleActivity.get(key) ?? []), ...entries]);
@@ -62,11 +65,29 @@ export function recordActivity(key: string, sample: boolean, ...changes: Activit
   appendFileSync(file, entries.map(entry => JSON.stringify(entry) + "\n").join(""), { mode: 0o600 });
 }
 
-export function recordTransition(key: string, sample: boolean, from: string, to: string, result?: { text: string; file?: string }) {
+export function recordTransition(key: string, sample: boolean, from: string, to: string, result?: { text: string; file?: string }, at?: string) {
   const changes: ActivityInput[] = [];
   if (from !== to) changes.push({ kind: "status", from, to });
   if (result?.text) changes.push({ kind: "result", ...result });
-  recordActivity(key, sample, ...changes);
+  writeActivity(key, sample, changes, at);
+}
+
+export function correctTransitionTime(key: string, status: string, at: string) {
+  const entries = readActivity(key, false);
+  const last = entries.findIndex(entry => entry.kind === "status");
+  const entry = entries[last];
+  if (entry?.kind !== "status" || entry.to !== status) {
+    recordTransition(key, false, "Unknown", status, undefined, at);
+  } else if (entry.at !== at) {
+    entries[last] = { ...entry, at };
+    replaceActivity(key, false, entries);
+  }
+}
+
+function replaceActivity(key: string, sample: boolean, entries: CardActivity[]) {
+  const chronological = entries.slice().reverse();
+  if (sample) sampleActivity.set(key, chronological);
+  else replaceFile(activityFile(key), chronological.map(entry => JSON.stringify(entry) + "\n").join(""));
 }
 
 export function deleteActivityComment(key: string, sample: boolean, entryId: string): CardActivity[] {
@@ -75,8 +96,6 @@ export function deleteActivityComment(key: string, sample: boolean, entryId: str
   if (!comment) throw new Error("No comment found on this card");
 
   const remaining = entries.filter(entry => entry !== comment);
-  const chronological = remaining.slice().reverse();
-  if (sample) sampleActivity.set(key, chronological);
-  else replaceFile(activityFile(key), chronological.map(entry => JSON.stringify(entry) + "\n").join(""));
+  replaceActivity(key, sample, remaining);
   return remaining;
 }

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { getAppActivityId, getAppCards, setAppStatus } from "./apps.ts";
 import { loadConfig } from "./config.ts";
-import { claimAutoRun, deleteActivityComment, hasAutoRunClaim, readActivity, recordActivity, recordTransition } from "./board-activity.ts";
+import { claimAutoRun, correctTransitionTime, deleteActivityComment, hasAutoRunClaim, readActivity, recordActivity, recordTransition } from "./board-activity.ts";
 import { displayDispatchResult, emmyPrMarker } from "./emmy-pr.ts";
 import { findGithubPullByMarker, githubPullPath, isGithubPullMerged } from "./github-pr.ts";
 import { createPage, deleteBlock, getPage, hasNotion, listImageBlocks, type NotionPage, queryDataSource, read, trashPage, updatePage, uploadImageBlock, write } from "./notion.ts";
@@ -184,7 +184,7 @@ export async function getBoard(): Promise<Board> {
 }
 
 /** Moves a card to a column (tasks, agent cards) or sets an application's status. */
-export async function moveCard(id: string, column: Column | null, appStatus?: string): Promise<void> {
+export async function moveCard(id: string, column: Column | null, appStatus?: string, at?: string): Promise<void> {
   const config = loadConfig();
   const sample = !hasNotion();
   if (id.startsWith("app:")) {
@@ -210,22 +210,32 @@ export async function moveCard(id: string, column: Column | null, appStatus?: st
       const from = sampleStatus(findSampleCard(id));
       if (from === status) return;
       await sampleBoard.move(id, column);
-      recordTransition(key, true, from, status);
+      recordTransition(key, true, from, status, undefined, at);
     } else {
       const page = await getBoardTask(id);
-      await moveNotionTask(page, status);
+      await moveNotionTask(page, status, at);
     }
   });
 }
 
-async function moveNotionTask(page: NotionPage, status: string) {
+async function moveNotionTask(page: NotionPage, status: string, at?: string) {
   const from = taskStatus(page);
-  if (from === status) return;
+  const key = taskActivityKey(page.id);
+  const completed = status === COLUMN_TO_STATUS.done ? (at ?? new Date().toISOString()).slice(0, 10) : undefined;
+  if (from === status) {
+    if (completed && at) {
+      if (read.date(page, P.completed) !== completed) {
+        await updatePage(page.id, { [P.completed]: write.date(completed) });
+      }
+      correctTransitionTime(key, status, at);
+    }
+    return;
+  }
   await updatePage(page.id, {
     [P.status]: write.status(status),
-    ...(status === COLUMN_TO_STATUS.done ? { [P.completed]: write.date(new Date().toISOString().slice(0, 10)) } : {}),
+    ...(completed ? { [P.completed]: write.date(completed) } : {}),
   });
-  recordTransition(taskActivityKey(page.id), false, from, status);
+  recordTransition(key, false, from, status, undefined, at);
 }
 
 const REVIEW_STATUSES = ["Waiting", "Needs review"];
@@ -289,6 +299,15 @@ function findSampleCard(id: string) {
   const card = sampleBoard().cards.find(c => c.id === id);
   if (!card) throw new Error("No board card found");
   return card;
+}
+
+export async function findNotionTaskIdByTitle(title: string): Promise<string> {
+  const tasks = loadConfig().board?.notion.tasks;
+  if (!tasks) throw new Error("No tasks data source configured");
+  const pages = await queryDataSource(tasks, { property: P.name, title: { equals: title } });
+  const matches = pages.filter(page => read.title(page, P.name) === title);
+  if (matches.length !== 1) throw new Error("Expected exactly one board task with that title");
+  return matches[0].id;
 }
 
 async function getBoardTask(id: string) {
