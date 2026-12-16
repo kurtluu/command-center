@@ -183,6 +183,12 @@ export async function getBoard(): Promise<Board> {
   return { source: "notion", columns: COLUMNS, weekLabel, areas: AREAS, projects, cards, warnings, fetchedAt: Date.now() };
 }
 
+export class ActiveCardRunError extends Error {
+  constructor() {
+    super("Card has an active agent run; wait for it to finish");
+  }
+}
+
 /** Moves a card to a column (tasks, agent cards) or sets an application's status. */
 export async function moveCard(id: string, column: Column | null, appStatus?: string, at?: string): Promise<void> {
   const config = loadConfig();
@@ -213,6 +219,7 @@ export async function moveCard(id: string, column: Column | null, appStatus?: st
       recordTransition(key, true, from, status, undefined, at);
     } else {
       const page = await getBoardTask(id);
+      if (column === "done" && at && isRunning(page.id)) throw new ActiveCardRunError();
       await moveNotionTask(page, status, at);
     }
   });
@@ -301,13 +308,54 @@ function findSampleCard(id: string) {
   return card;
 }
 
+type TaskTitleCandidate = { id: string; title: string; status: string };
+
+export class TaskTitleMatchError extends Error {
+  readonly candidates: TaskTitleCandidate[];
+
+  constructor(candidates: TaskTitleCandidate[]) {
+    super("Expected exactly one board task with that title");
+    this.candidates = candidates;
+  }
+}
+
+const asTitleCandidate = (page: NotionPage): TaskTitleCandidate => ({
+  id: page.id, title: read.title(page, P.name), status: taskStatus(page),
+});
+const titleWords = (title: string) => title.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+async function findTaskTitleCandidates(tasks: string, title: string): Promise<TaskTitleCandidate[]> {
+  const words = titleWords(title);
+  const significant = words.filter(word => word.length >= 3);
+  const terms = [...new Set(significant.length ? significant : words)]
+    .sort((a, b) => b.length - a.length).slice(0, 12);
+  if (!terms.length) return [];
+
+  const pages = await queryDataSource(tasks, {
+    or: terms.map(term => ({ property: P.name, title: { contains: term } })),
+  });
+  const normalized = words.join(" ");
+  return pages.map(page => {
+    const card = asTitleCandidate(page);
+    const candidate = titleWords(card.title).join(" ");
+    const overlap = terms.filter(term => candidate.includes(term)).length;
+    const rank = candidate === normalized ? 2 : candidate.includes(normalized) ? 1 : 0;
+    return { card, overlap, rank };
+  }).filter(candidate => candidate.overlap > 0)
+    .sort((a, b) => b.rank - a.rank || b.overlap - a.overlap ||
+      a.card.title.localeCompare(b.card.title) || a.card.id.localeCompare(b.card.id))
+    .slice(0, 10).map(candidate => candidate.card);
+}
+
 export async function findNotionTaskIdByTitle(title: string): Promise<string> {
   const tasks = loadConfig().board?.notion.tasks;
   if (!tasks) throw new Error("No tasks data source configured");
   const pages = await queryDataSource(tasks, { property: P.name, title: { equals: title } });
   const matches = pages.filter(page => read.title(page, P.name) === title);
-  if (matches.length !== 1) throw new Error("Expected exactly one board task with that title");
-  return matches[0].id;
+  if (matches.length === 1) return matches[0].id;
+  throw new TaskTitleMatchError(matches.length
+    ? matches.map(asTitleCandidate)
+    : await findTaskTitleCandidates(tasks, title));
 }
 
 async function getBoardTask(id: string) {
