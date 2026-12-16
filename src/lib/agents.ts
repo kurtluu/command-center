@@ -205,8 +205,8 @@ function linusWebhookConfig() {
 
 type ContextResponse = { context_url?: unknown; session_url?: unknown; url?: unknown; session_id?: unknown };
 
-async function saveRunContext(id: string, url: string | null) {
-  try { await setCardContextUrl(id, url); }
+async function saveRunContext(id: string, url: string | null, expectedUrl?: string) {
+  try { await setCardContextUrl(id, url, expectedUrl); }
   catch { console.error("[agent-run] Couldn't save the conversation URL."); }
 }
 
@@ -265,7 +265,8 @@ async function runLinus(card: Card, followUp: boolean, clearContextOnAcceptance:
   } else {
     void res.body?.cancel().catch(() => {});
   }
-  if (contextUrl || clearContextOnAcceptance) await saveRunContext(card.id, contextUrl ?? null);
+  if (contextUrl) await saveRunContext(card.id, contextUrl);
+  else if (clearContextOnAcceptance && card.contextUrl) await saveRunContext(card.id, null, card.contextUrl);
   return `${auto ? AUTO_DISPATCH_CONFIRMATION : LINUS_DISPATCH_CONFIRMATION}\n${marker}`;
 }
 
