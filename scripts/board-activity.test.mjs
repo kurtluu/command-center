@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { isRunning, savedResult, startRun } from "../src/lib/agents.ts";
+import { cancelRun, isRunning, savedResult, startRun } from "../src/lib/agents.ts";
 import { getAppCards } from "../src/lib/apps.ts";
 import { recordActivity } from "../src/lib/board-activity.ts";
+import { boardRunOutput, listBoardRuns } from "../src/lib/board-runs.ts";
 import { addCardComment, getBoard, getCardActivity, moveCard } from "../src/lib/board.ts";
 
 function useBoardConfig(t) {
@@ -83,6 +84,45 @@ test("Notion card activity keeps comments, actual transitions and independently 
   const interrupted = (await getCardActivity(page.id)).slice(0, 2);
   assert.match(interrupted[0].text, /Run interrupted/);
   assert.deepEqual([interrupted[1].from, interrupted[1].to], ["Running", "Waiting"]);
+});
+
+test("cancelling a board run kills its process group, records the transition, and preserves partial output", { skip: process.platform === "win32", timeout: 5000 }, async t => {
+  const { command, config, dir } = useBoardConfig(t);
+  writeFileSync(process.env.COMMAND_CENTER_CONFIG, JSON.stringify(config));
+  writeFileSync(command, "#!/bin/sh\ncat >/dev/null\nprintf '## Partial output\\n'\nsleep 10 &\necho \"$!\" > ready\nwait\n", { mode: 0o700 });
+  const page = {
+    id: "cancel123-aabb",
+    parent: { data_source_id: config.board.notion.tasks },
+    last_edited_time: new Date().toISOString(),
+    properties: {
+      Name: { title: [{ plain_text: "Cancellable agent" }] },
+      Agent: { select: { name: "Claude Code" } },
+      Status: { status: { name: "This week" } },
+    },
+  };
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    if (url.endsWith(`/pages/${page.id}`)) {
+      if (init.method === "PATCH") Object.assign(page.properties, JSON.parse(init.body).properties);
+      return Response.json(page);
+    }
+    return Response.json({ results: url.includes(config.board.notion.tasks) ? [page] : [], has_more: false });
+  });
+  const ready = join(dir, "ready");
+  await startRun(page.id);
+  for (let i = 0; i < 100 && !existsSync(ready); i++) await setTimeout(10);
+  assert.ok(existsSync(ready));
+  assert.equal((await getBoard()).cards.find(c => c.id === page.id).canCancelRun, true);
+  assert.equal(await cancelRun(page.id), true);
+  assert.equal(await cancelRun(page.id), false);
+  assert.equal(isRunning(page.id), false);
+  assert.equal(page.properties.Status.status.name, "Waiting");
+  const [result, transition] = await getCardActivity(page.id);
+  assert.equal(result.text, "Run cancelled.");
+  assert.deepEqual([transition.from, transition.to], ["Running", "Waiting"]);
+  const [run] = listBoardRuns(false);
+  assert.deepEqual([run.file, run.title, run.agent, run.status], [result.file, "Cancellable agent", "Claude Code", "cancelled"]);
+  assert.ok(Date.parse(run.started) <= Date.parse(run.finished));
+  assert.match(boardRunOutput(run.file, false), /Run cancelled\.\n\n## Partial output/);
 });
 
 test("application activity uses stored IDs through sheet sorts, edits and identical applications", async t => {

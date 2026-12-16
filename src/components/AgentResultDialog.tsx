@@ -4,6 +4,16 @@ import remarkGfm from "remark-gfm";
 import { loadAgentResult } from "@/lib/agent-result";
 import type { Card } from "@/lib/board-shared";
 
+export function AgentMarkdown({ markdown }: { markdown: string }) {
+  return (
+    <article className="result-markdown">
+      <Markdown skipHtml remarkPlugins={[remarkGfm]} components={{
+        a: ({ href, children }) => href ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>,
+      }}>{markdown}</Markdown>
+    </article>
+  );
+}
+
 export default function AgentResultDialog({ card, sample, onClose }: { card: Card; sample: boolean; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -36,11 +46,7 @@ export default function AgentResultDialog({ card, sample, onClose }: { card: Car
       </header>
       <div className="result-body">
         {result && "markdown" in result ? (
-          <article className="result-markdown">
-            <Markdown skipHtml remarkPlugins={[remarkGfm]} components={{
-              a: ({ href, children }) => href ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>,
-            }}>{result.markdown}</Markdown>
-          </article>
+          <AgentMarkdown markdown={result.markdown} />
         ) : <p role="status">{result?.error ?? (sample ? "No result is available for this card." : "Loading result…")}</p>}
       </div>
     </dialog>

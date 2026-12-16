@@ -281,7 +281,9 @@ the **Messages app on the mini**, so that Mac must be signed in to iMessage. Ide
    The first time, macOS asks whether **node** may control **Messages**. Click **Allow**. If the curl times out,
    the prompt is waiting. Allow it and run the curl again. It appears afterwards under System Settings → Privacy &
    Security → Automation.
-4. Check `http://127.0.0.1:4321/api/alerts` any time for the settings, the recent log and what a check would do now.
+4. Open **Drift Alerts** on the Week dashboard for recent history. **Snooze for 24h** pauses scheduled
+   alerts on the mini; **Resume alerts** ends the pause early. Rule-specific mutes in the config still apply.
+   Check `http://127.0.0.1:4321/api/alerts` for the settings, recent log, and what a check would do now.
 
 Alerts run only in the production server (`next start`). `next dev` leaves them off unless `ALERTS=on`, and
 `ALERTS=off` turns them off in production too.

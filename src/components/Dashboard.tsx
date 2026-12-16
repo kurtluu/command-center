@@ -3,6 +3,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import type { Dashboard as Data, Row } from "@/lib/dashboard";
 import type { CellPlan } from "@/lib/google/sheets";
 import { BedtimeChart, Bullet, DurationChart, Sparkline, WeekStrip } from "./charts";
+import { DriftAlerts } from "./DriftAlerts";
 import { clock, dayOf, fmt, shiftDays, STATUS_STYLE, timeOf } from "./format";
 import { SyncPill, usePolled, useTheme, useUrlParam, ViewSwitch } from "./shell";
 import { TooltipProvider, useTip } from "./tooltip";
@@ -126,6 +127,8 @@ function Body({ data }: { data: Data }) {
           <Tile l="Recovery" v="—" d="Whoop API · phase 2" muted />
         </div>
       </section>
+
+      <DriftAlerts tz={tz} />
 
       <div className="section-label">Your week, in your colors <span className={`tag ${data.source === "google" ? "live" : ""}`}>{data.source === "google" ? "live · calendar" : "sample"}</span></div>
       <section className="card span-12">

@@ -216,7 +216,7 @@ dashboard always agree.
   have sent. `/api/alerts` shows the settings, the log (`~/.config/command-center/alerts-log.json`) and what a check
   would do now (or `?at=2026-12-09T01:40`). On past weeks it sends ~1 bedtime nudge a night (your bedtime runs
   later than the plan) plus 2–5 others a week. If bedtime is too much, raise `bedtime.graceMin` or mute it.
-- **Not yet:** a log panel on the dashboard. For now the log is in `/api/alerts`.
+- **Dashboard:** Drift Alerts on the Week view shows recent log entries and can snooze scheduled alerts for 24h.
 - Alerts only inform. They never move, add or delete calendar events.
 
 ## Data sources

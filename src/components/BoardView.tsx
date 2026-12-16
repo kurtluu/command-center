@@ -4,6 +4,7 @@ import { findBoardCards, type CardScope } from "@/lib/board-search";
 import { APP_STATUSES, COMMENT_LIMIT, compareWeekCards, imageFileError, isLinusWebhookAgent, localDate, PRIORITIES, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
 import AgentResultDialog from "./AgentResultDialog";
 import BoardJump from "./BoardJump";
+import BoardRunHistory from "./BoardRunHistory";
 import searchStyles from "./BoardSearch.module.css";
 import CardActivity from "./CardActivity";
 import CardImages, { ImagePicker, ImagePreview, pastedImages, uploadCardImage } from "./CardImages";
@@ -79,6 +80,7 @@ export default function BoardView() {
   const [jumpTarget, setJumpTarget] = useState<{ id: string } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [resultCard, setResultCard] = useState<Card | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [editor, setEditor] = useState<"new" | Card | null>(null);
   const [addingProject, setAddingProject] = useState(false);
   const [draftProjectId, setDraftProjectId] = useState<string | null>(null);
@@ -251,6 +253,7 @@ export default function BoardView() {
         <Chip on={filter.kind === "agents"} label="Agents" n={count(c => c.source === "agent")} onClick={() => setFilter({ kind: "agents" })} />
         <Chip on={filter.kind === "apps"} label="Applications" n={count(c => c.source === "app")} onClick={() => setFilter({ kind: "apps" })} />
         <span className="spacer" />
+        <button className="ghost" aria-expanded={historyOpen} onClick={() => setHistoryOpen(value => !value)}>Run history</button>
         <button className="ghost" onClick={() => setAddingProject(true)}>+ New project</button>
         <button className="primary add-btn" onClick={() => setEditor("new")} title="New card (n)">+ New card</button>
       </div>
@@ -310,6 +313,7 @@ export default function BoardView() {
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => pendingDelete.kind === "card" ? remove(pendingDelete.card.id) : removeProject(pendingDelete.project)} />}
 
+      {historyOpen && <BoardRunHistory fetchedAt={data.fetchedAt} onClose={() => setHistoryOpen(false)} />}
       <div className="board">
         {data.columns.map(col => {
           const cards = visible.filter(c => c.column === col.id).sort(col.id === "week" ? compareWeekCards : byRecent);
@@ -333,6 +337,10 @@ export default function BoardView() {
                     onMove={col => move(c, col)} onAppStatus={s => setAppStatus(c, s)} onRun={followUp => run(c, followUp)} onEdit={() => setEditor(c)}
                     agentOptions={data.agentOptions} onAgent={async agent => { await saveCardEdits(c.id, { agent }); await load(); }}
                     onResult={() => setResultCard(c)}
+                    onCancel={async () => {
+                      try { await writeBoard("/api/board/cancel", { id: c.id }); }
+                      finally { await load(); }
+                    }}
                     onDelete={() => setPendingDelete({ kind: "card", card: c })} columns={data.columns} fetchedAt={data.fetchedAt}
                     pasteEnabled={!editor && !addingProject && !jumpOpen && !pendingDelete && !resultCard} />
                 ))}
@@ -379,19 +387,22 @@ function AgentSelect({ agent, agentOptions, disabled, onChange, className }: {
   );
 }
 
-function CardView({ card: c, color, project, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onAgent, onDelete, onResult, columns, fetchedAt, pasteEnabled, agentOptions }: {
+function CardView({ card: c, color, project, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onAgent, onDelete, onResult, onCancel, columns, fetchedAt, pasteEnabled, agentOptions }: {
   card: Card; color: string; project?: Project; open: boolean; highlight: boolean; onToggle: () => void; onDragStart: () => void; onDragEnd: () => void;
   onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: (followUp?: string) => Promise<void>; onEdit: () => void; onDelete: () => void; onResult: () => void; columns: Board["columns"]; fetchedAt: number; pasteEnabled: boolean;
   agentOptions: Board["agentOptions"]; onAgent: (agent: Card["agent"] | null) => Promise<void>;
+  onCancel: () => Promise<void>;
 }) {
   const [pendingAgent, setPendingAgent] = useState<NonNullable<Card["agent"]> | "" | null>(null);
   const [agentError, setAgentError] = useState("");
   const [followUp, setFollowUp] = useState("");
   const [submittingFollowUp, setSubmittingFollowUp] = useState(false);
   const [followUpError, setFollowUpError] = useState("");
-  const draggable = c.source !== "app";
-  const running = c.status === "Running";
-  const busy = running || pendingAgent !== null || submittingFollowUp;
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState("");
+  const running = c.status === "Running" || c.canCancelRun;
+  const draggable = c.source !== "app" && !running && !submittingFollowUp;
+  const busy = running || cancelling || pendingAgent !== null || submittingFollowUp;
   const canFollowUp = c.source === "agent" && c.column === "waiting" && !running;
   const notionLink = c.url && c.url !== "#" &&
     <a className="ghost-link" href={c.url} target="_blank" rel="noreferrer">Open in Notion ↗</a>;
@@ -404,6 +415,13 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
     try { await onAgent(agent || null); }
     catch (e) { setAgentError((e as Error).message); }
     finally { setPendingAgent(null); }
+  };
+  const cancel = async () => {
+    setCancelling(true);
+    setCancelError("");
+    try { await onCancel(); }
+    catch (e) { setCancelError((e as Error).message); }
+    finally { setCancelling(false); }
   };
   return (
     <article id={`board-card-${c.id}`} className={`kcard ${open ? "open" : ""} ${running ? "running" : ""} ${highlight ? searchStyles.target : ""}`} draggable={draggable}
@@ -451,6 +469,14 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
           {followUpError && <p className="sub" role="alert">{followUpError}</p>}
         </form>
       )}
+      {(c.canCancelRun || cancelling) && (
+        <div className="kcancel">
+          <button className="ghost danger" onClick={cancel} disabled={cancelling} aria-label={cancelling ? undefined : `Cancel run for ${c.title}`}>
+            {cancelling ? "Cancelling…" : "Cancel"}
+          </button>
+        </div>
+      )}
+      {cancelError && <p className="kcancel sub" role="alert">{cancelError}</p>}
       {open && (
         <div className="kdetail">
           {c.request && <p className="kreq"><b>Request</b><br />{c.request}</p>}
@@ -479,7 +505,7 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
               </label>
             ) : (
               <label className="kselect">Move to{" "}
-                <select value={c.column} onChange={e => onMove(e.target.value as Column)}>
+                <select value={c.column} disabled={running} onChange={e => onMove(e.target.value as Column)}>
                   {columns.map(col => <option key={col.id} value={col.id}>{col.name}</option>)}
                 </select>
               </label>
