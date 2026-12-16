@@ -3,7 +3,7 @@ import { getAppActivityId, getAppCards, setAppStatus } from "./apps.ts";
 import { loadConfig } from "./config.ts";
 import { claimAutoRun, correctTransitionTime, deleteActivityComment, hasAutoRunClaim, readActivity, readContextUrl, recordActivity, recordTransition, writeContextUrl } from "./board-activity.ts";
 import { displayDispatchResult, emmyPrMarker } from "./emmy-pr.ts";
-import { findGithubPullByMarker, githubPullPath, isGithubPullMerged } from "./github-pr.ts";
+import { findGithubPullByMarker, getBoardPullState, githubPullPath, isGithubPullMerged } from "./github-pr.ts";
 import { createPage, deleteBlock, getPage, hasNotion, listImageBlocks, type NotionPage, queryDataSource, read, selectOptions, trashPage, updatePage, uploadImageBlock, write } from "./notion.ts";
 import { sampleBoard } from "./board-sample.ts";
 import { cancellable, isRunning } from "./run-state.ts";
@@ -175,7 +175,7 @@ export async function deleteProject(id: string): Promise<void> {
   await trashPage(page.id);
 }
 
-export async function getBoard(): Promise<Board> {
+export async function getBoard({ includePullRequests = true } = {}): Promise<Board> {
   const config = loadConfig();
   const b = config.board;
   if (!b) throw new Error("No board section in config/command-center.json");
@@ -197,6 +197,15 @@ export async function getBoard(): Promise<Board> {
   const projects = projectPages.map(projectFrom);
   const byId = new Map(projects.map(p => [p.id, p]));
   const cards = taskPages.map(p => taskCard(p, byId, config.timezone));
+  const githubToken = process.env.GITHUB_TOKEN?.trim();
+  const pullRequests = includePullRequests ? Promise.all(cards.map(async (card, i) => {
+    if (card.source !== "agent") return;
+    const url = read.url(taskPages[i], P.pullRequest);
+    const path = githubPullPath(url);
+    if (!url || !path) return;
+    const state = githubToken ? await getBoardPullState(path, githubToken) : undefined;
+    card.pullRequest = { url, number: path.slice(path.lastIndexOf("/") + 1), state };
+  })) : undefined;
   await Promise.all(taskPages.filter(p => taskStatus(p) === "Running" && !isRunning(p.id)).map(p =>
     writeStatusInOrder(taskActivityKey(p.id), async () => {
       const page = await getPage(p.id);
@@ -210,6 +219,7 @@ export async function getBoard(): Promise<Board> {
   const warnings: string[] = [];
   try { cards.push(...(await getAppCards(config))); }
   catch (e) { warnings.push(`Applications aren't shown: ${(e as Error).message}.`); }
+  await pullRequests;
 
   return { source: "notion", columns: COLUMNS, weekLabel, areas: AREAS, projects, agentOptions, cards, warnings, fetchedAt: Date.now() };
 }
@@ -673,7 +683,7 @@ export async function setCardContextUrl(id: string, url: string | null, expected
 
 /** One agent card, for the runner. */
 export async function getAgentCard(id: string): Promise<Card> {
-  const board = await getBoard();
+  const board = await getBoard({ includePullRequests: false });
   const card = board.cards.find(c => c.id === id);
   if (!card || card.source !== "agent" || !card.agent) throw new Error("Not an agent card");
   return card;

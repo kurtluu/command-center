@@ -260,8 +260,11 @@ button.kmain:focus-visible { outline: 2px solid var(--accent); outline-offset: -
 .kreq { margin: 0 0 8px; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .kreq b { color: var(--ink); font-weight: 600; }
 .kfull { white-space: pre-wrap; font: 12px/1.45 ui-monospace, SFMono-Regular, monospace; background: var(--glass-2); border-radius: 8px; padding: 8px; max-height: 320px; overflow: auto; margin: 0 0 8px; }
-button.kresult-trigger { display: flex; align-items: center; justify-content: space-between; width: calc(100% - 24px); margin: 0 11px 9px 13px; padding: 5px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--glass-2); color: var(--ink); font-size: 12px; cursor: pointer; }
-button.kresult-trigger:hover { background: var(--glass-hover); }
+button.kresult-trigger, a.kpr-link { display: flex; align-items: center; justify-content: space-between; width: calc(100% - 24px); margin: 0 11px 9px 13px; padding: 5px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--glass-2); color: var(--ink); font-size: 12px; cursor: pointer; }
+button.kresult-trigger:hover, a.kpr-link:hover { background: var(--glass-hover); }
+a.kpr-link { box-sizing: border-box; text-decoration: none; }
+a.kpr-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+a.kpr-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .kcancel { margin: 0 11px 9px 13px; }
 .kcancel[role="alert"] { color: var(--ink); }
 .kactions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

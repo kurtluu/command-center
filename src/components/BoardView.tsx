@@ -21,6 +21,7 @@ const parseFilter = (s: string | null): CardScope => {
   return k === "area" || k === "project" ? { kind: k, value: v.join(":") } : { kind: "all" };
 };
 const byRecent = (a: Card, b: Card) => a.sort - b.sort;
+const pullStateLabels = { open: "Open", merged: "Merged", closed: "Closed" };
 
 type DeleteTarget = { kind: "card"; card: Card } | { kind: "project"; project: Project };
 
@@ -452,6 +453,11 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
         </div>
         {c.meta && <div className="km">{c.meta}</div>}
       </button>
+      {c.pullRequest &&
+        <a className="kpr-link" href={c.pullRequest.url} target="_blank" rel="noreferrer">
+          <span>PR #{c.pullRequest.number}{c.pullRequest.state ? ` · ${pullStateLabels[c.pullRequest.state]}` : ""}</span>
+          <span aria-hidden="true">↗</span>
+        </a>}
       {hasSavedResult && !running && (c.result || c.status === "Needs review") &&
         <button className="kresult-trigger" aria-haspopup="dialog" onClick={onResult}>View result <span aria-hidden="true">↗</span></button>}
       {canFollowUp && (
