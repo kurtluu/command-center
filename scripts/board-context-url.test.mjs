@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { isRunning, startRun } from "../src/lib/agents.ts";
+import { isRunning, startAutoCard, startRun } from "../src/lib/agents.ts";
 import { readContextUrl, writeContextUrl } from "../src/lib/board-activity.ts";
-import { handleBoardDispatch } from "../src/lib/board-dispatch.ts";
+import { dispatchCard, handleBoardDispatch } from "../src/lib/board-dispatch.ts";
 import { isContextUrl } from "../src/lib/board-shared.ts";
 import { getAgentCard, getBoard, setCardContextUrl } from "../src/lib/board.ts";
 
@@ -136,11 +136,11 @@ function notionRun(t, agent, agentUrl, agentResponse, optional = true) {
     assert.match(dest, /^https:\/\/api\.notion\.com\//);
     return Response.json({ results: dest.includes(config.board.notion.tasks) ? [card] : [], has_more: false });
   });
-  return { id: card.id, contextWrites };
+  return { id: card.id, contextWrites, page: card };
 }
 
-async function finishRun(id) {
-  await startRun(id);
+async function finishRun(id, start = () => startRun(id)) {
+  await start();
   for (let i = 0; i < 100 && isRunning(id); i++) await setTimeout(10);
   assert.equal(isRunning(id), false);
   return getAgentCard(id);
@@ -165,6 +165,34 @@ test("Linus persists exact webhook links or builds a link from a session ID", as
       assert.deepEqual(contextWrites, expected ? [expected] : []);
     });
   }
+});
+
+test("a Linus rerun clears the old context unless dispatch supplies a fresh URL", async t => {
+  let first = true;
+  const { id, contextWrites } = notionRun(t, "Linus", "https://webhook.example.test/run", () => {
+    if (!first) return new Response(null, { status: 202 });
+    first = false;
+    return Response.json({ session_url: sessionUrl });
+  });
+  assert.equal((await finishRun(id)).contextUrl, sessionUrl);
+  assert.equal((await finishRun(id)).contextUrl, undefined);
+  assert.equal(readContextUrl(id.replaceAll("-", ""), false), undefined);
+
+  const nextUrl = "https://app.devin.ai/sessions/next-session";
+  const card = await finishRun(id, async () => {
+    const { started } = await dispatchCard({ id, agent: "Linus", run: true, contextUrl: nextUrl });
+    assert.equal(started, true);
+  });
+  assert.equal(card.contextUrl, nextUrl);
+  assert.deepEqual(contextWrites, [sessionUrl, null, nextUrl]);
+});
+
+test("starting an Auto card clears existing context before it dispatches", async t => {
+  const { id, page } = notionRun(t, "Auto", "https://webhook.example.test/run", () => new Response(null, { status: 202 }));
+  page.properties.Status.status.name = "This week";
+  await setCardContextUrl(id, sessionUrl);
+  const card = await finishRun(id, async () => assert.equal(await startAutoCard(id), true));
+  assert.equal(card.contextUrl, undefined);
 });
 
 test("Aifred can attach a session URL to its saved result", async t => {

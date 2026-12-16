@@ -36,7 +36,7 @@ export async function dispatchCard(input: { id: string; agent: RoutableAgentName
   if (shouldRun) assertAgentConfigured(input.agent);
   const cardId = await editCard(id, { agent: input.agent });
   if (input.contextUrl) await setCardContextUrl(cardId, input.contextUrl);
-  if (shouldRun) await startRun(cardId);
+  if (shouldRun) await startRun(cardId, { preserveContextUrl: Boolean(input.contextUrl) });
   return { ok: true, id: cardId, agent: input.agent, started: shouldRun };
 }
 

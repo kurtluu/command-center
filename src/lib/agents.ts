@@ -49,7 +49,7 @@ export function assertAgentConfigured(agent: AgentName): void {
   if (agent === "Aifred" && !cfg.hermes) throw new Error("Aifred isn't configured");
 }
 
-export async function startRun(id: string): Promise<void> {
+export async function startRun(id: string, { preserveContextUrl = false } = {}): Promise<void> {
   if (running.has(id)) throw new Error("This card is already running");
   const card = await getAgentCard(id);
   assertAgentConfigured(card.agent!);
@@ -58,6 +58,7 @@ export async function startRun(id: string): Promise<void> {
   running.set(id, Date.now());
   try {
     await setAgentState(id, "Running", "");
+    if (card.contextUrl && !preserveContextUrl) await saveRunContext(id, null);
   } catch (e) {
     running.delete(id);
     throw e;
@@ -121,7 +122,7 @@ function linusWebhookConfig() {
 
 type ContextResponse = { context_url?: unknown; session_url?: unknown; url?: unknown; session_id?: unknown };
 
-async function saveRunContext(id: string, url: string) {
+async function saveRunContext(id: string, url: string | null) {
   try { await setCardContextUrl(id, url); }
   catch { console.error("[agent-run] Couldn't save the conversation URL."); }
 }
@@ -199,6 +200,7 @@ export async function startAutoCard(id: string, selection?: AutoRunSelection): P
     if (!card) running.delete(id);
   }
   if (!card) return false;
+  if (card.contextUrl) await saveRunContext(card.id, null);
   runCard(card);
   return true;
 }
