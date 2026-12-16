@@ -245,7 +245,8 @@ button.kmain:focus-visible { outline: 2px solid var(--accent); outline-offset: -
 .ktag { font-size: 10.5px; font-weight: 600; color: var(--ink-2); border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px; }
 .ktag.agent { color: #f0954a; border-color: color-mix(in srgb, #f0954a 45%, transparent); }
 :root[data-theme="light"] .ktag.agent { color: #a84d06; border-color: color-mix(in srgb, #a84d06 40%, transparent); }
-.ktag.subcount { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.ktag.subcount { color: #d8b4fe; border-color: color-mix(in srgb, #d8b4fe 45%, transparent); }
+:root[data-theme="light"] .ktag.subcount { color: #6d28d9; border-color: color-mix(in srgb, #6d28d9 40%, transparent); }
 .ktag.subcount.done { color: var(--good-ink); border-color: color-mix(in srgb, var(--good) 45%, transparent); }
 .kparent { font-size: 11px; color: var(--ink-2); margin-bottom: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 button.ghost.kparent-jump { margin: 0 0 8px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }

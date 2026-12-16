@@ -116,7 +116,7 @@ export function clearParentIdReferences(parentId: string, sample: boolean): void
   }
   for (const name of entries) {
     if (!name.endsWith(".parent-id")) continue;
-    const file = join(dir, name);
+    const file = join(/* turbopackIgnore: true */ dir, name);
     try {
       const stored = readFileSync(/* turbopackIgnore: true */ file, "utf8").trim();
       if (stored && sameParentId(stored, parentId)) rmSync(file, { force: true });

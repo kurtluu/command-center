@@ -47,7 +47,8 @@ export default function SplitCardDialog({
   }, []);
 
   const inheritedParts = [
-    project?.name ?? card.area,
+    card.area,
+    project?.name && project.name !== card.area ? project.name : null,
     card.priority ? `${card.priority} priority` : null,
     card.due ? `Due ${card.due}` : null,
   ].filter(Boolean);
