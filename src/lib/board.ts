@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { getAppActivityId, getAppCards, setAppStatus } from "./apps.ts";
 import { loadConfig } from "./config.ts";
 import { claimAutoRun, correctTransitionTime, deleteActivityComment, hasAutoRunClaim, readActivity, recordActivity, recordTransition } from "./board-activity.ts";
@@ -9,7 +9,7 @@ import { sampleBoard } from "./board-sample.ts";
 import { isRunning } from "./run-state.ts";
 import { localParts, parseIsoDate, weekRangeLabel, zonedToUtc } from "./time.ts";
 import type { AppConfig } from "./types.ts";
-import { AGENTS, AREAS, cardTitle, COLUMNS, COMMENT_LIMIT, imageFileError, isDueDate, isLinusWebhookAgent, normalizeAgent, NOTION_HEX, PRIORITIES, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type Column, type NewCard, type NewProject, type Project } from "./board-shared.ts";
+import { AGENTS, AREAS, cardTitle, compareWeekCards, COLUMNS, COMMENT_LIMIT, imageFileError, isDueDate, isLinusWebhookAgent, normalizeAgent, NOTION_HEX, PRIORITIES, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type Column, type NewCard, type NewProject, type Project, type RoutableAgentName } from "./board-shared.ts";
 
 // One Kanban for Notion tasks, Apps-sheet applications and agent cards. Each source stays its own source of
 // truth: this module maps its statuses onto the shared columns, and maps a move back to a status.
@@ -505,12 +505,13 @@ export async function deleteCard(id: string): Promise<void> {
 
 type AgentStatus = "Running" | "Needs review" | "Waiting";
 
-async function updateAgentPage(page: NotionPage, status: AgentStatus, result?: string) {
+async function updateAgentPage(page: NotionPage, status: AgentStatus, result?: string, agent?: RoutableAgentName) {
   const resetPull = status === "Waiting" && isLinusWebhookAgent(normalizeAgent(read.select(page, P.agent)))
     && result && emmyPrMarker(page.id, result) && read.url(page, P.pullRequest);
   await updatePage(page.id, {
     [P.status]: write.status(status),
     ...(result !== undefined ? { [P.result]: write.text(result) } : {}),
+    ...(agent ? { [P.agent]: write.select(agent) } : {}),
     ...(resetPull ? { [P.pullRequest]: write.url(null) } : {}),
   });
 }
@@ -522,8 +523,22 @@ function isUnrunAuto(page: NotionPage) {
     entry.kind === "result" || (entry.kind === "status" && entry.to === "Running"));
 }
 
-export async function listWeekAutoCardIds(): Promise<string[]> {
-  const tasks = loadConfig().board?.notion.tasks;
+function autoRunVersion(page: NotionPage) {
+  const schedule = read.dateRange(page, P.schedule);
+  return createHash("sha256").update(JSON.stringify([
+    page.last_edited_time,
+    read.title(page, P.name), read.text(page, P.request),
+    read.date(page, P.due), read.select(page, P.priority),
+    read.select(page, P.area), taskStatus(page), read.select(page, P.agent),
+    schedule?.start, schedule?.end, schedule?.time_zone,
+  ])).digest("hex");
+}
+
+export type AutoRunSelection = { agent: RoutableAgentName; version: string };
+
+export async function listWeekAutoCards(): Promise<(Card & { version: string })[]> {
+  const config = loadConfig();
+  const tasks = config.board?.notion.tasks;
   if (!tasks || !hasNotion()) return [];
   const pages = await queryDataSource(tasks, {
     and: [
@@ -531,15 +546,18 @@ export async function listWeekAutoCardIds(): Promise<string[]> {
       { property: P.agent, select: { equals: "Auto" } },
     ],
   });
-  return pages.map(page => page.id);
+  const projects = new Map<string, Project>();
+  return pages.filter(isUnrunAuto).map(page => ({
+    ...taskCard(page, projects, config.timezone), version: autoRunVersion(page),
+  })).sort(compareWeekCards);
 }
 
-export async function beginAutoRun(id: string): Promise<Card | undefined> {
+export async function beginAutoRun(id: string, selection?: AutoRunSelection): Promise<Card | undefined> {
   const key = taskActivityKey(id);
   let card: Card | undefined;
   await writeStatusInOrder(key, async () => {
     const page = await getBoardTask(id);
-    if (!isUnrunAuto(page)) return;
+    if (!isUnrunAuto(page) || (selection && selection.version !== autoRunVersion(page))) return;
     const config = loadConfig();
     const projects = new Map<string, Project>();
     if (!read.select(page, P.area) && read.relation(page, P.project).length) {
@@ -548,9 +566,10 @@ export async function beginAutoRun(id: string): Promise<Card | undefined> {
       }
     }
     if (!claimAutoRun(key)) return;
-    await updateAgentPage(page, "Running", "");
+    await updateAgentPage(page, "Running", "", selection?.agent);
     recordTransition(key, false, taskStatus(page), "Running");
     card = taskCard(page, projects, config.timezone);
+    if (selection) card.agent = selection.agent;
   });
   return card;
 }

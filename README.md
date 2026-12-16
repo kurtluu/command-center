@@ -14,7 +14,8 @@ so there's nothing to keep up by hand. It runs on an always-on Mac and opens as 
 ![Day view](docs/screenshots/day.jpg)
 
 **Board:** one Kanban for Notion tasks, job applications from a Google Sheet, and agent cards that run Claude Code
-or Hermes when you press Run.
+or Hermes when you press Run. [aifred's 30-minute Hermes heartbeat](SETUP.md#aifreds-board-heartbeat-once-on-the-mini)
+can route new **This week** + **Auto** cards to the right agent.
 
 ![Board view](docs/screenshots/board.jpg)
 
@@ -64,6 +65,7 @@ npm run validate     # your rules vs. weeks you logged by hand (fixtures/sheet-h
 | `src/lib/summary.ts` | Plain-text summary for agents (`/api/summary`) |
 | `src/lib/alerts.ts`, `imessage.ts`, `src/instrumentation.ts` | Drift alerts: rules, iMessage sender, the 5-minute check (`/api/alerts`, `npm run alerts:preview`) |
 | `hermes/command-center/SKILL.md` | Skill that lets Hermes answer time questions from the dashboard's numbers |
+| `hermes/board-orchestrator/SKILL.md` | aifred's skill and heartbeat commands for routing eligible board cards |
 | `src/lib/calendar/` | Google Calendar source (cached 90 s) and the fixture source |
 | `src/lib/board.ts`, `notion.ts`, `apps.ts`, `agents.ts` | Board: Notion tasks, sheet applications, agent runs |
 | `src/lib/google/` | Read-only token handling, Sheets write-back |
