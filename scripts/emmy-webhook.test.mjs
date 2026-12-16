@@ -80,10 +80,10 @@ test("Linus dispatch works for both Notion agent names using the Emmy webhook se
   process.env.NOTION_TOKEN = "stub-notion-token";
   process.env.EMMY_WEBHOOK_SECRET = secret;
 
-  async function run(url) {
+  async function run(url, followUp) {
     process.env.EMMY_WEBHOOK_URL = url;
     writes.length = 0;
-    await startRun(card.id);
+    await startRun(card.id, followUp);
     for (let i = 0; i < 100 && isRunning(card.id); i++) await setTimeout(10);
     assert.equal(isRunning(card.id), false, "the run finished");
     assert.deepEqual(writes.map(w => w.status), ["Running", "Waiting"]);
@@ -145,4 +145,21 @@ test("Linus dispatch works for both Notion agent names using the Emmy webhook se
   assert.deepEqual(log.mock.calls.map(call => call.arguments), [
     ["Linus accepted the card, but Command Center couldn't save the dispatch confirmation."],
   ]);
+
+  rejectConfirmation = false;
+  await setAgentState(card.id, "Needs review", "Draft outline is ready.");
+  await run(`${base}/ok`, "  Expand the second section.\nKeep it under a page.  ");
+  const followUp = deliveries.at(-1).body;
+  assert.equal(followUp.card_id, card.id);
+  assert.ok(followUp.request.startsWith(
+    "Suggest edits.\n\nPrevious run result:\nDraft outline is ready.\n\nFollow-up from the user:\nExpand the second section.\nKeep it under a page.\n\n",
+  ));
+  assert.notEqual(followUp.pull_request_marker, payload.pull_request_marker);
+  assert.equal((await getAgentCard(card.id)).request, "Suggest edits.");
+
+  for (const notes of ["   ", "a".repeat(4001), null, 123]) {
+    await assert.rejects(startRun(card.id, notes), /Follow-up notes must be/);
+  }
+  card.properties.Status.status.name = "Done";
+  await assert.rejects(startRun(card.id, "Try it again."), /only available for cards in Waiting/);
 });

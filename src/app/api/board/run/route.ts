@@ -1,11 +1,11 @@
 import type { NextRequest } from "next/server";
 import { startRun } from "@/lib/agents";
 
-/** { id }: starts the agent on that card and returns right away; the card's status tracks the run. */
+/** { id, followUp? }: starts the agent on that card; the card's status tracks the run. */
 export async function POST(request: NextRequest) {
   try {
-    const { id } = (await request.json()) as { id: string };
-    await startRun(id);
+    const { id, followUp } = (await request.json()) as { id: string; followUp?: unknown };
+    await startRun(id, followUp);
     return Response.json({ ok: true });
   } catch (err) {
     return Response.json({ error: (err as Error).message }, { status: 400 });

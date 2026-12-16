@@ -254,6 +254,10 @@ button.kresult-trigger { display: flex; align-items: center; justify-content: sp
 button.kresult-trigger:hover { background: var(--glass-hover); }
 .kactions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .kactions button.primary { margin: 0; }
+.kfollowup { display: grid; gap: 6px; margin: 0 11px 10px 13px; padding-top: 8px; border-top: 1px solid var(--border); font-size: 12px; }
+.kfollowup label { display: grid; gap: 4px; color: var(--ink-2); }
+.kfollowup textarea { box-sizing: border-box; width: 100%; resize: vertical; font: inherit; color: var(--ink); background: var(--glass-2); border: 1px solid var(--border); border-radius: 8px; padding: 6px; }
+.kfollowup .sub { margin: 0; color: var(--critical); overflow-wrap: anywhere; }
 .kicon-pair { display: flex; gap: 6px; }
 button.ghost.kicon { display: inline-grid; place-items: center; width: 32px; height: 28px; padding: 0; }
 .kactivity { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 8px; }

@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { findBoardCards, type CardScope } from "@/lib/board-search";
-import { APP_STATUSES, compareWeekCards, imageFileError, isLinusWebhookAgent, localDate, PRIORITIES, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
+import { APP_STATUSES, COMMENT_LIMIT, compareWeekCards, imageFileError, isLinusWebhookAgent, localDate, PRIORITIES, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
 import AgentResultDialog from "./AgentResultDialog";
 import BoardJump from "./BoardJump";
 import searchStyles from "./BoardSearch.module.css";
@@ -211,10 +211,16 @@ export default function BoardView() {
     }
     load();
   };
-  const run = async (card: Card) => {
-    setData({ ...data, cards: data.cards.map(c => (c.id === card.id ? { ...c, status: "Running", column: "doing", meta: "Agent running…" } : c)) });
-    try { await writeBoard("/api/board/run", { id: card.id }); } catch (e) { setError((e as Error).message); }
-    load();
+  const run = async (card: Card, followUp?: string) => {
+    if (followUp === undefined) {
+      setData({ ...data, cards: data.cards.map(c => (c.id === card.id ? { ...c, status: "Running", column: "doing", meta: "Agent running…" } : c)) });
+    }
+    try { await writeBoard("/api/board/run", { id: card.id, followUp }); }
+    catch (e) {
+      if (followUp !== undefined) throw e;
+      setError((e as Error).message);
+    }
+    await load();
   };
 
   return (
@@ -324,7 +330,7 @@ export default function BoardView() {
                     open={open === c.id} highlight={open === c.id && jumpTarget?.id === c.id}
                     onToggle={() => { setJumpTarget(null); setOpen(o => (o === c.id ? null : c.id)); }}
                     onDragStart={() => setDragId(c.id)} onDragEnd={() => { setDragId(null); setOverCol(null); }}
-                    onMove={col => move(c, col)} onAppStatus={s => setAppStatus(c, s)} onRun={() => run(c)} onEdit={() => setEditor(c)}
+                    onMove={col => move(c, col)} onAppStatus={s => setAppStatus(c, s)} onRun={followUp => run(c, followUp)} onEdit={() => setEditor(c)}
                     agentOptions={data.agentOptions} onAgent={async agent => { await saveCardEdits(c.id, { agent }); await load(); }}
                     onResult={() => setResultCard(c)}
                     onDelete={() => setPendingDelete({ kind: "card", card: c })} columns={data.columns} fetchedAt={data.fetchedAt}
@@ -375,14 +381,20 @@ function AgentSelect({ agent, agentOptions, disabled, onChange, className }: {
 
 function CardView({ card: c, color, project, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onAgent, onDelete, onResult, columns, fetchedAt, pasteEnabled, agentOptions }: {
   card: Card; color: string; project?: Project; open: boolean; highlight: boolean; onToggle: () => void; onDragStart: () => void; onDragEnd: () => void;
-  onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: () => void; onEdit: () => void; onDelete: () => void; onResult: () => void; columns: Board["columns"]; fetchedAt: number; pasteEnabled: boolean;
+  onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: (followUp?: string) => Promise<void>; onEdit: () => void; onDelete: () => void; onResult: () => void; columns: Board["columns"]; fetchedAt: number; pasteEnabled: boolean;
   agentOptions: Board["agentOptions"]; onAgent: (agent: Card["agent"] | null) => Promise<void>;
 }) {
   const [pendingAgent, setPendingAgent] = useState<NonNullable<Card["agent"]> | "" | null>(null);
   const [agentError, setAgentError] = useState("");
+  const [followUp, setFollowUp] = useState("");
+  const [submittingFollowUp, setSubmittingFollowUp] = useState(false);
+  const [followUpError, setFollowUpError] = useState("");
   const draggable = c.source !== "app";
   const running = c.status === "Running";
-  const busy = running || pendingAgent !== null;
+  const busy = running || pendingAgent !== null || submittingFollowUp;
+  const canFollowUp = c.source === "agent" && c.column === "waiting" && !running;
+  const notionLink = c.url && c.url !== "#" &&
+    <a className="ghost-link" href={c.url} target="_blank" rel="noreferrer">Open in Notion ↗</a>;
   const due = dueTag(c);
   const when = scheduleLabel(c.start, c.end);
   const hasSavedResult = c.source === "agent" && !isLinusWebhookAgent(c.agent);
@@ -413,13 +425,39 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
       </button>
       {hasSavedResult && !running && (c.result || c.status === "Needs review") &&
         <button className="kresult-trigger" aria-haspopup="dialog" onClick={onResult}>View result <span aria-hidden="true">↗</span></button>}
+      {canFollowUp && (
+        <form className="kfollowup" onSubmit={async e => {
+          e.preventDefault();
+          const notes = followUp.trim();
+          if (busy || !notes) return;
+          setSubmittingFollowUp(true);
+          setFollowUpError("");
+          try { await onRun(notes); setFollowUp(""); }
+          catch (err) { setFollowUpError((err as Error).message); }
+          finally { setSubmittingFollowUp(false); }
+        }}>
+          <label>
+            Follow-up reply
+            <textarea rows={2} placeholder="What should the agent do next?" maxLength={COMMENT_LIMIT}
+              value={followUp} onChange={e => setFollowUp(e.target.value)} disabled={busy} />
+          </label>
+          <div className="kactions">
+            <button className="primary" type="submit" disabled={busy || !followUp.trim()}>
+              {submittingFollowUp ? "Starting…" : "Re-run with follow-up"}
+            </button>
+            <button className="ghost" type="button" disabled={busy} onClick={() => onMove("done")}>Mark done</button>
+            {notionLink}
+          </div>
+          {followUpError && <p className="sub" role="alert">{followUpError}</p>}
+        </form>
+      )}
       {open && (
         <div className="kdetail">
           {c.request && <p className="kreq"><b>Request</b><br />{c.request}</p>}
           {c.notes && <p className="kreq">{c.notes}</p>}
           {!hasSavedResult && c.result && <p className="kreq"><b>Result</b><br />{c.result.length > 400 ? `${c.result.slice(0, 400)}…` : c.result}</p>}
           <div className="kactions">
-            {c.source === "agent" && <button className="primary" disabled={busy} onClick={onRun}>{running ? "Running…" : c.result ? "Run again" : "Run"}</button>}
+            {c.source === "agent" && <button className="primary" disabled={busy} onClick={() => onRun()}>{running ? "Running…" : c.result ? "Run again" : "Run"}</button>}
             {c.source !== "app" && (
               <div className="kicon-pair">
                 <button className="ghost kicon" disabled={busy} onClick={onEdit} aria-haspopup="dialog" aria-label="Edit card" title="Edit card">
@@ -447,7 +485,7 @@ function CardView({ card: c, color, project, open, highlight, onToggle, onDragSt
               </label>
             )}
             {c.source !== "app" && <AgentSelect className="kselect" agent={pendingAgent ?? c.agent ?? ""} agentOptions={agentOptions} disabled={busy} onChange={changeAgent} />}
-            {c.url && c.url !== "#" && <a className="ghost-link" href={c.url} target="_blank" rel="noreferrer">Open in Notion ↗</a>}
+            {!canFollowUp && notionLink}
           </div>
           {agentError && <p className="sub" role="alert" style={{ color: "var(--critical)" }}>{agentError}</p>}
           {c.source !== "app" && <CardImages id={c.id} pasteEnabled={pasteEnabled} />}

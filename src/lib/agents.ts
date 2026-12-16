@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "n
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { beginAutoRun, getAgentCard, listWeekAutoCards, setAgentState, type AutoRunSelection } from "./board.ts";
-import { isLinusWebhookAgent, type AgentName, type Card, type RoutableAgentName } from "./board-shared.ts";
+import { COMMENT_LIMIT, isLinusWebhookAgent, type AgentName, type Card, type RoutableAgentName } from "./board-shared.ts";
 import { loadConfig } from "./config.ts";
 import { AUTO_DISPATCH_CONFIRMATION, LINUS_DISPATCH_CONFIRMATION, newEmmyPrMarker } from "./emmy-pr.ts";
 import { hasNotion } from "./notion.ts";
@@ -49,9 +49,20 @@ export function assertAgentConfigured(agent: AgentName): void {
   if (agent === "Aifred" && !cfg.hermes) throw new Error("Aifred isn't configured");
 }
 
-export async function startRun(id: string): Promise<void> {
+export async function startRun(id: string, followUp?: unknown): Promise<void> {
+  if (followUp !== undefined && (typeof followUp !== "string" || !followUp.trim() || followUp.trim().length > COMMENT_LIMIT)) {
+    throw new Error(`Follow-up notes must be between 1 and ${COMMENT_LIMIT} characters`);
+  }
   if (running.has(id)) throw new Error("This card is already running");
   const card = await getAgentCard(id);
+  if (typeof followUp === "string") {
+    if (card.column !== "waiting") throw new Error("Follow-ups are only available for cards in Waiting / Needs review");
+    card.request = [
+      card.request,
+      card.result && `Previous run result:\n${card.result}`,
+      `Follow-up from the user:\n${followUp.trim()}`,
+    ].filter(Boolean).join("\n\n");
+  }
   assertAgentConfigured(card.agent!);
 
   if (running.has(id)) throw new Error("This card is already running");
