@@ -19,18 +19,24 @@ export async function handleBoardHeartbeat(request: Request): Promise<Response> 
   try {
     const agents = heartbeatAgents();
     if (request.method === "GET") {
-      const cards = (await listWeekAutoCards()).map(({ id, title, subtitle, request, area, priority, due, start }) =>
-        ({ id, title, subtitle, request, area, priority, due, start }));
+      const cards = (await listWeekAutoCards()).map(({ id, version, title, subtitle, request, area, priority, due, start }) =>
+        ({ id, version, title, subtitle, request, area, priority, due, start }));
       return json({ agents, cards });
     }
 
-    const body = await request.json().catch(() => null) as { id?: unknown; agent?: unknown } | null;
+    const body = await request.json().catch(() => null) as { id?: unknown; agent?: unknown; version?: unknown } | null;
     const id = typeof body?.id === "string" ? body.id.trim() : "";
     const agent = resolveRoutableAgent(body?.agent);
     if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id) || !agent || !agents.includes(agent)) {
       return json({ error: "Provide a candidate's Notion page ID and a configured agent" }, 400);
     }
-    if (!(await startAutoCard(id.toLowerCase(), agent))) return json({ error: "Card is no longer eligible" }, 409);
+    const version = body?.version;
+    if (typeof version !== "string" || !/^[a-f0-9]{64}$/.test(version)) {
+      return json({ error: "Provide the candidate's version from GET" }, 400);
+    }
+    if (!(await startAutoCard(id.toLowerCase(), { agent, version }))) {
+      return json({ error: "Card has changed or is no longer eligible" }, 409);
+    }
     return json({ ok: true, id, agent, started: true });
   } catch (err) {
     console.error("[board-heartbeat] Request failed:", err);

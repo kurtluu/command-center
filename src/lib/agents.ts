@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { beginAutoRun, getAgentCard, listWeekAutoCards, setAgentState } from "./board.ts";
+import { beginAutoRun, getAgentCard, listWeekAutoCards, setAgentState, type AutoRunSelection } from "./board.ts";
 import { isLinusWebhookAgent, type AgentName, type Card, type RoutableAgentName } from "./board-shared.ts";
 import { loadConfig } from "./config.ts";
 import { AUTO_DISPATCH_CONFIRMATION, LINUS_DISPATCH_CONFIRMATION, newEmmyPrMarker } from "./emmy-pr.ts";
@@ -173,12 +173,12 @@ export function heartbeatAgents(): RoutableAgentName[] {
   catch { return agents; }
 }
 
-export async function startAutoCard(id: string, agent?: RoutableAgentName): Promise<boolean> {
+export async function startAutoCard(id: string, selection?: AutoRunSelection): Promise<boolean> {
   if (running.has(id)) return false;
   running.set(id, Date.now());
   let card: Card | undefined;
   try {
-    card = await beginAutoRun(id, agent);
+    card = await beginAutoRun(id, selection);
   } finally {
     if (!card) running.delete(id);
   }

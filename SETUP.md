@@ -157,9 +157,9 @@ cards, and decides which to dispatch to which agent. Nothing starts just because
    Use `/loop status` (older Hermes: `/heartbeat status`) to check that it is scheduled.
 
 The heartbeat API is `GET /api/board/heartbeat` (candidates and configured agents) and
-`POST /api/board/heartbeat` (JSON `{ "id": "<notion-card-id>", "agent": "Hermes" }`). Both require
+`POST /api/board/heartbeat` (JSON `{ "id": "<notion-card-id>", "agent": "Hermes", "version": "<from GET>" }`). Both require
 `Authorization: Bearer <BOARD_HEARTBEAT_SECRET>`. Keep this endpoint private; it does not need
-a Funnel route. The server rechecks each selection and records an automatic claim in
+a Funnel route. The server rejects changed or ineligible cards and records each automatic claim in
 `fixtures/card-activity/` (or `COMMAND_CENTER_ACTIVITY_DIR`) before running it. It won't automatically
 retry a claimed card, including after a restart; use **Run** to retry manually.
 

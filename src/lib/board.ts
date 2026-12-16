@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { getAppActivityId, getAppCards, setAppStatus } from "./apps.ts";
 import { loadConfig } from "./config.ts";
 import { claimAutoRun, correctTransitionTime, deleteActivityComment, hasAutoRunClaim, readActivity, recordActivity, recordTransition } from "./board-activity.ts";
@@ -523,7 +523,15 @@ function isUnrunAuto(page: NotionPage) {
     entry.kind === "result" || (entry.kind === "status" && entry.to === "Running"));
 }
 
-export async function listWeekAutoCards(): Promise<Card[]> {
+function autoRunVersion(page: NotionPage) {
+  return createHash("sha256").update(JSON.stringify([
+    page.last_edited_time, read.title(page, P.name), read.text(page, P.request),
+  ])).digest("hex");
+}
+
+export type AutoRunSelection = { agent: RoutableAgentName; version: string };
+
+export async function listWeekAutoCards(): Promise<(Card & { version: string })[]> {
   const config = loadConfig();
   const tasks = config.board?.notion.tasks;
   if (!tasks || !hasNotion()) return [];
@@ -534,15 +542,17 @@ export async function listWeekAutoCards(): Promise<Card[]> {
     ],
   });
   const projects = new Map<string, Project>();
-  return pages.filter(isUnrunAuto).map(page => taskCard(page, projects, config.timezone)).sort(compareWeekCards);
+  return pages.filter(isUnrunAuto).map(page => ({
+    ...taskCard(page, projects, config.timezone), version: autoRunVersion(page),
+  })).sort(compareWeekCards);
 }
 
-export async function beginAutoRun(id: string, agent?: RoutableAgentName): Promise<Card | undefined> {
+export async function beginAutoRun(id: string, selection?: AutoRunSelection): Promise<Card | undefined> {
   const key = taskActivityKey(id);
   let card: Card | undefined;
   await writeStatusInOrder(key, async () => {
     const page = await getBoardTask(id);
-    if (!isUnrunAuto(page)) return;
+    if (!isUnrunAuto(page) || (selection && selection.version !== autoRunVersion(page))) return;
     const config = loadConfig();
     const projects = new Map<string, Project>();
     if (!read.select(page, P.area) && read.relation(page, P.project).length) {
@@ -551,10 +561,10 @@ export async function beginAutoRun(id: string, agent?: RoutableAgentName): Promi
       }
     }
     if (!claimAutoRun(key)) return;
-    await updateAgentPage(page, "Running", "", agent);
+    await updateAgentPage(page, "Running", "", selection?.agent);
     recordTransition(key, false, taskStatus(page), "Running");
     card = taskCard(page, projects, config.timezone);
-    if (agent) card.agent = agent;
+    if (selection) card.agent = selection.agent;
   });
   return card;
 }

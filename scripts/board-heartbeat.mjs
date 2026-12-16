@@ -1,8 +1,9 @@
-const [id, agent, ...extra] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const [id, agent, version] = args;
 const key = process.env.BOARD_HEARTBEAT_SECRET?.trim();
 
-if (extra.length || Boolean(id) !== Boolean(agent)) {
-  console.error("Usage: board-heartbeat.mjs [card-id agent]");
+if (args.length && (args.length !== 3 || !id || !agent || !version)) {
+  console.error("Usage: board-heartbeat.mjs [card-id agent version]");
   process.exit(1);
 }
 if (!key) {
@@ -14,7 +15,7 @@ try {
   const response = await fetch("http://127.0.0.1:4321/api/board/heartbeat", {
     method: id ? "POST" : "GET",
     headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-    ...(id ? { body: JSON.stringify({ id, agent }) } : {}),
+    ...(id ? { body: JSON.stringify({ id, agent, version }) } : {}),
     redirect: "error",
     signal: AbortSignal.timeout(30_000),
   });

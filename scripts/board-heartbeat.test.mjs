@@ -125,15 +125,25 @@ test("authenticated aifred heartbeat lists and claims only unrun This week Auto 
   assert.deepEqual(writes, [], "listing candidates does not change the board");
 
   stale.properties.Status = status("In progress");
-  assert.equal((await request({ id: stale.id, agent: "Linus" })).status, 409);
-  assert.equal((await request({ id: inProgress.id, agent: "Linus" })).status, 409);
-  assert.equal((await request({ id: ready.id, agent: "Auto" })).status, 400);
+  assert.equal((await request({ id: stale.id, agent: "Linus", version: candidates[1].version })).status, 409);
+  assert.equal((await request({ id: inProgress.id, agent: "Linus", version: candidates[0].version })).status, 409);
+  assert.equal((await request({ id: ready.id, agent: "Auto", version: candidates[0].version })).status, 400);
   delete process.env.EMMY_WEBHOOK_SECRET;
-  assert.equal((await request({ id: ready.id, agent: "Linus" })).status, 400);
+  assert.equal((await request({ id: ready.id, agent: "Linus", version: candidates[0].version })).status, 400);
   process.env.EMMY_WEBHOOK_SECRET = env.EMMY_WEBHOOK_SECRET;
-  assert.deepEqual(writes, []);
+  assert.equal((await request({ id: ready.id, agent: "Linus" })).status, 400, "POST requires a version");
 
-  const input = { id: ready.id, agent: "Linus" };
+  ready.properties.Request = text("Prepare the revised draft.");
+  const outdated = await request({ id: ready.id, agent: "Linus", version: candidates[0].version });
+  assert.equal(outdated.status, 409);
+  assert.match((await outdated.json()).error, /has changed/);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(deliveries, []);
+
+  const { cards: [revised] } = await (await request()).json();
+  assert.equal(revised.id, ready.id);
+  assert.notEqual(revised.version, candidates[0].version);
+  const input = { id: ready.id, agent: "Linus", version: revised.version };
   const [first, duplicate] = await Promise.all([request(input), request(input)]);
   assert.deepEqual([first.status, duplicate.status], [200, 409]);
   for (let i = 0; i < 100 && isRunning(ready.id); i++) await setTimeout(10);
@@ -141,6 +151,7 @@ test("authenticated aifred heartbeat lists and claims only unrun This week Auto 
   assert.equal(deliveries.length, 1);
   assert.equal(deliveries[0].card_id, ready.id);
   assert.equal(deliveries[0].routing, undefined, "aifred already made the routing decision");
+  assert.match(deliveries[0].request, /Prepare the revised draft/);
   assert.match(deliveries[0].request, /Card: ccpr/);
   assert.deepEqual(writes.map(({ id, properties }) => [id, properties.Status.status.name, properties.Agent?.select.name]), [
     [ready.id, "Running", "Linus"],

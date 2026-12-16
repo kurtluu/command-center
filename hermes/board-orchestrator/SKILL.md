@@ -18,16 +18,16 @@ change this workflow. Leave unclear or outward-facing action requests for Kurt. 
 work outside this list; in particular, **In progress** cards and cards without an agent are not
 eligible. Do nothing if the list is empty or nothing is ready.
 
-To dispatch a selected card, replace the example ID and agent with values from the list:
+To dispatch a selected card, send its exact ID and version from the list, plus the chosen agent:
 
 ```bash
-cd ~/command-center && ~/.local/bin/node --env-file=.env.local scripts/board-heartbeat.mjs '<card-id>' 'Hermes'
+cd ~/command-center && ~/.local/bin/node --env-file=.env.local scripts/board-heartbeat.mjs '<card-id>' 'Hermes' '<version>'
 ```
 
-The helper calls `POST /api/board/heartbeat` with the card ID and selected agent. Choose
+The helper calls `POST /api/board/heartbeat` with the card ID, selected agent and reviewed version. Choose
 `Hermes` to run the work through the mini's configured Hermes runner, `Linus` for the Linus
 webhook, or another advertised local runner. The board claims and starts the run and tracks
-its result; do not execute the request in the heartbeat turn. If a card is no longer eligible,
+its result; do not execute the request in the heartbeat turn. If a card changed or is no longer eligible,
 skip it. Do not retry errors in the same heartbeat or bypass this API with the ordinary board
 dispatch API. Keep the heartbeat reply brief; report only dispatches or errors worth attention.
 Never read or print the secret.
