@@ -48,6 +48,7 @@ test("Linus dispatch works for both Notion agent names using the Emmy webhook se
   const writes = [];
   let rejectConfirmation = false;
   let rejectDisarm = false;
+  let rejectRestore = false;
   let oldMarker;
   const githubCalls = [];
   t.mock.method(globalThis, "fetch", (url, init) => {
@@ -66,10 +67,13 @@ test("Linus dispatch works for both Notion agent names using the Emmy webhook se
       writes.push({ status, result: properties.Result?.rich_text[0]?.text.content });
       if (rejectConfirmation && status === "Waiting") return new Response(secret, { status: 503 });
       if (rejectDisarm && !status) return new Response("disarm failed", { status: 503 });
+      if (rejectRestore && properties["Pull Request"]?.url) return new Response("restore failed", { status: 503 });
       if (properties["Pull Request"]) {
-        if (status) assert.equal(status, "Waiting", "a normal run only clears the PR on confirmation");
-        assert.deepEqual(properties["Pull Request"], { url: null });
-        properties["Pull Request"] = { ...card.properties["Pull Request"], url: null };
+        if (status) {
+          assert.equal(status, "Waiting", "a normal run only clears the PR on confirmation");
+          assert.deepEqual(properties["Pull Request"], { url: null });
+        }
+        properties["Pull Request"] = { type: "url", ...properties["Pull Request"] };
       }
       Object.assign(card.properties, properties);
       return Response.json(card);
@@ -187,7 +191,40 @@ test("Linus dispatch works for both Notion agent names using the Emmy webhook se
   assert.equal((await getAgentCard(card.id)).request, "Suggest edits.");
 
   oldMarker = newEmmyPrMarker(card.id);
+  const previousConfirmation = `${LINUS_DISPATCH_CONFIRMATION}\n${oldMarker}`;
+  await setAgentState(card.id, "Waiting", previousConfirmation);
+  card.properties["Pull Request"] = { ...oldPull };
+  process.env.EMMY_WEBHOOK_URL = `${base}/reject`;
+  await assert.rejects(startRun(card.id, notes), /Linus webhook returned HTTP 403/);
+  assert.equal((await getAgentCard(card.id)).result, previousConfirmation);
+  assert.equal(card.properties["Pull Request"].url, oldPull.url);
+  await syncMergedPullRequests("stub-github", "example");
+  assert.equal((await getAgentCard(card.id)).status, "Done", "the previous PR can still complete the card");
+  githubCalls.length = 0;
+
   card.properties["Pull Request"] = { type: "url", url: null };
+  await setAgentState(card.id, "Waiting", previousConfirmation);
+  process.env.EMMY_WEBHOOK_URL = "";
+  await assert.rejects(startRun(card.id, notes), /Linus isn't configured/);
+  assert.equal((await getAgentCard(card.id)).result, previousConfirmation, "restore a marker even without a linked PR");
+
+  card.properties["Pull Request"] = { ...oldPull };
+  process.env.EMMY_WEBHOOK_URL = `${base}/reject`;
+  rejectRestore = true;
+  await assert.rejects(startRun(card.id, notes), /Linus webhook returned HTTP 403/);
+  rejectRestore = false;
+  await syncMergedPullRequests("stub-github", "example");
+  assert.deepEqual(githubCalls, [], "a failed restore leaves the old PR disarmed");
+
+  await setAgentState(card.id, "Waiting", previousConfirmation);
+  card.properties["Pull Request"] = { ...oldPull };
+  process.env.EMMY_WEBHOOK_URL = `${base}/disconnect`;
+  await assert.rejects(startRun(card.id, notes), /Couldn't reach the Linus webhook/);
+  await syncMergedPullRequests("stub-github", "example");
+  assert.deepEqual(githubCalls, [], "an uncertain delivery leaves the old PR disarmed");
+  assert.equal((await getAgentCard(card.id)).status, "Waiting");
+
+  process.env.EMMY_WEBHOOK_URL = `${base}/ok`;
   await setAgentState(card.id, "Waiting", `${LINUS_DISPATCH_CONFIRMATION}\n${oldMarker}`);
   rejectConfirmation = true;
   await startRun(card.id, notes);

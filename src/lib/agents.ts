@@ -80,15 +80,17 @@ async function startCardRun(id: string, followUp?: string, routed = false): Prom
   running.set(id, Date.now());
   const realFollowUp = real && (followUp !== undefined || routedRequest !== undefined);
   const awaitDelivery = realFollowUp && isLinusWebhookAgent(card.agent);
+  let restorePreviousPull: (() => Promise<void>) | undefined;
   try {
-    if (realFollowUp) await disarmPreviousRunPull(id);
+    if (realFollowUp) restorePreviousPull = await disarmPreviousRunPull(id);
     if (!awaitDelivery) await setAgentState(id, "Running", "");
     if (routedRequest !== undefined && !awaitDelivery) clearAutoFollowUp(id);
   } catch (e) {
+    await restorePreviousPull?.().catch(() => {});
     running.delete(id);
     throw e;
   }
-  const run = runCard(card, awaitDelivery);
+  const run = runCard(card, awaitDelivery, restorePreviousPull);
   if (awaitDelivery) {
     await run;
     if (routedRequest !== undefined) clearAutoFollowUp(id);
@@ -104,7 +106,7 @@ export async function cancelRun(id: string): Promise<boolean> {
 
 type Cancellation = (cancel?: () => void, stop?: () => void) => void;
 
-function runCard(card: Card, awaitDelivery = false) {
+function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => Promise<void>) {
   const { id } = card;
   const started = running.get(id) ?? Date.now();
   const sample = !hasNotion();
@@ -157,6 +159,7 @@ function runCard(card: Card, awaitDelivery = false) {
       console.error("Could not save agent run output.");
     }
     if (awaitDelivery && status === "failed") {
+      if (!(deliveryError instanceof UncertainLinusDeliveryError)) await restorePreviousPull?.().catch(() => {});
       await setAgentState(id, "Waiting", undefined, { text, file }).catch(() => {});
       throw deliveryError;
     }
@@ -178,6 +181,8 @@ function runCard(card: Card, awaitDelivery = false) {
   if (!awaitDelivery) void done.catch(() => console.error("Could not update agent card after run."));
   return done;
 }
+
+class UncertainLinusDeliveryError extends Error {}
 
 function linusWebhookConfig() {
   const configuredUrl = process.env.EMMY_WEBHOOK_URL?.trim();
@@ -227,12 +232,14 @@ async function runLinus(card: Card, followUp: boolean): Promise<string> {
       signal: AbortSignal.timeout(15_000),
     });
   } catch {
-    throw new Error("Couldn't reach the Linus webhook. Check EMMY_WEBHOOK_URL and the server's network connection.");
+    throw new UncertainLinusDeliveryError("Couldn't reach the Linus webhook. Check EMMY_WEBHOOK_URL and the server's network connection.");
   }
   void res.body?.cancel().catch(() => {});
   if (!res.ok) {
-    if (pending && res.status < 500) clearAutoFollowUp(card.id);
-    throw new Error(`Linus webhook returned HTTP ${res.status}. Check the webhook settings in Devin.`);
+    const message = `Linus webhook returned HTTP ${res.status}. Check the webhook settings in Devin.`;
+    if (res.status >= 500) throw new UncertainLinusDeliveryError(message);
+    if (pending) clearAutoFollowUp(card.id);
+    throw new Error(message);
   }
   return `${auto ? AUTO_DISPATCH_CONFIRMATION : LINUS_DISPATCH_CONFIRMATION}\n${marker}`;
 }

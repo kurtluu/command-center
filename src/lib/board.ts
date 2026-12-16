@@ -507,7 +507,8 @@ export async function deleteCard(id: string): Promise<void> {
 
 type AgentStatus = "Running" | "Needs review" | "Waiting";
 
-export async function disarmPreviousRunPull(id: string): Promise<void> {
+export async function disarmPreviousRunPull(id: string): Promise<(() => Promise<void>) | undefined> {
+  let restore: (() => Promise<void>) | undefined;
   await writeStatusInOrder(taskActivityKey(id), async () => {
     const page = await getBoardTask(id);
     if (!REVIEW_STATUSES.includes(taskStatus(page))) {
@@ -515,12 +516,24 @@ export async function disarmPreviousRunPull(id: string): Promise<void> {
     }
     const result = read.text(page, P.result);
     const marker = emmyPrMarker(page.id, result);
-    const properties = {
-      ...(marker ? { [P.result]: write.text(result.split("\n").filter(line => line !== marker).join("\n")) } : {}),
-      ...(read.url(page, P.pullRequest) ? { [P.pullRequest]: write.url(null) } : {}),
-    };
-    if (Object.keys(properties).length) await updatePage(page.id, properties);
+    const pull = read.url(page, P.pullRequest);
+    if (!marker && !pull) return;
+    const disarmedResult = marker ? result.split("\n").filter(line => line !== marker).join("\n").trim() : result;
+    await updatePage(page.id, {
+      ...(marker ? { [P.result]: write.text(disarmedResult) } : {}),
+      ...(pull ? { [P.pullRequest]: write.url(null) } : {}),
+    });
+    restore = () => writeStatusInOrder(taskActivityKey(page.id), async () => {
+      const current = await getBoardTask(page.id);
+      if (!REVIEW_STATUSES.includes(taskStatus(current)) || read.text(current, P.result) !== disarmedResult
+          || read.url(current, P.pullRequest)) return;
+      await updatePage(page.id, {
+        ...(marker ? { [P.result]: write.text(result) } : {}),
+        ...(pull ? { [P.pullRequest]: write.url(pull) } : {}),
+      });
+    });
   });
+  return restore;
 }
 
 async function updateAgentPage(page: NotionPage, status: AgentStatus, result?: string, agent?: RoutableAgentName) {
