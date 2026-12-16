@@ -67,55 +67,61 @@ export async function startRun(id: string, followUp?: unknown): Promise<void> {
 
   if (running.has(id)) throw new Error("This card is already running");
   running.set(id, Date.now());
+  if (typeof followUp === "string" && hasNotion() && isLinusWebhookAgent(card.agent)) {
+    await runCard(card, true);
+    return;
+  }
   try {
     await setAgentState(id, "Running", "");
   } catch (e) {
     running.delete(id);
     throw e;
   }
-  runCard(card);
+  void runCard(card);
 }
 
-function runCard(card: Card) {
+async function runCard(card: Card, reportDeliveryFailure = false) {
   const { id } = card;
-  void (async () => {
-    const started = Date.now();
-    try {
-      if (isLinusWebhookAgent(card.agent)) {
-        if (!hasNotion()) {
-          const sampleMessage = card.agent === "Auto"
-            ? "Sample run only — connect Notion to send Auto cards to Linus for routing."
-            : "Sample run only — connect Notion to send cards to Linus.";
-          await setAgentState(id, "Waiting", sampleMessage);
-          return;
-        }
-        const summary = await runLinus(card);
-        try {
-          await setAgentState(id, "Waiting", summary);
-        } catch {
-          console.error("Linus accepted the card, but Command Center couldn't save the dispatch confirmation.");
-        }
+  const started = Date.now();
+  try {
+    if (isLinusWebhookAgent(card.agent)) {
+      if (!hasNotion()) {
+        const sampleMessage = card.agent === "Auto"
+          ? "Sample run only — connect Notion to send Auto cards to Linus for routing."
+          : "Sample run only — connect Notion to send cards to Linus.";
+        await setAgentState(id, "Waiting", sampleMessage);
         return;
       }
-      // Sample board (no Notion token): pretend, so the page can be tried without running a real agent.
-      const text = !hasNotion() ? await fakeRun(card)
-        : card.agent === "Aifred" ? await runHermes(prompt(card))
-        : card.agent === "Antigravity" ? await runAntigravity(prompt(card))
-        : await runClaude(prompt(card));
-      const file = hasNotion() ? saveResult(card, text, started) : undefined;
-      const summary = text.trim().slice(-1500) || "Agent completed without output."; // the summary is asked for last
-      await setAgentState(id, "Needs review", `${summary}\n\nFull result: ${file ?? "(sample run, not saved)"}`, { text: summary, file });
-    } catch (e) {
-      const text = `Run failed: ${(e as Error).message}`;
-      let file: string | undefined;
-      if (hasNotion() && !isLinusWebhookAgent(card.agent)) {
-        try { file = saveResult(card, text, started); } catch { /* Keep the failure in card history regardless. */ }
+      const summary = await runLinus(card);
+      try {
+        await setAgentState(id, "Waiting", summary);
+      } catch {
+        console.error("Linus accepted the card, but Command Center couldn't save the dispatch confirmation.");
       }
-      await setAgentState(id, "Waiting", text, { text, file }).catch(() => {});
-    } finally {
-      running.delete(id);
+      return;
     }
-  })();
+    // Sample board (no Notion token): pretend, so the page can be tried without running a real agent.
+    const text = !hasNotion() ? await fakeRun(card)
+      : card.agent === "Aifred" ? await runHermes(prompt(card))
+      : card.agent === "Antigravity" ? await runAntigravity(prompt(card))
+      : await runClaude(prompt(card));
+    const file = hasNotion() ? saveResult(card, text, started) : undefined;
+    const summary = text.trim().slice(-1500) || "Agent completed without output."; // the summary is asked for last
+    await setAgentState(id, "Needs review", `${summary}\n\nFull result: ${file ?? "(sample run, not saved)"}`, { text: summary, file });
+  } catch (e) {
+    const text = `Run failed: ${(e as Error).message}`;
+    if (reportDeliveryFailure) {
+      await setAgentState(id, "Waiting", undefined, { text }).catch(() => {});
+      throw e;
+    }
+    let file: string | undefined;
+    if (hasNotion() && !isLinusWebhookAgent(card.agent)) {
+      try { file = saveResult(card, text, started); } catch { /* Keep the failure in card history regardless. */ }
+    }
+    await setAgentState(id, "Waiting", text, { text, file }).catch(() => {});
+  } finally {
+    running.delete(id);
+  }
 }
 
 function linusWebhookConfig() {
@@ -194,7 +200,7 @@ export async function startAutoCard(id: string, selection?: AutoRunSelection): P
     if (!card) running.delete(id);
   }
   if (!card) return false;
-  runCard(card);
+  void runCard(card);
   return true;
 }
 

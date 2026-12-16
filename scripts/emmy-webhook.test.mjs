@@ -51,7 +51,7 @@ test("Linus dispatch works for both Notion agent names using the Emmy webhook se
     if (init.method === "PATCH") {
       const { properties } = JSON.parse(init.body);
       const status = properties.Status.status.name;
-      writes.push({ status, result: properties.Result.rich_text[0]?.text.content });
+      writes.push({ status, result: properties.Result?.rich_text[0]?.text.content });
       if (rejectConfirmation && status === "Waiting") return new Response(secret, { status: 500 });
       if (properties["Pull Request"]) {
         assert.equal(status, "Waiting", "don't clear the PR during the in-flight webhook request");
@@ -80,10 +80,10 @@ test("Linus dispatch works for both Notion agent names using the Emmy webhook se
   process.env.NOTION_TOKEN = "stub-notion-token";
   process.env.EMMY_WEBHOOK_SECRET = secret;
 
-  async function run(url, followUp) {
+  async function run(url) {
     process.env.EMMY_WEBHOOK_URL = url;
     writes.length = 0;
-    await startRun(card.id, followUp);
+    await startRun(card.id);
     for (let i = 0; i < 100 && isRunning(card.id); i++) await setTimeout(10);
     assert.equal(isRunning(card.id), false, "the run finished");
     assert.deepEqual(writes.map(w => w.status), ["Running", "Waiting"]);
@@ -148,7 +148,21 @@ test("Linus dispatch works for both Notion agent names using the Emmy webhook se
 
   rejectConfirmation = false;
   await setAgentState(card.id, "Needs review", "Draft outline is ready.");
-  await run(`${base}/ok`, "  Expand the second section.\nKeep it under a page.  ");
+  const notes = "  Expand the second section.\nKeep it under a page.  ";
+  writes.length = 0;
+  process.env.EMMY_WEBHOOK_URL = `${base}/reject`;
+  await assert.rejects(startRun(card.id, notes), /Linus webhook returned HTTP 403/);
+  assert.equal(isRunning(card.id), false);
+  assert.deepEqual(writes.map(w => w.status), ["Waiting"], "never leave the Waiting / Needs review column");
+  assert.equal((await getAgentCard(card.id)).result, "Draft outline is ready.", "keep the prior result for retry");
+  assert.equal((await getCardActivity(card.id)).find(entry => entry.kind === "result").text,
+    "Run failed: Linus webhook returned HTTP 403. Check the webhook settings in Devin.");
+
+  writes.length = 0;
+  process.env.EMMY_WEBHOOK_URL = `${base}/ok`;
+  await startRun(card.id, notes);
+  assert.equal(isRunning(card.id), false, "the request resolves only after webhook acceptance");
+  assert.deepEqual(writes.map(w => w.status), ["Waiting"]);
   const followUp = deliveries.at(-1).body;
   assert.equal(followUp.card_id, card.id);
   assert.ok(followUp.request.startsWith(
