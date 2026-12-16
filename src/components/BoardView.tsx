@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { findBoardCards, type CardScope } from "@/lib/board-search";
-import { APP_STATUSES, COMMENT_LIMIT, compareWeekCards, imageFileError, isLinusWebhookAgent, localDate, NOTION_HEX, PRIORITIES, PROJECT_COLORS, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
+import { APP_STATUSES, COMMENT_LIMIT, compareWeekCards, imageFileError, isLinusWebhookAgent, localDate, normalizeAgent, NOTION_HEX, PRIORITIES, PROJECT_COLORS, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
 import AgentResultDialog from "./AgentResultDialog";
 import BoardJump from "./BoardJump";
 import BoardRunHistory from "./BoardRunHistory";
@@ -427,6 +427,11 @@ function AgentSelect({ agent, agentOptions, disabled, onChange, className }: {
   );
 }
 
+function AgentBadge({ agent, running }: { agent: Card["agent"]; running?: boolean }) {
+  if (!agent) return null;
+  return <span className="ktag agent" data-agent={normalizeAgent(agent)}>{running ? "⟳ " : "⚙ "}{agent}</span>;
+}
+
 function CardView({ card: c, color, project, parent, subCards, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onSplit, onJump, onAgent, onDelete, onResult, onCancel, columns, fetchedAt, pasteEnabled, agentOptions }: {
   card: Card; color: string; project?: Project; parent?: Card; subCards: Card[]; open: boolean; highlight: boolean; onToggle: () => void; onDragStart: () => void; onDragEnd: () => void;
   onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: (followUp?: string) => Promise<void>; onEdit: () => void; onSplit: () => void; onJump: (card: Card) => void; onDelete: () => void; onResult: () => void; columns: Board["columns"]; fetchedAt: number; pasteEnabled: boolean;
@@ -475,7 +480,7 @@ function CardView({ card: c, color, project, parent, subCards, open, highlight, 
         <div className="ktags">
           {project && <span className="ktag" style={{ color: project.color, borderColor: `color-mix(in srgb, ${project.color} 45%, transparent)` }}>{project.name}</span>}
           {!project && c.area && c.source !== "app" && <span className="ktag">{c.area}</span>}
-          {c.agent && <span className="ktag agent">{running ? "⟳ " : "⚙ "}{c.agent}</span>}
+          <AgentBadge agent={c.agent} running={running} />
           {subCards.length > 0 && (
             <span className={`ktag subcount ${doneSubs === subCards.length ? "done" : ""}`}>
               ↳ {doneSubs > 0 ? `${doneSubs}/${subCards.length} done` : `${subCards.length} sub ${subCards.length === 1 ? "card" : "cards"}`}
@@ -498,7 +503,7 @@ function CardView({ card: c, color, project, parent, subCards, open, highlight, 
                 <button className={`ksubcard ${subDone ? "done" : ""} ${subRunning ? "running" : ""}`} onClick={() => onJump(sub)}>
                   <span className="ksubcard-dot" aria-hidden="true" />
                   <span className="ksubcard-title">{sub.title}</span>
-                  {sub.agent && <span className="ktag agent">{subRunning ? "⟳ " : "⚙ "}{sub.agent}</span>}
+                  <AgentBadge agent={sub.agent} running={subRunning} />
                 </button>
               </li>
             );
