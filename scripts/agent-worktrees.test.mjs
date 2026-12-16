@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -81,6 +81,17 @@ test("cleanup keeps dirty and unpushed work and removes only safe worktrees", as
   assert.equal(existsSync(work.cwd), false);
   assert.equal(git(live, "branch", "--list", work.branch), work.branch);
   assert.equal(git(live, "status", "--porcelain"), "");
+});
+
+test("a deployment without Git metadata can use a separate source checkout", async t => {
+  const { dir, live, root } = repository(t);
+  const deployment = join(dir, "rsync");
+  mkdirSync(deployment);
+  await assert.rejects(createAgentWorktree("card", root, deployment), /board\.agents\.repoDir/);
+  await assert.rejects(createAgentWorktree("card", join(deployment, "worktrees"), deployment, live), /outside the deployment/);
+  const work = await createAgentWorktree("card", root, deployment, live);
+  assert.equal(git(work.cwd, "rev-parse", "HEAD"), git(live, "rev-parse", "origin/main"));
+  assert.equal(existsSync(join(deployment, ".git")), false);
 });
 
 test("local board repo runs give every CLI its own cwd and keep unpushed edits", { skip: process.platform === "win32" }, async t => {

@@ -119,6 +119,8 @@ Click-to-run Claude Code skills still run in the notes folder. Results are saved
 list your Command Center Notion project page ID in `board.agents.repoProjectIds` to use a worktree for all its cards.
 The board fetches `origin/main` and gives each local run a new `board/…` branch and worktree in
 `~/command-center-worktrees` (override with `board.agents.worktreesDir`, outside the deployment checkout).
+Git-backed auto-update deployments use the deployment checkout as the source. For a fresh rsync deployment
+without Git metadata, clone Command Center separately and set `board.agents.repoDir` to that clone's path.
 The agent runs and pushes its own branch from there; it must not use the live checkout. Git's `origin` must
 be writable by the agent's account without an interactive credential prompt. For Aifred repository
 runs, install a Hermes CLI that supports `chat --query-file -` and use a local terminal backend with no fixed

@@ -156,7 +156,7 @@ function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => 
           if (agent.ssh && !["localhost", "127.0.0.1", "::1"].includes(agent.ssh.host)) {
             throw new Error("Repository worktrees require a local agent or SSH to the same machine.");
           }
-          worktree = await createAgentWorktree(id, cfg.worktreesDir);
+          worktree = await createAgentWorktree(id, cfg.worktreesDir, process.cwd(), cfg.repoDir);
         } else if (card.agent !== "Aifred" && await isInDeployment(cfg.vaultDir)) {
           throw new Error("board.agents.vaultDir cannot be inside the live Command Center checkout. Use a notes folder or mark the card as repository work.");
         }

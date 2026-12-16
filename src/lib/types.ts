@@ -57,6 +57,7 @@ export type BoardConfig = {
     vaultDir: string; // where non-repository CLI agents and skills run
     resultsDir: string; // Markdown results, one file per run
     worktreesDir?: string; // default ~/command-center-worktrees
+    repoDir?: string; // Git source checkout when the deployment is not a clone
     repoProjectIds?: string[]; // Notion projects whose cards always use a Command Center worktree
     // ssh: start CLI agents through "ssh <host>" instead of directly. On macOS a background service can't open
     // ~/Documents (privacy protection) and the run hangs; over SSH it gets sshd's disk access. Needs Remote Login

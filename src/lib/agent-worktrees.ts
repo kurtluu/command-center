@@ -48,10 +48,16 @@ export async function isInDeployment(vaultDir: string, deployment = process.cwd(
   return inside(await realLocation(deployment), await realLocation(expand(vaultDir)));
 }
 
-export async function createAgentWorktree(cardId: string, worktreesDir = "~/command-center-worktrees", deployment = process.cwd()): Promise<AgentWorktree> {
-  const repo = await realLocation(await git(deployment, "rev-parse", "--show-toplevel"));
+export async function createAgentWorktree(cardId: string, worktreesDir = "~/command-center-worktrees", deployment = process.cwd(), repoDir?: string): Promise<AgentWorktree> {
+  let repo: string;
+  try {
+    repo = await realLocation(await git(repoDir ? expand(repoDir) : deployment, "rev-parse", "--show-toplevel"));
+  } catch {
+    throw new Error("No Git source checkout for agent worktrees. Set board.agents.repoDir to a Command Center clone.");
+  }
   const root = await realLocation(expand(worktreesDir));
-  if (inside(repo, root)) throw new Error("Run worktrees must be outside the deployment checkout.");
+  if (inside(await realLocation(deployment), root)) throw new Error("Run worktrees must be outside the deployment checkout.");
+  if (inside(repo, root)) throw new Error("Run worktrees must be outside the Git source checkout.");
   const run = `${cardId.replace(/[^a-zA-Z0-9-]/g, "-").slice(0, 40)}-${randomUUID()}`;
   const branch = `board/${run}`;
   const cwd = join(root, run);
