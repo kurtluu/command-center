@@ -15,6 +15,7 @@ Google Calendar ──► Mac mini: next start (127.0.0.1:4321, launchd) ──�
    In "Testing" mode Google expires refresh tokens after 7 days. Unverified-but-published is fine for personal use
    (you'll click through an "unverified app" warning once).
 3. *Credentials* → Create credentials → OAuth client ID → **Desktop app** → download the JSON.
+   Keep OAuth downloads outside this checkout (for example, in `~/Downloads`).
 4. On the machine that will run the server:
    ```bash
    npm run google-auth -- ~/Downloads/client_secret_XXXX.json
