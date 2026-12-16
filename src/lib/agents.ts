@@ -157,7 +157,7 @@ function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => 
             throw new Error("Repository worktrees require a local agent or SSH to the same machine.");
           }
           worktree = await createAgentWorktree(id, cfg.worktreesDir, process.cwd(), cfg.repoDir);
-        } else if (card.agent !== "Aifred" && await isInDeployment(cfg.vaultDir)) {
+        } else if (card.agent !== "Aifred" && !agent?.ssh && await isInDeployment(cfg.vaultDir)) {
           throw new Error("board.agents.vaultDir cannot be inside the live Command Center checkout. Use a notes folder or mark the card as repository work.");
         }
 
@@ -169,7 +169,7 @@ function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => 
           const input = prompt(card, worktree);
           text = card.agent === "Aifred" ? await runHermesCli(input, agent!, worktree!.cwd, onCancel)
             : card.agent === "Antigravity" ? await runAntigravity(input, onCancel, worktree?.cwd)
-            : await runClaude(input, { onCancel, cwd: worktree?.cwd });
+            : await runClaude(input, { onCancel, cwd: worktree?.cwd, guardVault: !worktree });
         }
         status = "completed";
       }
@@ -364,13 +364,16 @@ const fakeRun = (card: Card, onCancel?: Cancellation) =>
 /** Quotes a value for a POSIX shell command line (used only for the remote command in SSH mode). */
 const sh = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
 
-function spawnCli(c: CliAgentConfig, args: string[], cwd: string, detached: boolean, env: Record<string, string> = {}) {
+function spawnCli(c: CliAgentConfig, args: string[], cwd: string, detached: boolean, env: Record<string, string> = {}, guardVault = false) {
   const path = `${join(homedir(), ".local/bin")}:/opt/homebrew/bin:${process.env.PATH ?? ""}`;
+  const guard = guardVault
+    ? `if live=$(cd ${sh(process.cwd())} 2>/dev/null && pwd -P); then case "$(pwd -P)" in "$live"|"$live"/*) echo 'board.agents.vaultDir cannot be inside the live Command Center checkout.' >&2; exit 1;; esac; fi; `
+    : "";
   return c.ssh
     ? spawn("ssh", [
         "-i", expand(c.ssh.identity), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ServerAliveInterval=30",
         c.ssh.host,
-        `cd ${sh(cwd)} && PATH=${sh(path)} ${Object.entries(env).map(([key, value]) => `${key}=${sh(value)} `).join("")}exec ${[expand(c.command), ...args].map(sh).join(" ")}`,
+        `cd ${sh(cwd)} || exit; ${guard}PATH=${sh(path)} ${Object.entries(env).map(([key, value]) => `${key}=${sh(value)} `).join("")}exec ${[expand(c.command), ...args].map(sh).join(" ")}`,
       ], { detached, stdio: ["pipe", "pipe", "pipe"] })
     : spawn(expand(c.command), args, { detached, cwd, env: { ...process.env, PATH: path, ...env }, stdio: ["pipe", "pipe", "pipe"] });
 }
@@ -381,13 +384,13 @@ function sendInput(child: ReturnType<typeof spawnCli>, text?: string) {
 }
 
 /** The click-to-run skill buttons (skill-runs.ts) leave cwd unset to run in the vault. */
-export function runClaude(text: string, opts: { extraArgs?: string[]; timeoutMin?: number; onCancel?: Cancellation; cwd?: string } = {}): Promise<string> {
+export function runClaude(text: string, opts: { extraArgs?: string[]; timeoutMin?: number; onCancel?: Cancellation; cwd?: string; guardVault?: boolean } = {}): Promise<string> {
   const cfg = loadConfig().board!.agents!;
   const c = { ...cfg.claude!, timeoutMin: opts.timeoutMin ?? cfg.claude!.timeoutMin };
   const args = ["-p", "--output-format", "text", ...(c.args ?? []), ...(opts.extraArgs ?? [])];
   const detached = !!opts.onCancel && process.platform !== "win32";
   // The request always goes in on stdin, never on a command line, so it is never interpreted by a shell.
-  const child = spawnCli(c, args, opts.cwd ?? expand(cfg.vaultDir), detached);
+  const child = spawnCli(c, args, opts.cwd ?? expand(cfg.vaultDir), detached, {}, opts.guardVault);
   sendInput(child, text);
   return collectOutput(child, "claude", c.timeoutMin ?? 30, detached, opts.onCancel);
 }
@@ -397,7 +400,7 @@ function runAntigravity(text: string, onCancel: Cancellation, cwd?: string): Pro
   const a = cfg.antigravity!;
   const args = ["--output-format", "text", ...(a.args ?? []), `--print=${text}`];
   const detached = process.platform !== "win32";
-  const child = spawnCli(a, args, cwd ?? expand(cfg.vaultDir), detached);
+  const child = spawnCli(a, args, cwd ?? expand(cfg.vaultDir), detached, {}, !cwd);
   sendInput(child);
   return collectOutput(child, "antigravity", a.timeoutMin ?? 30, detached, onCancel);
 }

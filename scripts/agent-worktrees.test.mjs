@@ -94,7 +94,7 @@ test("a deployment without Git metadata can use a separate source checkout", asy
   assert.equal(existsSync(join(deployment, ".git")), false);
 });
 
-test("local board repo runs give every CLI its own cwd and keep unpushed edits", { skip: process.platform === "win32" }, async t => {
+test("local board runs honor repo worktrees and relative SSH vaults", { skip: process.platform === "win32" }, async t => {
   const { dir, live, root } = repository(t);
   const config = JSON.parse(readFileSync("config/command-center.example.json", "utf8"));
   const command = join(dir, "agent");
@@ -164,5 +164,29 @@ printf '%s\\n' "stub result"
     if (agent === "Aifred") assert.equal(terminalCwd, cwd);
     assert.equal(readFileSync(join(cwd, "tracked"), "utf8"), "agent changes\n");
   }
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  mkdirSync(join(dir, "notes"));
+  writeFileSync(join(bin, "ssh"), `#!/bin/sh
+for last do :; done
+cd "$SSH_HOME" && exec /bin/sh -c "$last"
+`, { mode: 0o700 });
+  t.mock.property(process.env, "PATH", `${bin}:${process.env.PATH}`);
+  t.mock.property(process.env, "SSH_HOME", dir);
+  config.board.agents.vaultDir = "notes";
+  config.board.agents.claude.ssh = { host: "localhost", identity: "unused" };
+  writeFileSync(env.COMMAND_CENTER_CONFIG, JSON.stringify(config));
+  page.properties.Agent.select.name = "Claude Code";
+  page.properties.Request.rich_text = [{ plain_text: "Write a draft in the vault" }];
+  await startRun(page.id);
+  for (let i = 0; i < 200 && isRunning(page.id); i++) await setTimeout(10);
+  assert.equal(page.properties.Status.status.name, "Needs review");
+  assert.equal(readFileSync(capture, "utf8").split("\n")[0], join(dir, "notes"));
+  config.board.agents.vaultDir = "live";
+  writeFileSync(env.COMMAND_CENTER_CONFIG, JSON.stringify(config));
+  await startRun(page.id);
+  for (let i = 0; i < 200 && isRunning(page.id); i++) await setTimeout(10);
+  assert.equal(page.properties.Status.status.name, "Waiting");
+  assert.match(page.properties.Result.rich_text[0].text.content, /vaultDir cannot be inside/);
   assert.equal(git(live, "status", "--porcelain"), "");
 });
