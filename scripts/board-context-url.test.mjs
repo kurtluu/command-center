@@ -139,6 +139,20 @@ function notionRun(t, agent, agentUrl, agentResponse, optional = true) {
   return { id: card.id, contextWrites, page: card };
 }
 
+test("Notion is authoritative when Context URL exists, including when cleared", async t => {
+  const { id, page } = notionRun(t, "Linus", "https://webhook.example.test/run", () => new Response(null, { status: 202 }));
+  writeContextUrl(id.replaceAll("-", ""), false, sessionUrl);
+  const getContext = async () => (await getBoard()).cards.find(card => card.id === id).contextUrl;
+  const notionUrl = "https://app.devin.ai/sessions/from-notion";
+
+  page.properties["Context URL"] = { type: "url", url: notionUrl };
+  assert.equal(await getContext(), notionUrl);
+  page.properties["Context URL"].url = null;
+  assert.equal(await getContext(), undefined);
+  delete page.properties["Context URL"];
+  assert.equal(await getContext(), sessionUrl);
+});
+
 async function finishRun(id, start = () => startRun(id)) {
   await start();
   for (let i = 0; i < 100 && isRunning(id); i++) await setTimeout(10);

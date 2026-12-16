@@ -88,7 +88,9 @@ function taskCard(p: NotionPage, projects: Map<string, Project>, tz: string): Ca
     column: STATUS_TO_COLUMN[status] ?? "backlog", status,
     area: read.select(p, P.area) ?? (projectId ? projects.get(projectId)?.area ?? null : null),
     projectId, url: p.url,
-    contextUrl: isContextUrl(contextUrl) ? contextUrl : readContextUrl(taskActivityKey(p.id), false),
+    contextUrl: P.contextUrl in p.properties
+      ? (isContextUrl(contextUrl) ? contextUrl : undefined)
+      : readContextUrl(taskActivityKey(p.id), false),
     agent: agent ?? undefined, request: read.text(p, P.request) || undefined, result: interrupted ? INTERRUPTED : displayDispatchResult(read.text(p, P.result)) || undefined,
     meta: status === "Running" ? "Agent running…" : status === "Needs review" ? "Agent finished · review the result"
       : interrupted ? "Run interrupted · press Run again" : undefined,
