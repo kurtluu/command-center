@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { beginAutoRun, getAgentCard, listWeekAutoCards, setAgentState, type AutoRunSelection } from "./board.ts";
+import { beginAutoRun, disarmPreviousRunPull, getAgentCard, listWeekAutoCards, setAgentState, type AutoRunSelection } from "./board.ts";
 import { COMMENT_LIMIT, isLinusWebhookAgent, type AgentName, type Card, type RoutableAgentName } from "./board-shared.ts";
 import { loadConfig } from "./config.ts";
 import { AUTO_DISPATCH_CONFIRMATION, LINUS_DISPATCH_CONFIRMATION, newEmmyPrMarker } from "./emmy-pr.ts";
@@ -67,17 +67,17 @@ export async function startRun(id: string, followUp?: unknown): Promise<void> {
 
   if (running.has(id)) throw new Error("This card is already running");
   running.set(id, Date.now());
-  if (typeof followUp === "string" && hasNotion() && isLinusWebhookAgent(card.agent)) {
-    await runCard(card, true);
-    return;
-  }
+  const realFollowUp = typeof followUp === "string" && hasNotion();
+  const awaitDelivery = realFollowUp && isLinusWebhookAgent(card.agent);
   try {
-    await setAgentState(id, "Running", "");
+    if (realFollowUp) await disarmPreviousRunPull(id);
+    if (!awaitDelivery) await setAgentState(id, "Running", "");
   } catch (e) {
     running.delete(id);
     throw e;
   }
-  void runCard(card);
+  const run = runCard(card, awaitDelivery);
+  if (awaitDelivery) await run;
 }
 
 async function runCard(card: Card, reportDeliveryFailure = false) {

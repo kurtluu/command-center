@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { startRun, isRunning } from "../src/lib/agents.ts";
-import { getAgentCard, getCardActivity, setAgentState } from "../src/lib/board.ts";
+import { getAgentCard, getCardActivity, setAgentState, syncMergedPullRequests } from "../src/lib/board.ts";
+import { LINUS_DISPATCH_CONFIRMATION, newEmmyPrMarker } from "../src/lib/emmy-pr.ts";
 
 test("Linus dispatch works for both Notion agent names using the Emmy webhook settings", async t => {
   const secret = "stub-secret";
@@ -46,16 +47,29 @@ test("Linus dispatch works for both Notion agent names using the Emmy webhook se
   const liveFetch = globalThis.fetch;
   const writes = [];
   let rejectConfirmation = false;
+  let rejectDisarm = false;
+  let oldMarker;
+  const githubCalls = [];
   t.mock.method(globalThis, "fetch", (url, init) => {
+    if (String(url).startsWith("https://api.github.com/")) {
+      githubCalls.push(String(url));
+      if (String(url).includes("/search/issues")) {
+        const items = [ { html_url: "https://github.com/example/repo/pull/1", body: oldMarker, pull_request: {} } ];
+        return Response.json({ items, total_count: items.length, incomplete_results: false });
+      }
+      return Response.json({ state: "closed", merged: true });
+    }
     if (!String(url).startsWith("https://api.notion.com/")) return liveFetch(url, init);
     if (init.method === "PATCH") {
       const { properties } = JSON.parse(init.body);
-      const status = properties.Status.status.name;
+      const status = properties.Status?.status.name;
       writes.push({ status, result: properties.Result?.rich_text[0]?.text.content });
-      if (rejectConfirmation && status === "Waiting") return new Response(secret, { status: 500 });
+      if (rejectConfirmation && status === "Waiting") return new Response(secret, { status: 503 });
+      if (rejectDisarm && !status) return new Response("disarm failed", { status: 503 });
       if (properties["Pull Request"]) {
-        assert.equal(status, "Waiting", "don't clear the PR during the in-flight webhook request");
+        if (status) assert.equal(status, "Waiting", "a normal run only clears the PR on confirmation");
         assert.deepEqual(properties["Pull Request"], { url: null });
+        properties["Pull Request"] = { ...card.properties["Pull Request"], url: null };
       }
       Object.assign(card.properties, properties);
       return Response.json(card);
@@ -147,6 +161,7 @@ test("Linus dispatch works for both Notion agent names using the Emmy webhook se
   ]);
 
   rejectConfirmation = false;
+  card.properties["Pull Request"] = { type: "url", url: null };
   await setAgentState(card.id, "Needs review", "Draft outline is ready.");
   const notes = "  Expand the second section.\nKeep it under a page.  ";
   writes.length = 0;
@@ -170,6 +185,30 @@ test("Linus dispatch works for both Notion agent names using the Emmy webhook se
   ));
   assert.notEqual(followUp.pull_request_marker, payload.pull_request_marker);
   assert.equal((await getAgentCard(card.id)).request, "Suggest edits.");
+
+  oldMarker = newEmmyPrMarker(card.id);
+  card.properties["Pull Request"] = { type: "url", url: null };
+  await setAgentState(card.id, "Waiting", `${LINUS_DISPATCH_CONFIRMATION}\n${oldMarker}`);
+  rejectConfirmation = true;
+  await startRun(card.id, notes);
+  assert.notEqual(deliveries.at(-1).body.pull_request_marker, oldMarker);
+  await syncMergedPullRequests("stub-github", "example");
+  assert.deepEqual(githubCalls, [], "the old marker must not be searched after a failed confirmation write");
+  assert.equal((await getAgentCard(card.id)).status, "Waiting");
+
+  card.properties["Pull Request"] = { ...oldPull };
+  await startRun(card.id, notes);
+  await syncMergedPullRequests("stub-github", "example");
+  assert.deepEqual(githubCalls, [], "the old linked PR must not be checked either");
+  assert.equal(card.properties["Pull Request"].url, null);
+
+  rejectConfirmation = false;
+  card.properties["Pull Request"] = { ...oldPull };
+  rejectDisarm = true;
+  const count = deliveries.length;
+  await assert.rejects(startRun(card.id, notes), /disarm failed/);
+  assert.equal(deliveries.length, count, "don't send a webhook if the old link could not be cleared");
+  assert.equal(isRunning(card.id), false);
 
   for (const notes of ["   ", "a".repeat(4001), null, 123]) {
     await assert.rejects(startRun(card.id, notes), /Follow-up notes must be/);

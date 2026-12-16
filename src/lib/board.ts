@@ -506,6 +506,22 @@ export async function deleteCard(id: string): Promise<void> {
 
 type AgentStatus = "Running" | "Needs review" | "Waiting";
 
+export async function disarmPreviousRunPull(id: string): Promise<void> {
+  await writeStatusInOrder(taskActivityKey(id), async () => {
+    const page = await getBoardTask(id);
+    if (!REVIEW_STATUSES.includes(taskStatus(page))) {
+      throw new Error("Follow-ups are only available for cards in Waiting / Needs review");
+    }
+    const result = read.text(page, P.result);
+    const marker = emmyPrMarker(page.id, result);
+    const properties = {
+      ...(marker ? { [P.result]: write.text(result.split("\n").filter(line => line !== marker).join("\n")) } : {}),
+      ...(read.url(page, P.pullRequest) ? { [P.pullRequest]: write.url(null) } : {}),
+    };
+    if (Object.keys(properties).length) await updatePage(page.id, properties);
+  });
+}
+
 async function updateAgentPage(page: NotionPage, status: AgentStatus, result?: string, agent?: RoutableAgentName) {
   const resetPull = status === "Waiting" && isLinusWebhookAgent(normalizeAgent(read.select(page, P.agent)))
     && result && emmyPrMarker(page.id, result) && read.url(page, P.pullRequest);
