@@ -8,6 +8,7 @@ import { loadConfig } from "./config.ts";
 import { buildDashboard } from "./dashboard.ts";
 import { buildDay, type DayRow } from "./day.ts";
 import { maskHandle, sendIMessage } from "./imessage.ts";
+import { replaceFile } from "./replace-file.ts";
 import { addDays, isoDate, localDateOf, localParts, mondayOf, zonedToUtc } from "./time.ts";
 import type { AlertsConfig, AppConfig } from "./types.ts";
 import { UNSORTED } from "./types.ts";
@@ -196,8 +197,30 @@ function writeLog(path: string, log: LogEntry[]) {
   renameSync(tmp, path);
 }
 
+function snoozePath(config: AppConfig): string {
+  return `${logPath(config)}.snooze.json`;
+}
+
+export function readSnoozedUntil(config: AppConfig, now = Date.now()): number | null {
+  try {
+    const until: unknown = JSON.parse(readFileSync(snoozePath(config), "utf8"));
+    if (typeof until === "number" && Number.isFinite(until) && until > now) return until;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+  return null;
+}
+
+export function setAlertSnooze(config: AppConfig, snooze: boolean, now = Date.now()): number | null {
+  const until = snooze ? now + 24 * HOUR : null;
+  const path = snoozePath(config);
+  mkdirSync(dirname(path), { recursive: true });
+  replaceFile(path, JSON.stringify(until));
+  return until;
+}
+
 /** What happens to each alert now: send, hold (quiet hours / budget; tried again next check) or skip. */
-export function decide(alerts: Alert[], log: LogEntry[], now: number, config: AppConfig): Decision[] {
+export function decide(alerts: Alert[], log: LogEntry[], now: number, config: AppConfig, snoozedUntil: number | null = null): Decision[] {
   const a = defaults(config.alerts ?? {});
   const tz = config.timezone;
   const weekStart = zonedToUtc(mondayOf(localDateOf(now, tz)), tz);
@@ -210,6 +233,7 @@ export function decide(alerts: Alert[], log: LogEntry[], now: number, config: Ap
     const tries = log.filter(e => e.key === alert.key);
     if (tries.some(e => e.status !== "failed")) return { alert, action: "skip", reason: "already sent" };
     if (tries.length >= MAX_FAILURES) return { alert, action: "skip", reason: `failed ${tries.length} times` };
+    if (snoozedUntil !== null && snoozedUntil > now) return { alert, action: "hold", reason: "snoozed" };
     if (alert.budgeted && quiet) return { alert, action: "hold", reason: "quiet hours" };
     if (alert.budgeted && used >= a.weeklyBudget) return { alert, action: "hold", reason: `weekly budget (${a.weeklyBudget}) used` };
     if (alert.budgeted) used++;
@@ -224,7 +248,8 @@ export async function runAlertCheck(now = Date.now(), opts: { dryRun?: boolean }
   const to = defaults(config.alerts).to;
   const path = logPath(config);
   const log = readLog(path);
-  const decisions = decide(await evaluateAlerts(now, config), log, now, config);
+  const alerts = await evaluateAlerts(now, config);
+  const decisions = decide(alerts, log, now, config, readSnoozedUntil(config, now));
   for (const d of decisions.filter(x => x.action === "send")) {
     const entry: LogEntry = { at: now, key: d.alert.key, rule: d.alert.rule, text: d.alert.text, status: "dry-run" };
     if (to && !opts.dryRun) {
