@@ -136,12 +136,36 @@ For **Auto** cards, the webhook payload sets `routing: "auto"`, `requested_agent
 and `available_agents`, and tells Linus to pick between Hermes, Claude Code, Antigravity,
 or Linus.
 
-On the mini, the production server checks at startup and every 30 minutes for Notion cards in **This week**
-assigned to **Auto** that have no previous run result or activity. It uses the same Linus webhook as **Run**
-and doesn't need another LLM or a board read endpoint. The mini records each automatic attempt in
-`fixtures/card-activity/` (or `COMMAND_CENTER_ACTIVITY_DIR`) before sending, so moving the card back to
-**This week** or restarting the mini won't send it again. If an attempt fails or is interrupted, use **Run**
-to retry manually. Set `BOARD_AUTO_RUN=off` in `.env.local` and restart to turn off the check.
+### aifred's board heartbeat (once, on the mini)
+
+By default the production server no longer automatically sends cards to Linus. aifred's Hermes
+session wakes every 30 minutes after you activate its heartbeat, reads eligible **This week** + **Auto**
+cards, and decides which to dispatch to which agent. Nothing starts just because you deploy.
+
+1. On the mini, add a dedicated credential to the gitignored `~/command-center/.env.local` (once), then
+   restart Command Center. Remove `BOARD_AUTO_RUN=off` if it was previously set.
+   ```bash
+   printf '\nBOARD_HEARTBEAT_SECRET=%s\n' "$(openssl rand -hex 32)" >> ~/command-center/.env.local
+   launchctl kickstart -k gui/$(id -u)/local.command-center
+   ```
+2. Copy `hermes/board-orchestrator/` to the skills directory for aifred's Hermes installation on the mini
+   (usually `~/.hermes/skills/` for the default profile). The skill uses the local heartbeat helper, so no
+   key needs to be pasted into Hermes chat. If aifred should route work to itself, make sure
+   `board.agents.hermes` in `config/command-center.json` points to aifred's gateway and its matching key file.
+3. Activate the 30-minute heartbeat in aifred's chat using the command in the
+   [board-orchestrator skill](hermes/board-orchestrator/SKILL.md#start-the-heartbeat-in-aifreds-session).
+   Use `/loop status` (older Hermes: `/heartbeat status`) to check that it is scheduled.
+
+The heartbeat API is `GET /api/board/heartbeat` (candidates and configured agents) and
+`POST /api/board/heartbeat` (JSON `{ "id": "<notion-card-id>", "agent": "Hermes" }`). Both require
+`Authorization: Bearer <BOARD_HEARTBEAT_SECRET>`. Keep this endpoint private; it does not need
+a Funnel route. The server rechecks each selection and records an automatic claim in
+`fixtures/card-activity/` (or `COMMAND_CENTER_ACTIVITY_DIR`) before running it. It won't automatically
+retry a claimed card, including after a restart; use **Run** to retry manually.
+
+Set `BOARD_ORCHESTRATOR=linus` and restart to restore the old startup/30-minute server check that
+sends new **This week** + **Auto** cards to Linus for routing. `BOARD_ORCHESTRATOR=off` or the legacy
+`BOARD_AUTO_RUN=off` disables all automatic dispatch. Neither setting changes the manual **Run** button.
 
 ### Board dispatch API (let Linus route cards to local agents)
 

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { beginAutoRun, getAgentCard, listWeekAutoCardIds, setAgentState } from "./board.ts";
+import { beginAutoRun, getAgentCard, listWeekAutoCards, setAgentState } from "./board.ts";
 import { isLinusWebhookAgent, type AgentName, type Card, type RoutableAgentName } from "./board-shared.ts";
 import { loadConfig } from "./config.ts";
 import { AUTO_DISPATCH_CONFIRMATION, LINUS_DISPATCH_CONFIRMATION, newEmmyPrMarker } from "./emmy-pr.ts";
@@ -161,26 +161,46 @@ async function runLinus(card: Card): Promise<string> {
 
 const g = globalThis as typeof globalThis & { __ccAutoRunLoop?: boolean };
 
+export function boardOrchestrator(env = process.env): "aifred" | "linus" | "off" {
+  if (env.BOARD_AUTO_RUN === "off") return "off";
+  const mode = env.BOARD_ORCHESTRATOR?.trim() || "aifred";
+  return mode === "linus" || mode === "aifred" ? mode : "off";
+}
+
+export function heartbeatAgents(): RoutableAgentName[] {
+  const agents = configuredRoutableAgents().filter(agent => agent !== "Linus");
+  try { linusWebhookConfig(); return [...agents, "Linus"]; }
+  catch { return agents; }
+}
+
+export async function startAutoCard(id: string, agent?: RoutableAgentName): Promise<boolean> {
+  if (running.has(id)) return false;
+  running.set(id, Date.now());
+  let card: Card | undefined;
+  try {
+    card = await beginAutoRun(id, agent);
+  } finally {
+    if (!card) running.delete(id);
+  }
+  if (!card) return false;
+  runCard(card);
+  return true;
+}
+
 export async function runReadyAutoCards() {
   if (!hasNotion() || !process.env.EMMY_WEBHOOK_URL?.trim() || !process.env.EMMY_WEBHOOK_SECRET?.trim()) return;
   linusWebhookConfig();
-  for (const id of await listWeekAutoCardIds()) {
-    if (running.has(id)) continue;
-    running.set(id, Date.now());
-    let card: Card | undefined;
+  for (const { id } of await listWeekAutoCards()) {
     try {
-      card = await beginAutoRun(id);
+      await startAutoCard(id);
     } catch (err) {
       console.error(`[auto-run] Could not start ${id}:`, err);
-    } finally {
-      if (!card) running.delete(id);
     }
-    if (card) runCard(card);
   }
 }
 
 export function startAutoRunLoop() {
-  if (g.__ccAutoRunLoop) return;
+  if (boardOrchestrator() !== "linus" || g.__ccAutoRunLoop) return;
   g.__ccAutoRunLoop = true;
   const tick = async () => {
     try { await runReadyAutoCards(); }

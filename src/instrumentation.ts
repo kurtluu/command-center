@@ -6,7 +6,7 @@ export async function register() {
     const { startPrMergeLoop } = await import("./lib/board.ts");
     startPrMergeLoop(githubToken);
   }
-  if (process.env.NODE_ENV === "production" && process.env.NOTION_TOKEN && process.env.BOARD_AUTO_RUN !== "off") {
+  if (process.env.NODE_ENV === "production" && process.env.NOTION_TOKEN) {
     const { startAutoRunLoop } = await import("./lib/agents.ts");
     startAutoRunLoop();
   }
