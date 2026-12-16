@@ -136,6 +136,13 @@ For **Auto** cards, the webhook payload sets `routing: "auto"`, `requested_agent
 and `available_agents`, and tells Linus to pick between Hermes, Claude Code, Antigravity,
 or Linus.
 
+On the mini, the production server checks at startup and every 30 minutes for Notion cards in **This week**
+assigned to **Auto** that have no previous run result or activity. It uses the same Linus webhook as **Run**
+and doesn't need another LLM or a board read endpoint. The mini records each automatic attempt in
+`fixtures/card-activity/` (or `COMMAND_CENTER_ACTIVITY_DIR`) before sending, so moving the card back to
+**This week** or restarting the mini won't send it again. If an attempt fails or is interrupted, use **Run**
+to retry manually. Set `BOARD_AUTO_RUN=off` in `.env.local` and restart to turn off the check.
+
 ### Board dispatch API (let Linus route cards to local agents)
 
 `POST /api/board/dispatch` lets Linus reassign a board card's agent and trigger its **Run** on the Mac mini.

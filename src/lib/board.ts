@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { getAppActivityId, getAppCards, setAppStatus } from "./apps.ts";
 import { loadConfig } from "./config.ts";
-import { deleteActivityComment, readActivity, recordActivity, recordTransition } from "./board-activity.ts";
+import { claimAutoRun, deleteActivityComment, hasAutoRunClaim, readActivity, recordActivity, recordTransition } from "./board-activity.ts";
 import { displayDispatchResult, emmyPrMarker } from "./emmy-pr.ts";
 import { findGithubPullByMarker, githubPullPath, isGithubPullMerged } from "./github-pr.ts";
 import { createPage, deleteBlock, getPage, hasNotion, listImageBlocks, type NotionPage, queryDataSource, read, trashPage, updatePage, uploadImageBlock, write } from "./notion.ts";
@@ -436,8 +436,60 @@ export async function deleteCard(id: string): Promise<void> {
   await trashPage(page.id);
 }
 
+type AgentStatus = "Running" | "Needs review" | "Waiting";
+
+async function updateAgentPage(page: NotionPage, status: AgentStatus, result?: string) {
+  const resetPull = status === "Waiting" && isLinusWebhookAgent(normalizeAgent(read.select(page, P.agent)))
+    && result && emmyPrMarker(page.id, result) && read.url(page, P.pullRequest);
+  await updatePage(page.id, {
+    [P.status]: write.status(status),
+    ...(result !== undefined ? { [P.result]: write.text(result) } : {}),
+    ...(resetPull ? { [P.pullRequest]: write.url(null) } : {}),
+  });
+}
+
+function isUnrunAuto(page: NotionPage) {
+  if (taskStatus(page) !== COLUMN_TO_STATUS.week || read.select(page, P.agent) !== "Auto" || read.text(page, P.result)) return false;
+  const key = taskActivityKey(page.id);
+  return !hasAutoRunClaim(key) && !readActivity(key, false).some(entry =>
+    entry.kind === "result" || (entry.kind === "status" && entry.to === "Running"));
+}
+
+export async function listWeekAutoCardIds(): Promise<string[]> {
+  const tasks = loadConfig().board?.notion.tasks;
+  if (!tasks || !hasNotion()) return [];
+  const pages = await queryDataSource(tasks, {
+    and: [
+      { property: P.status, status: { equals: COLUMN_TO_STATUS.week } },
+      { property: P.agent, select: { equals: "Auto" } },
+    ],
+  });
+  return pages.map(page => page.id);
+}
+
+export async function beginAutoRun(id: string): Promise<Card | undefined> {
+  const key = taskActivityKey(id);
+  let card: Card | undefined;
+  await writeStatusInOrder(key, async () => {
+    const page = await getBoardTask(id);
+    if (!isUnrunAuto(page)) return;
+    const config = loadConfig();
+    const projects = new Map<string, Project>();
+    if (!read.select(page, P.area) && read.relation(page, P.project).length) {
+      for (const project of await queryDataSource(config.board!.notion.projects)) {
+        projects.set(project.id, projectFrom(project));
+      }
+    }
+    if (!claimAutoRun(key)) return;
+    await updateAgentPage(page, "Running", "");
+    recordTransition(key, false, taskStatus(page), "Running");
+    card = taskCard(page, projects, config.timezone);
+  });
+  return card;
+}
+
 /** Used by the agent runner: status + result text on an agent card. */
-export async function setAgentState(id: string, status: "Running" | "Needs review" | "Waiting", result?: string, saved?: { text: string; file?: string }): Promise<void> {
+export async function setAgentState(id: string, status: AgentStatus, result?: string, saved?: { text: string; file?: string }): Promise<void> {
   const sample = !hasNotion();
   const key = sample ? id : taskActivityKey(id);
   await writeStatusInOrder(key, async () => {
@@ -448,13 +500,7 @@ export async function setAgentState(id: string, status: "Running" | "Needs revie
     } else {
       const page = await getPage(id);
       from = taskStatus(page);
-      const resetPull = status === "Waiting" && isLinusWebhookAgent(normalizeAgent(read.select(page, P.agent)))
-        && result && emmyPrMarker(page.id, result) && read.url(page, P.pullRequest);
-      await updatePage(id, {
-        [P.status]: write.status(status),
-        ...(result !== undefined ? { [P.result]: write.text(result) } : {}),
-        ...(resetPull ? { [P.pullRequest]: write.url(null) } : {}),
-      });
+      await updateAgentPage(page, status, result);
     }
     recordTransition(key, sample, from, status, saved ?? (result ? { text: result } : undefined));
   });
