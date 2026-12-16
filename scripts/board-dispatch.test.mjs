@@ -33,10 +33,11 @@ function dispatchRequest(body, headers = {}) {
 
 test("Auto is offered in the agent list and routable agent resolution accepts aliases", () => {
   assert.ok(AGENTS.includes("Auto"));
-  assert.deepEqual(ROUTABLE_AGENTS, ["Claude Code", "Antigravity", "Hermes", "Linus"]);
+  assert.deepEqual(ROUTABLE_AGENTS, ["Claude Code", "Antigravity", "Aifred", "Linus"]);
   assert.equal(resolveRoutableAgent("Claude"), "Claude Code");
   assert.equal(resolveRoutableAgent("  claude code "), "Claude Code");
-  assert.equal(resolveRoutableAgent("hermes"), "Hermes");
+  assert.equal(resolveRoutableAgent("hermes"), "Aifred");
+  assert.equal(resolveRoutableAgent(" AIFRED "), "Aifred");
   assert.equal(resolveRoutableAgent("Antigravity"), "Antigravity");
   assert.equal(resolveRoutableAgent("LINUS"), "Linus");
   assert.equal(resolveRoutableAgent("Auto"), null);
@@ -114,7 +115,7 @@ test("Auto cards go to the Linus webhook with routing metadata and instructions"
   assert.equal(payload.agent, "Emmy");
   assert.equal(payload.routing, "auto");
   assert.equal(payload.requested_agent, "Auto");
-  assert.deepEqual(payload.available_agents, ["Claude Code", "Antigravity", "Hermes", "Linus"]);
+  assert.deepEqual(payload.available_agents, ["Claude Code", "Antigravity", "Aifred", "Linus"]);
   assert.match(payload.request, /assigned to Auto: pick the best agent/);
   assert.match(payload.request, /Sort the backlog and execute the top item\./);
   assert.match(payload.request, new RegExp(payload.pull_request_marker));
@@ -190,9 +191,9 @@ test("POST /api/board/dispatch enforces auth, validates input, sets agent, and t
   // Local agent with default run: true updates the agent and starts the run.
   const hermesRun = await handleBoardDispatch(dispatchRequest({ id, agent: "Hermes" }, auth));
   assert.equal(hermesRun.status, 200);
-  assert.deepEqual(await hermesRun.json(), { ok: true, id, agent: "Hermes", started: true });
+  assert.deepEqual(await hermesRun.json(), { ok: true, id, agent: "Aifred", started: true });
   assert.equal(isRunning(id), true);
-  assert.equal((await getBoard()).cards.find(c => c.id === id)?.agent, "Hermes");
+  assert.equal((await getBoard()).cards.find(c => c.id === id)?.agent, "Aifred");
 
   // Wait for sample fakeRun or clear running state cleanly.
   for (let i = 0; i < 60 && isRunning(id); i++) await setTimeout(100);

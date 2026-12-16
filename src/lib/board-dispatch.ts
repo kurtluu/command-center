@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { assertAgentConfigured, startRun } from "./agents.ts";
 import { ActiveCardRunError, editCard, findNotionTaskIdByTitle, moveCard, TaskTitleMatchError } from "./board.ts";
-import { resolveRoutableAgent, type RoutableAgentName } from "./board-shared.ts";
+import { resolveRoutableAgent, ROUTABLE_AGENTS, type RoutableAgentName } from "./board-shared.ts";
 import { hasNotion } from "./notion.ts";
 
 export const BOARD_API_SECRET_HEADER = "x-board-api-secret";
@@ -117,7 +117,7 @@ export async function handleBoardDispatch(request: Request): Promise<Response> {
 
   const agent = resolveRoutableAgent(body.agent);
   if (!agent) {
-    return Response.json({ error: "Pick a routable agent: Hermes, Claude Code, Antigravity, or Linus" }, { status: 400 });
+    return Response.json({ error: `Pick a routable agent: ${ROUTABLE_AGENTS.join(", ")}` }, { status: 400 });
   }
 
   if (body.run !== undefined && typeof body.run !== "boolean") {

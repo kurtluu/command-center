@@ -14,7 +14,7 @@ so there's nothing to keep up by hand. It runs on an always-on Mac and opens as 
 ![Day view](docs/screenshots/day.jpg)
 
 **Board:** one Kanban for Notion tasks, job applications from a Google Sheet, and agent cards that run Claude Code
-or Hermes when you press Run. [aifred's 30-minute Hermes heartbeat](SETUP.md#aifreds-board-heartbeat-once-on-the-mini)
+or Aifred when you press Run. [aifred's 30-minute Hermes heartbeat](SETUP.md#aifreds-board-heartbeat-once-on-the-mini)
 can route new **This week** + **Auto** cards to the right agent.
 
 ![Board view](docs/screenshots/board.jpg)

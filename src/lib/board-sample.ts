@@ -11,7 +11,7 @@ const g = globalThis as typeof globalThis & {
 const projects = (g.__ccSampleProjects ??= [
   { id: "p-cc", name: "Command Center", area: "Side Projects", color: NOTION_HEX.purple, active: true, link: null, url: "#" },
   { id: "p-ns", name: "Nightshift", area: "Vault / AI", color: NOTION_HEX.blue, active: true, link: null, url: "#" },
-  { id: "p-hm", name: "Home agent (Hermes)", area: "Vault / AI", color: NOTION_HEX.pink, active: true, link: null, url: "#" },
+  { id: "p-hm", name: "Home agent (Aifred)", area: "Vault / AI", color: NOTION_HEX.pink, active: true, link: null, url: "#" },
   { id: "p-pf", name: "Portfolio site", area: "Portfolio", color: NOTION_HEX.green, active: true, link: null, url: "#" },
   { id: "p-dj", name: "DJ Tool", area: "Side Projects", color: NOTION_HEX.orange, active: false, link: null, url: "#" },
 ]);
@@ -64,16 +64,16 @@ if (!state.n) state.cards = [
   card({ source: "agent", title: "Research the next interviewer", column: "backlog", area: "Job Search", agent: "Claude Code", request: "Find the interviewer's background and write 5 tailored questions to ask." }),
   card({ source: "agent", title: "Draft case study outline", column: "week", area: "Portfolio", projectId: "p-pf", priority: "Medium", due: inDays(4), start: inDays(0), end: inDays(3), agent: "Antigravity", request: "Outline the Command Center case study with architecture notes and screenshots to capture." }),
   card({ source: "agent", title: "Review the case study outline", column: "backlog", area: "Portfolio", projectId: "p-pf", agent: "Linus", request: "Suggest improvements to the Command Center case study outline." }),
-  card({ source: "agent", title: "Summarize this week's Discord ideas", column: "waiting", status: "Needs review", area: "Vault / AI", agent: "Hermes", meta: "Agent finished · review the result", result: discordResult }),
+  card({ source: "agent", title: "Summarize this week's Discord ideas", column: "waiting", status: "Needs review", area: "Vault / AI", agent: "Aifred", meta: "Agent finished · review the result", result: discordResult }),
   card({ source: "app", title: "Acme Voice AI", subtitle: "Solutions Engineer", column: "doing", status: "HM Interview", area: "Job Search", meta: "Next: HM interview · 12/10" }),
   card({ source: "app", title: "Example Labs", subtitle: "Forward Deployed Engineer", column: "waiting", status: "Pending", area: "Job Search", meta: "Applied 12/01" }),
   card({ source: "app", title: "Sample Corp", subtitle: "Sales Engineer", column: "done", status: "Rejected", area: "Job Search", meta: "Applied 11/18" }),
   card({ source: "task", title: "Send thank-you notes", column: "week", area: "Job Search", priority: "High", due: inDays(-1) }),
   card({ source: "task", title: "Renew passport", column: "week", area: "Personal", priority: "Low" }),
-  card({ source: "agent", title: "Triage weekly backlog and pick an agent", column: "week", area: "Vault / AI", projectId: "p-cc", agent: "Auto", request: "Pick whether Hermes, Claude Code, Antigravity, or Linus should handle this task and run it." }),
+  card({ source: "agent", title: "Triage weekly backlog and pick an agent", column: "week", area: "Vault / AI", projectId: "p-cc", agent: "Auto", request: "Pick whether Aifred, Claude Code, Antigravity, or Linus should handle this task and run it." }),
 ];
 
-function sampleBoard(): Omit<Board, "weekLabel"> {
+function sampleBoard(): Omit<Board, "weekLabel" | "agentOptions"> {
   const visibleCards = state.cards.map(c => ({ ...c, area: c.area ?? projects.find(p => p.id === c.projectId)?.area ?? null }));
   return { source: "sample", columns: COLUMNS, areas: AREAS, projects: projects.map(p => ({ ...p })), cards: visibleCards, warnings: [], fetchedAt: Date.now() };
 }

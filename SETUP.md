@@ -111,8 +111,16 @@ The Board reads and writes Notion's `To-Do's Kanban` and `Projects`. Without a t
 
 Applications come from the `Apps` tab and need a Google token with the Sheets scope (see § 1); until then the
 board says so and shows tasks only. Agent cards run Claude Code (`~/.local/bin/claude`, in your notes folder: `board.agents.vaultDir`)
-or Hermes (its API on 127.0.0.1:8642, key read from `~/.hermes/.env`). Results are saved in
+or Aifred (the Hermes API on 127.0.0.1:8642, key read from `~/.hermes/.env`). Results are saved in
 `~/.local/share/command-center/runs/`. Paths are in `config/command-center.json` under `board`.
+
+The board displays and writes **Aifred** for the Hermes runner; existing Notion cards assigned to
+**Hermes** still run through the same `board.agents.hermes` configuration.
+
+Set `board.agentModels` in `config/command-center.json` to show the actual LLM in each dropdown label.
+Use the keys `"Claude Code"`, `"Antigravity"`, `"Aifred"`, and `"Linus"`, with model names as string values.
+These are display labels only; they don't change the model used by a runner. Leave unknown models unset
+to show **Model not set**. **Auto** routes to an agent and doesn't have a model of its own.
 
 Open a card to add a comment and view its activity history. Command Center keeps comments, status changes it
 makes, and agent results in the mini's local `fixtures/card-activity/` directory; keep it when migrating the board.
@@ -133,7 +141,7 @@ not through the board. Existing Notion cards assigned to Emmy display as Linus
 and use the same webhook.
 
 For **Auto** cards, the webhook payload sets `routing: "auto"`, `requested_agent: "Auto"`,
-and `available_agents`, and tells Linus to pick between Hermes, Claude Code, Antigravity,
+and `available_agents`, and tells Linus to pick between Aifred, Claude Code, Antigravity,
 or Linus.
 
 ### aifred's board heartbeat (once, on the mini)
@@ -157,7 +165,8 @@ cards, and decides which to dispatch to which agent. Nothing starts just because
    Use `/loop status` (older Hermes: `/heartbeat status`) to check that it is scheduled.
 
 The heartbeat API is `GET /api/board/heartbeat` (candidates and configured agents) and
-`POST /api/board/heartbeat` (JSON `{ "id": "<notion-card-id>", "agent": "Hermes", "version": "<from GET>" }`). Both require
+`POST /api/board/heartbeat` (JSON `{ "id": "<notion-card-id>", "agent": "Aifred", "version": "<from GET>" }`).
+The legacy `Hermes` spelling is still accepted. Both require
 `Authorization: Bearer <BOARD_HEARTBEAT_SECRET>`. Keep this endpoint private; it does not need
 a Funnel route. The server rejects changed or ineligible cards and records each automatic claim in
 `fixtures/card-activity/` (or `COMMAND_CENTER_ACTIVITY_DIR`) before running it. It won't automatically
@@ -183,16 +192,16 @@ sends new **This week** + **Auto** cards to Linus for routing. `BOARD_ORCHESTRAT
    ```json
    {
      "id": "<notion-card-id>",
-     "agent": "Hermes",
+     "agent": "Aifred",
      "run": true
    }
    ```
    - `id` (or `card_id`): the board card's Notion page ID (the same `card_id` sent in the webhook payload).
-   - `agent`: one of `Hermes`, `Claude` (or `Claude Code`), `Antigravity`, or `Linus` (case-insensitive). `Auto` is rejected here.
-   - `run` (optional boolean): whether to trigger **Run** after setting the agent. Defaults to `true` for local agents (`Hermes`, `Claude Code`, `Antigravity`) and `false` for `Linus` so Linus can claim a card without re-triggering its own webhook.
+   - `agent`: one of `Aifred` (or legacy `Hermes`), `Claude` (or `Claude Code`), `Antigravity`, or `Linus` (case-insensitive). `Auto` is rejected here.
+   - `run` (optional boolean): whether to trigger **Run** after setting the agent. Defaults to `true` for local agents (`Aifred`, `Claude Code`, `Antigravity`) and `false` for `Linus` so Linus can claim a card without re-triggering its own webhook.
 4. Response (`200 OK`):
    ```json
-   { "ok": true, "id": "<notion-card-id>", "agent": "Hermes", "started": true }
+   { "ok": true, "id": "<notion-card-id>", "agent": "Aifred", "started": true }
    ```
    Example:
    ```bash

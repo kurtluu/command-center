@@ -21,11 +21,11 @@ eligible. Do nothing if the list is empty or nothing is ready.
 To dispatch a selected card, send its exact ID and version from the list, plus the chosen agent:
 
 ```bash
-cd ~/command-center && ~/.local/bin/node --env-file=.env.local scripts/board-heartbeat.mjs '<card-id>' 'Hermes' '<version>'
+cd ~/command-center && ~/.local/bin/node --env-file=.env.local scripts/board-heartbeat.mjs '<card-id>' 'Aifred' '<version>'
 ```
 
 The helper calls `POST /api/board/heartbeat` with the card ID, selected agent and reviewed version. Choose
-`Hermes` to run the work through the mini's configured Hermes runner, `Linus` for the Linus
+`Aifred` to run the work through the mini's configured Hermes runner, `Linus` for the Linus
 webhook, or another advertised local runner. The board claims and starts the run and tracks
 its result; do not execute the request in the heartbeat turn. If a card changed or is no longer eligible,
 skip it. Do not retry errors in the same heartbeat or bypass this API with the ordinary board

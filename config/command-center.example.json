@@ -70,6 +70,7 @@
       "projects": "YOUR_PROJECTS_DATA_SOURCE_ID"
     },
     "doneDays": 7,
+    "agentModels": {},
     "agents": {
       "vaultDir": "~/notes",
       "resultsDir": "~/.local/share/command-center/runs",

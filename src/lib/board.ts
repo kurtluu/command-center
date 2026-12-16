@@ -9,7 +9,7 @@ import { sampleBoard } from "./board-sample.ts";
 import { isRunning } from "./run-state.ts";
 import { localParts, parseIsoDate, weekRangeLabel, zonedToUtc } from "./time.ts";
 import type { AppConfig } from "./types.ts";
-import { AGENTS, AREAS, cardTitle, compareWeekCards, COLUMNS, COMMENT_LIMIT, imageFileError, isDueDate, isLinusWebhookAgent, normalizeAgent, NOTION_HEX, PRIORITIES, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type Column, type NewCard, type NewProject, type Project, type RoutableAgentName } from "./board-shared.ts";
+import { AGENTS, AREAS, boardAgentOptions, cardTitle, compareWeekCards, COLUMNS, COMMENT_LIMIT, imageFileError, isDueDate, isLinusWebhookAgent, normalizeAgent, NOTION_HEX, PRIORITIES, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type Column, type NewCard, type NewProject, type Project, type RoutableAgentName } from "./board-shared.ts";
 
 // One Kanban for Notion tasks, Apps-sheet applications and agent cards. Each source stays its own source of
 // truth: this module maps its statuses onto the shared columns, and maps a move back to a status.
@@ -150,7 +150,8 @@ export async function getBoard(): Promise<Board> {
   const b = config.board;
   if (!b) throw new Error("No board section in config/command-center.json");
   const weekLabel = weekRangeLabel(Date.now(), config.timezone);
-  if (!hasNotion()) return { ...sampleBoard(), weekLabel };
+  const agentOptions = boardAgentOptions(b.agentModels);
+  if (!hasNotion()) return { ...sampleBoard(), weekLabel, agentOptions };
 
   const doneDays = b.doneDays ?? 7;
   const since = new Date(Date.now() - doneDays * 86_400_000).toISOString();
@@ -180,7 +181,7 @@ export async function getBoard(): Promise<Board> {
   try { cards.push(...(await getAppCards(config))); }
   catch (e) { warnings.push(`Applications aren't shown: ${(e as Error).message}.`); }
 
-  return { source: "notion", columns: COLUMNS, weekLabel, areas: AREAS, projects, cards, warnings, fetchedAt: Date.now() };
+  return { source: "notion", columns: COLUMNS, weekLabel, areas: AREAS, projects, agentOptions, cards, warnings, fetchedAt: Date.now() };
 }
 
 export class ActiveCardRunError extends Error {

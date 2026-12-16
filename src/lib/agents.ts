@@ -35,7 +35,7 @@ export function configuredRoutableAgents(): RoutableAgentName[] {
   const available: RoutableAgentName[] = [];
   if (cfg?.claude) available.push("Claude Code");
   if (cfg?.antigravity) available.push("Antigravity");
-  if (cfg?.hermes) available.push("Hermes");
+  if (cfg?.hermes) available.push("Aifred");
   available.push("Linus");
   return available;
 }
@@ -46,7 +46,7 @@ export function assertAgentConfigured(agent: AgentName): void {
   if (!cfg) throw new Error("No board.agents section in config/command-center.json");
   if (agent === "Claude Code" && !cfg.claude) throw new Error("Claude Code isn't configured");
   if (agent === "Antigravity" && !cfg.antigravity) throw new Error("Antigravity isn't configured");
-  if (agent === "Hermes" && !cfg.hermes) throw new Error("Hermes isn't configured");
+  if (agent === "Aifred" && !cfg.hermes) throw new Error("Aifred isn't configured");
 }
 
 export async function startRun(id: string): Promise<void> {
@@ -88,7 +88,7 @@ function runCard(card: Card) {
       }
       // Sample board (no Notion token): pretend, so the page can be tried without running a real agent.
       const text = !hasNotion() ? await fakeRun(card)
-        : card.agent === "Hermes" ? await runHermes(prompt(card))
+        : card.agent === "Aifred" ? await runHermes(prompt(card))
         : card.agent === "Antigravity" ? await runAntigravity(prompt(card))
         : await runClaude(prompt(card));
       const file = hasNotion() ? saveResult(card, text, started) : undefined;
