@@ -243,8 +243,20 @@ button.kmain:focus-visible { outline: 2px solid var(--accent); outline-offset: -
 .ktags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .ktags:empty { display: none; }
 .ktag { font-size: 10.5px; font-weight: 600; color: var(--ink-2); border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px; }
-.ktag.agent { color: #f0954a; border-color: color-mix(in srgb, #f0954a 45%, transparent); }
-:root[data-theme="light"] .ktag.agent { color: #a84d06; border-color: color-mix(in srgb, #a84d06 40%, transparent); }
+.ktag.agent[data-agent="Aifred"] { --agent-color: #f3a5ce; }
+.ktag.agent[data-agent="Claude Code"] { --agent-color: #f0954a; }
+.ktag.agent[data-agent="Antigravity"] { --agent-color: #78d9f1; }
+.ktag.agent[data-agent="Linus"] { --agent-color: #91d875; }
+.ktag.agent[data-agent="Auto"] { --agent-color: #b5b2ff; }
+:root[data-theme="light"] .ktag.agent[data-agent="Aifred"] { --agent-color: #8e215c; }
+:root[data-theme="light"] .ktag.agent[data-agent="Claude Code"] { --agent-color: #8e4108; }
+:root[data-theme="light"] .ktag.agent[data-agent="Antigravity"] { --agent-color: #005970; }
+:root[data-theme="light"] .ktag.agent[data-agent="Linus"] { --agent-color: #285c18; }
+:root[data-theme="light"] .ktag.agent[data-agent="Auto"] { --agent-color: #4434a5; }
+.ktag.agent {
+  color: var(--agent-color, var(--ink-2));
+  border-color: color-mix(in srgb, currentColor 55%, transparent);
+}
 .ktag.subcount { color: #d8b4fe; border-color: color-mix(in srgb, #d8b4fe 45%, transparent); }
 :root[data-theme="light"] .ktag.subcount { color: #6d28d9; border-color: color-mix(in srgb, #6d28d9 40%, transparent); }
 .ktag.subcount.done { color: var(--good-ink); border-color: color-mix(in srgb, var(--good) 45%, transparent); }
