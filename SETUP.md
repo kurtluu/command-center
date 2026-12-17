@@ -45,8 +45,9 @@ The count only reads the sheet; the existing board and Calendar Analysis feature
 
 Copy the example's `applications` block into the mini's `config/command-center.json` to select the
 spreadsheet ID, tab and date column header for the metric. If omitted, the metric uses the existing
-`sheet.spreadsheetId` and `board.apps.tab` with the `Applied` header. Use dates with years
-(`M/D/YYYY` or `YYYY-MM-DD`) to keep historical counts unambiguous. For local development, set
+`sheet.spreadsheetId` and `board.apps.tab` with the `Applied` header. Use Sheets date cells so
+counts are independent of the display locale. For text cells, use `YYYY-MM-DD` or `M/D/YYYY`
+to keep historical counts unambiguous. For local development, set
 `APPS_FIXTURE=fixtures/apps.json` to read synthetic rows instead of Google, for example
 `[["Company","Applied"],["Example Co","2026-12-16"]]`.
 

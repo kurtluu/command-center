@@ -51,18 +51,25 @@ function sheetSource(spreadsheetId: string, tab: string) {
 }
 
 type AppSheet = NonNullable<ReturnType<typeof appSheet>>;
+type SheetValue = string | number | boolean;
 
-async function fetchAppValues(sheet: AppSheet, range: string, signal?: AbortSignal): Promise<string[][]> {
+async function fetchAppValues<T extends SheetValue = string>(sheet: AppSheet, range: string, signal?: AbortSignal, params?: URLSearchParams): Promise<T[][]> {
   if (!hasGoogleCredentials()) throw new Error("no Google token");
-  const res = await googleFetch(`${sheet.base}/values/${encodeURIComponent(range)}`, { signal });
+  const res = await googleFetch(`${sheet.base}/values/${encodeURIComponent(range)}${params ? `?${params}` : ""}`, { signal });
   if (!res.ok) {
     const text = await res.text();
     throw new Error(/insufficient|scope/i.test(text) ? "the Google token has no Sheets access" : `Sheets API ${res.status}`);
   }
-  return ((await res.json()) as { values?: string[][] }).values || [];
+  return ((await res.json()) as { values?: T[][] }).values || [];
 }
 
-function appliedDate(value: string, today: LocalDate): string | null {
+function appliedDate(value: SheetValue | undefined, today: LocalDate): string | null {
+  if (typeof value === "number") {
+    const date = addDays({ y: 1899, m: 12, d: 30 }, Math.floor(value));
+    return date.y >= 1899 && date.y <= 9999 ? isoDate(date) : null;
+  }
+  if (typeof value !== "string") return null;
+  value = value.trim();
   const md = /^(\d{1,2})\/(\d{1,2})(?:\/(\d{2}|\d{4}))?$/.exec(value);
   const date = md ? { y: md[3]?.length === 2 ? 2000 + Number(md[3]) : Number(md[3] ?? today.y), m: Number(md[1]), d: Number(md[2]) } : parseIsoDate(value);
   if (!date) return null;
@@ -70,21 +77,23 @@ function appliedDate(value: string, today: LocalDate): string | null {
   return isoDate(addDays(date, 0)) === isoDate(date) ? isoDate(date) : null;
 }
 
+const DATE_VALUES = new URLSearchParams({ valueRenderOption: "UNFORMATTED_VALUE", dateTimeRenderOption: "SERIAL_NUMBER" });
+
 export async function getApplicationCount(config: AppConfig, start: LocalDate, days: number, now: number): Promise<number | null> {
   const settings = config.applications;
   const fixture = process.env.APPS_FIXTURE;
   const sheet = settings ? sheetSource(settings.spreadsheetId, settings.tab) : appSheet(config);
   try {
-    const rows: string[][] = fixture
+    const rows: SheetValue[][] = fixture
       ? JSON.parse(readFileSync(/* turbopackIgnore: true */ fixture, "utf8"))
-      : sheet ? await fetchAppValues(sheet, q(sheet.tab), AbortSignal.timeout(5_000)) : [];
-    const header = (rows[0] || []).map(cell => cell.trim().toLowerCase());
+      : sheet ? await fetchAppValues<SheetValue>(sheet, q(sheet.tab), AbortSignal.timeout(5_000), DATE_VALUES) : [];
+    const header = (rows[0] || []).map(cell => typeof cell === "string" ? cell.trim().toLowerCase() : "");
     const applied = header.indexOf((settings?.dateColumn ?? "Applied").trim().toLowerCase());
     if (applied < 0) return null;
     const today = localDateOf(now, config.timezone);
     const first = isoDate(start), end = isoDate(addDays(start, days)), last = isoDate(today);
     return rows.slice(1).filter(row => {
-      const date = appliedDate((row[applied] || "").trim(), today);
+      const date = appliedDate(row[applied], today);
       return date !== null && date >= first && date < end && date <= last;
     }).length;
   } catch {
