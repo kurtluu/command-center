@@ -7,8 +7,12 @@ import { parseIsoDate } from "@/lib/time";
 export async function GET(request: NextRequest) {
   await connection(); // always per-request: this reads the live calendar
   try {
-    const data = await buildDashboard(request.nextUrl.searchParams.get("week"));
-    const applicationCount = await getApplicationCount(loadConfig(), parseIsoDate(data.week.start)!, 7, data.now);
+    const params = request.nextUrl.searchParams;
+    const data = await buildDashboard(params.get("week"));
+    // The mini's health probe uses the bare dashboard URL and must not wait for Sheets.
+    const applicationCount = params.get("applications") === "1"
+      ? await getApplicationCount(loadConfig(), parseIsoDate(data.week.start)!, 7, data.now)
+      : null;
     return Response.json({ ...data, applicationCount }, { headers: { "cache-control": "no-store" } });
   } catch (err) {
     console.error(err);

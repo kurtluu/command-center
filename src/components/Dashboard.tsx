@@ -18,7 +18,7 @@ export default function Dashboard() {
 
 function Inner() {
   const [week, setWeek] = useUrlParam("week");
-  const { data, error } = usePolled<DashboardData>(`/api/dashboard${week ? `?week=${week}` : ""}`);
+  const { data, error } = usePolled<DashboardData>(`/api/dashboard?applications=1${week ? `&week=${week}` : ""}`);
   const [theme, toggleTheme] = useTheme();
   // The day link opens today when this is the current week, otherwise that week's Monday.
   const dayHref = !data || data.week.isCurrent ? "/day" : `/day?date=${data.week.start}`;
