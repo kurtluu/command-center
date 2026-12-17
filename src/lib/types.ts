@@ -34,6 +34,7 @@ export type AppConfig = {
   rules: [string, string][];
   friendStopwords: string[];
   sheet?: { spreadsheetId: string; analysisTab: string };
+  applications?: { spreadsheetId: string; tab: string; dateColumn?: string };
   weather?: { location: string; unit?: "fahrenheit" | "celsius"; refreshMin?: number }; // empty location hides the card
   skills?: SkillButton[];
   board?: BoardConfig;

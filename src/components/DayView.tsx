@@ -7,13 +7,15 @@ import { SyncPill, usePolled, useTheme, useUrlParam, ViewSwitch } from "./shell"
 import { TooltipProvider, useTip } from "./tooltip";
 import { TopRow } from "./widgets";
 
+type DayDashboardData = DayData & { applicationCount: number | null };
+
 export default function DayView() {
   return <TooltipProvider><Inner /></TooltipProvider>;
 }
 
 function Inner() {
   const [date, setDate] = useUrlParam("date");
-  const { data, error } = usePolled<DayData>(`/api/day${date ? `?date=${date}` : ""}`);
+  const { data, error } = usePolled<DayDashboardData>(`/api/day${date ? `?date=${date}` : ""}`);
   const [theme, toggleTheme] = useTheme();
   const weekHref = !data || data.day.isToday ? "/" : `/?week=${data.day.weekStart}`;
 
@@ -48,12 +50,12 @@ function Inner() {
         <button className="ghost" onClick={toggleTheme}>{theme === "dark" ? "Light" : "Dark"} mode</button>
       </header>
       <Body data={data} />
-      <div className="foot">Everything here comes from your calendar. Fix a number by fixing the event · rules live in config/command-center.json</div>
+      <div className="foot">Time comes from your calendar · applications come from the Apps sheet · rules live in config/command-center.json</div>
     </div>
   );
 }
 
-function Body({ data }: { data: DayData }) {
+function Body({ data }: { data: DayDashboardData }) {
   const d = data.day, s = data.summary, tz = data.tz;
   const byId = useMemo(() => Object.fromEntries(data.rows.flatMap(r => [r, ...(r.children || [])]).map(r => [r.id, r])), [data.rows]);
   const hero = byId[data.heroId];
@@ -93,6 +95,7 @@ function Body({ data }: { data: DayData }) {
             {!d.isFuture && <Tile l="Distractions" v={`${fmt(s.distraction)}h`} d={s.doomscroll > 0 ? `${fmt(s.doomscroll)}h of it doomscrolling` : "no doomscrolling"} />}
             {night ? <Tile l="Last night" v={`${fmt(night.hours)}h`} d={`bed ${clock(night.bed)} · ${Math.abs(bedDelta) < 10 ? "on plan" : `${hm(Math.abs(bedDelta) / 60)} ${bedDelta > 0 ? "late" : "early"}`}`} />
               : <Tile l="Last night" v="—" d={d.isFuture ? "not slept yet" : "no Sleep event"} muted />}
+            <Tile l="Applications" v={String(data.applicationCount ?? "—")} d={data.applicationCount === null ? "Apps sheet unavailable" : d.isToday ? "applied today" : "applied that day"} muted={data.applicationCount === null} />
           </div>
         </div>
         <DayTable rows={data.rows} data={data} />

@@ -38,6 +38,18 @@ cp config/command-center.example.json config/command-center.json   # then make t
 `config/command-center.json` is gitignored. Without it the app runs on the example config.
 Without a token the app shows the saved calendar export in `fixtures/` (dev only; it's gitignored and never deployed).
 
+Week and Day count applications directly from Google Sheets using the same `GOOGLE_TOKEN_PATH`
+as Calendar Analysis and the board. No MCP server is needed. Use option A above if the mini's
+current token lacks Sheets access, and sign in with an account that can open the Job Search Tracker.
+The count only reads the sheet; the existing board and Calendar Analysis features also write to it.
+
+Copy the example's `applications` block into the mini's `config/command-center.json` to select the
+spreadsheet ID, tab and date column header for the metric. If omitted, the metric uses the existing
+`sheet.spreadsheetId` and `board.apps.tab` with the `Applied` header. Use dates with years
+(`M/D/YYYY` or `YYYY-MM-DD`) to keep historical counts unambiguous. For local development, set
+`APPS_FIXTURE=fixtures/apps.json` to read synthetic rows instead of Google, for example
+`[["Company","Applied"],["Example Co","2026-12-16"]]`.
+
 ## 3. Deploy to the mini (from the MacBook)
 
 ```bash

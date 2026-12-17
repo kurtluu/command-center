@@ -10,6 +10,7 @@ import { TooltipProvider, useTip } from "./tooltip";
 import { TopRow } from "./widgets";
 
 const shiftWeek = (iso: string, weeks: number) => shiftDays(iso, 7 * weeks);
+type DashboardData = Data & { applicationCount: number | null };
 
 export default function Dashboard() {
   return <TooltipProvider><Inner /></TooltipProvider>;
@@ -17,7 +18,7 @@ export default function Dashboard() {
 
 function Inner() {
   const [week, setWeek] = useUrlParam("week");
-  const { data, error } = usePolled<Data>(`/api/dashboard${week ? `?week=${week}` : ""}`);
+  const { data, error } = usePolled<DashboardData>(`/api/dashboard${week ? `?week=${week}` : ""}`);
   const [theme, toggleTheme] = useTheme();
   // The day link opens today when this is the current week, otherwise that week's Monday.
   const dayHref = !data || data.week.isCurrent ? "/day" : `/day?date=${data.week.start}`;
@@ -52,12 +53,12 @@ function Inner() {
         <button className="ghost" onClick={toggleTheme}>{theme === "dark" ? "Light" : "Dark"} mode</button>
       </header>
       <Body data={data} />
-      <div className="foot">Everything here comes from your calendar. Fix a number by fixing the event · rules live in config/command-center.json</div>
+      <div className="foot">Time comes from your calendar · applications come from the Apps sheet · rules live in config/command-center.json</div>
     </div>
   );
 }
 
-function Body({ data }: { data: Data }) {
+function Body({ data }: { data: DashboardData }) {
   const tz = data.tz;
   const rows = data.rows;
   const byId = useMemo(() => Object.fromEntries(rows.flatMap(r => [r, ...(r.children || [])]).map(r => [r.id, r])), [rows]);
@@ -98,6 +99,7 @@ function Body({ data }: { data: Data }) {
             {weekNights.length > 0 && <Tile l="Sleep" v={`${fmt(weekNights.reduce((a, n) => a + n.hours, 0) / weekNights.length)}h`} d={`per night (${weekNights.length}) · target ${fmt(data.sleep.targetHours)}h`} />}
             {gaming && <Tile l="Gaming" v={`${fmt(gaming.actual)}h`} d={`${gaming.actual <= gaming.hist[gaming.hist.length - 2] ? "↓" : "↑"} ${fmt(Math.abs(gaming.hist[gaming.hist.length - 2] - gaming.actual))}h vs. last week`} />}
             {unacc && <Tile l="Unaccounted" v={`${fmt(unacc.actual)}h`} d="gaps in your calendar" />}
+            <Tile l="Applications" v={String(data.applicationCount ?? "—")} d={data.applicationCount === null ? "Apps sheet unavailable" : "applied Mon–Sun"} muted={data.applicationCount === null} />
           </div>
         </div>
         {data.insight && <div className="insight"><span>💡</span><div dangerouslySetInnerHTML={{ __html: data.insight }} /></div>}
