@@ -21,7 +21,7 @@ export type AgentModels = Partial<Record<RoutableAgentName, string>>;
 export function boardAgentOptions(models?: AgentModels) {
   return AGENTS.map(value => {
     if (value === "Auto") return { value, label: value };
-    const model = models?.[value];
+    const model = models?.[value] ?? (value === "Linus" ? "Linus Fusion" : undefined);
     return { value, label: `${value} · ${(typeof model === "string" && model.trim()) || "Model not set"}` };
   });
 }

@@ -14,6 +14,15 @@ test("agent picker labels show configured models without changing agent values",
   ]);
 });
 
+test("agent picker defaults to Linus Fusion unless Linus has a configured model", () => {
+  assert.deepEqual(boardAgentOptions().find(option => option.value === "Linus"), {
+    value: "Linus", label: "Linus · Linus Fusion",
+  });
+  const options = boardAgentOptions({ Aifred: "Example API model" });
+  assert.equal(options.find(option => option.value === "Linus")?.label, "Linus · Linus Fusion");
+  assert.equal(boardAgentOptions({ Linus: "Custom model" }).find(option => option.value === "Linus")?.label, "Linus · Custom model");
+});
+
 function setNotionToken(t: TestContext, token?: string) {
   const prev = process.env.NOTION_TOKEN;
   if (token) process.env.NOTION_TOKEN = token;

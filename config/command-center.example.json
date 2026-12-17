@@ -70,7 +70,7 @@
       "projects": "YOUR_PROJECTS_DATA_SOURCE_ID"
     },
     "doneDays": 7,
-    "agentModels": {},
+    "agentModels": { "Linus": "Linus Fusion" },
     "agents": {
       "vaultDir": "~/notes",
       "worktreesDir": "~/command-center-worktrees",
