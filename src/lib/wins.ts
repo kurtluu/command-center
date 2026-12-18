@@ -53,8 +53,11 @@ export function parseWinInput(value: unknown, partial = false): Partial<WinInput
     input[field] = body[field].trim();
   }
   if (input.proofUrl) {
+    if (!/^https?:\/\//.test(input.proofUrl)) return null;
     try {
-      if (!["https:", "http:"].includes(new URL(input.proofUrl).protocol)) return null;
+      const url = new URL(input.proofUrl);
+      if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+      input.proofUrl = url.toString();
     } catch {
       return null;
     }

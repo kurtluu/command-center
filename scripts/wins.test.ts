@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { GET, POST } from "../src/app/api/wins/route.ts";
 import { DELETE, PATCH } from "../src/app/api/wins/[id]/route.ts";
-import { addWin, deleteWin, listWins, summarizeWins, updateWin, winsToday, type WinInput } from "../src/lib/wins.ts";
+import { addWin, deleteWin, listWins, parseWinInput, summarizeWins, updateWin, winsToday, type WinInput } from "../src/lib/wins.ts";
 
 function useFile(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), "command-center-wins-"));
@@ -76,6 +76,14 @@ test("summarizes a week crossing a month boundary without including the next Mon
     dayWins: [day], weekWins: [monday, day], monthWins: [day, monthOnly, nextMonday], dayCount: 1, weekCount: 2, monthCount: 3,
   });
   assert.deepEqual(summarizeWins([], range), { dayWins: [], weekWins: [], monthWins: [], dayCount: 0, weekCount: 0, monthCount: 0 });
+});
+
+test("proof URLs require explicit HTTP(S) and are stored normalized", () => {
+  assert.equal(parseWinInput({ proofUrl: "https:example.com/eval" }, true), null);
+  assert.equal(parseWinInput({ proofUrl: "https://[invalid" }, true), null);
+  assert.deepEqual(parseWinInput({ proofUrl: "https://EXAMPLE.com:443/eval run" }, true), { proofUrl: "https://example.com/eval%20run" });
+  assert.deepEqual(parseWinInput({ proofUrl: "http://example.com" }, true), { proofUrl: "http://example.com/" });
+  assert.deepEqual(parseWinInput({ proofUrl: "" }, true), { proofUrl: "" });
 });
 
 test("Wins API validates input and returns deduplicated wins with period counts", async t => {
