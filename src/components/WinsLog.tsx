@@ -2,6 +2,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { WinEntry } from "@/lib/wins";
 import { shiftDays } from "./format";
+import { winFields, winPatch } from "./wins-edit";
 
 type WinsResponse = { wins: WinEntry[]; dayCount: number; weekCount: number; monthCount: number };
 
@@ -28,17 +29,6 @@ export function useWins(date: string, week: string) {
   return { data: result?.url === url ? result.data : undefined, error: result?.url === url ? result.error : undefined, refresh: () => setRevision(n => n + 1) };
 }
 
-const fields = [
-  ["title", "Title", "text"],
-  ["date", "Date", "date"],
-  ["whyItMatters", "Why it matters", "textarea"],
-  ["beforeMetric", "Before", "text"],
-  ["afterMetric", "After", "text"],
-  ["proofUrl", "Proof URL", "url"],
-  ["proofLabel", "Proof label", "text"],
-  ["learning", "One-sentence learning", "textarea"],
-] as const;
-
 export function WinsLog({ view, date, week, state }: {
   view: "day" | "week"; date: string; week: string; state: ReturnType<typeof useWins>;
 }) {
@@ -56,13 +46,13 @@ export function WinsLog({ view, date, week, state }: {
     setEditor(win);
   }
 
-  async function mutate(method: "POST" | "PATCH" | "DELETE", win?: WinEntry, form?: HTMLFormElement) {
+  async function mutate(method: "POST" | "PATCH" | "DELETE", win?: WinEntry, body?: Record<string, FormDataEntryValue>) {
     setPending(true);
     setError(undefined);
     try {
       const response = await fetch(win ? `/api/wins/${encodeURIComponent(win.id)}` : "/api/wins", {
         method,
-        ...(form ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.fromEntries(new FormData(form))) } : {}),
+        ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
       });
       if (!response.ok) {
         const result = await response.json().catch(() => null);
@@ -80,8 +70,14 @@ export function WinsLog({ view, date, week, state }: {
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!editor || pending) return;
-    if (editor === "new") void mutate("POST", undefined, event.currentTarget);
-    else void mutate("PATCH", editor, event.currentTarget);
+    const form = new FormData(event.currentTarget);
+    if (editor === "new") {
+      void mutate("POST", undefined, Object.fromEntries(form));
+      return;
+    }
+    const patch = winPatch(editor, form);
+    if (!patch) openEditor(null);
+    else void mutate("PATCH", editor, patch);
   }
 
   return (
@@ -105,7 +101,7 @@ export function WinsLog({ view, date, week, state }: {
       {editor && (
         <form className="wins-form" key={editor === "new" ? editor : editor.id} onSubmit={save}>
           <h3>{editor === "new" ? "Log a win" : "Edit win"}</h3>
-          {fields.map(([name, label, type]) => {
+          {winFields.map(([name, label, type]) => {
             const value = editor === "new" ? name === "date" ? date : "" : editor[name];
             return (
               <label key={name} className={type === "textarea" ? "wins-wide" : undefined}>
