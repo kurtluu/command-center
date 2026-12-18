@@ -81,6 +81,7 @@ test("summarizes a week crossing a month boundary without including the next Mon
 test("proof URLs require explicit HTTP(S) and are stored normalized", () => {
   assert.equal(parseWinInput({ proofUrl: "https:example.com/eval" }, true), null);
   assert.equal(parseWinInput({ proofUrl: "https://[invalid" }, true), null);
+  assert.deepEqual(parseWinInput({ proofUrl: "HTTPS://example.com/eval" }, true), { proofUrl: "https://example.com/eval" });
   assert.deepEqual(parseWinInput({ proofUrl: "https://EXAMPLE.com:443/eval run" }, true), { proofUrl: "https://example.com/eval%20run" });
   assert.deepEqual(parseWinInput({ proofUrl: "http://example.com" }, true), { proofUrl: "http://example.com/" });
   assert.deepEqual(parseWinInput({ proofUrl: "" }, true), { proofUrl: "" });
