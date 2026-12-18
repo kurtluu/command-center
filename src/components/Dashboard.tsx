@@ -2,12 +2,14 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import type { Dashboard as Data, Row } from "@/lib/dashboard";
 import type { CellPlan } from "@/lib/google/sheets";
+import { isoDate, localDateOf } from "@/lib/time";
 import { BedtimeChart, Bullet, DurationChart, Sparkline, WeekStrip } from "./charts";
 import { DriftAlerts } from "./DriftAlerts";
 import { clock, dayOf, fmt, shiftDays, STATUS_STYLE, timeOf } from "./format";
 import { SyncPill, usePolled, useTheme, useUrlParam, ViewSwitch } from "./shell";
 import { TooltipProvider, useTip } from "./tooltip";
 import { TopRow } from "./widgets";
+import { useWins, WinsLog } from "./WinsLog";
 
 const shiftWeek = (iso: string, weeks: number) => shiftDays(iso, 7 * weeks);
 type DashboardData = Data & { applicationCount: number | null };
@@ -25,7 +27,7 @@ function Inner() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!data || (e.target as HTMLElement).tagName === "INPUT" || e.metaKey || e.ctrlKey) return;
+      if (!data || (e.target as HTMLElement).closest("input, textarea") || e.metaKey || e.ctrlKey) return;
       if (e.key === "ArrowLeft") setWeek(shiftWeek(data.week.start, -1));
       if (e.key === "ArrowRight" && !data.week.isCurrent) setWeek(shiftWeek(data.week.start, 1));
       if (e.key === "b") window.location.href = "/board";
@@ -60,6 +62,8 @@ function Inner() {
 
 function Body({ data }: { data: DashboardData }) {
   const tz = data.tz;
+  const winDate = data.week.isCurrent ? isoDate(localDateOf(data.now, tz)) : data.week.start;
+  const wins = useWins(winDate, data.week.start);
   const rows = data.rows;
   const byId = useMemo(() => Object.fromEntries(rows.flatMap(r => [r, ...(r.children || [])]).map(r => [r.id, r])), [rows]);
   const heroRow = byId[data.hero.rowId];
@@ -100,6 +104,7 @@ function Body({ data }: { data: DashboardData }) {
             {gaming && <Tile l="Gaming" v={`${fmt(gaming.actual)}h`} d={`${gaming.actual <= gaming.hist[gaming.hist.length - 2] ? "↓" : "↑"} ${fmt(Math.abs(gaming.hist[gaming.hist.length - 2] - gaming.actual))}h vs. last week`} />}
             {unacc && <Tile l="Unaccounted" v={`${fmt(unacc.actual)}h`} d="gaps in your calendar" />}
             <Tile l="Applications" v={String(data.applicationCount ?? "—")} d={data.applicationCount === null ? "Apps sheet unavailable" : "applied Mon–Sun"} muted={data.applicationCount === null} />
+            <Tile l="Wins" v={String(wins.data?.weekCount ?? "—")} d={wins.data ? `${wins.data.monthCount} this month` : "Trophy shelf"} href="#wins" />
           </div>
         </div>
         {data.insight && <div className="insight"><span>💡</span><div dangerouslySetInnerHTML={{ __html: data.insight }} /></div>}
@@ -130,6 +135,7 @@ function Body({ data }: { data: DashboardData }) {
         </div>
       </section>
 
+      <WinsLog key={winDate} view="week" date={winDate} week={data.week.start} state={wins} />
       <DriftAlerts tz={tz} />
 
       <div className="section-label">Your week, in your colors <span className={`tag ${data.source === "google" ? "live" : ""}`}>{data.source === "google" ? "live · calendar" : "sample"}</span></div>
@@ -172,8 +178,9 @@ function Body({ data }: { data: DashboardData }) {
   );
 }
 
-function Tile({ l, v, d, muted }: { l: string; v: string; d: string; muted?: boolean }) {
-  return <div className="tile"><div className="l">{l}</div><div className="v" style={muted ? { color: "var(--ink-3)" } : undefined}>{v}</div><div className="d">{d}</div></div>;
+function Tile({ l, v, d, muted, href }: { l: string; v: string; d: string; muted?: boolean; href?: string }) {
+  const content = <><div className="l">{l}</div><div className="v" style={muted ? { color: "var(--ink-3)" } : undefined}>{v}</div><div className="d">{d}</div></>;
+  return href ? <a className="tile wins-tile" href={href}>{content}</a> : <div className="tile">{content}</div>;
 }
 
 function CategoryTable({ rows, elapsed, isCurrent, histLabels }: { rows: Row[]; elapsed: number; isCurrent: boolean; histLabels: string[] }) {
