@@ -83,6 +83,30 @@ h2 { font-size: 13px; font-weight: 600; margin: 0 0 2px; letter-spacing: 0.01em;
 .tile .l { font-size: 12px; color: var(--ink-2); }
 .tile .v { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
 .tile .d { font-size: 11.5px; color: var(--ink-2); }
+.wins-tile { color: var(--ink); text-decoration: none; }
+.wins-tile:hover { background: var(--glass-hover); }
+.wins-log { scroll-margin-top: 16px; }
+.wins-head, .wins-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.wins-head { justify-content: space-between; }
+.wins-log > .wins-head { margin-bottom: 12px; }
+.wins-head .sub, .wins-status { margin: 0; color: var(--ink-2); }
+.wins-actions .wins-add, .wins-actions [aria-pressed="true"] { background: var(--glass-hover); color: var(--ink); }
+.wins-cards, .wins-form { display: grid; gap: 12px; }
+.wins-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); }
+.wins-entry, .wins-form { background: var(--glass-2); border: 1px solid var(--border); border-radius: 12px; padding: 14px; overflow-wrap: anywhere; }
+.wins-entry h3, .wins-form h3 { margin: 0; font-size: 15px; }
+.wins-entry time, .wins-metrics dt, .wins-form label { color: var(--ink-2); font-size: 12px; }
+.wins-entry p { margin: 8px 0 0; }
+.wins-entry a { color: var(--ink); }
+.wins-metrics { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 10px; margin: 8px 0; }
+.wins-metrics div { background: var(--glass-2); border-radius: 8px; padding: 8px 10px; }
+.wins-metrics dd { margin: 0; }
+.wins-form { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 12px; }
+.wins-form h3, .wins-wide { grid-column: 1 / -1; }
+.wins-form label { display: grid; gap: 4px; }
+.wins-form :is(input, textarea) { width: 100%; border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; background: var(--card); color: var(--ink); font: inherit; }
+.wins-form textarea { resize: vertical; }
+.wins-status[role="alert"] { margin-bottom: 8px; }
 .insight { display: flex; gap: 10px; background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 10px; padding: 10px 14px; font-size: 13px; margin-bottom: 14px; }
 .insight b { font-weight: 600; }
 

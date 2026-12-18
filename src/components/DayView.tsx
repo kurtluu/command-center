@@ -6,6 +6,7 @@ import { clock, fmt, hm, shiftDays, STATUS_STYLE, timeOf } from "./format";
 import { SyncPill, usePolled, useTheme, useUrlParam, ViewSwitch } from "./shell";
 import { TooltipProvider, useTip } from "./tooltip";
 import { TopRow } from "./widgets";
+import { useWins, WinsLog } from "./WinsLog";
 
 type DayDashboardData = DayData & { applicationCount: number | null };
 
@@ -21,7 +22,7 @@ function Inner() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!data || (e.target as HTMLElement).tagName === "INPUT" || e.metaKey || e.ctrlKey) return;
+      if (!data || (e.target as HTMLElement).closest("input, textarea") || e.metaKey || e.ctrlKey) return;
       if (e.key === "ArrowLeft") setDate(shiftDays(data.day.date, -1));
       if (e.key === "ArrowRight") setDate(shiftDays(data.day.date, 1));
       if (e.key === "b") window.location.href = "/board";
@@ -57,6 +58,7 @@ function Inner() {
 
 function Body({ data }: { data: DayDashboardData }) {
   const d = data.day, s = data.summary, tz = data.tz;
+  const wins = useWins(d.date, d.weekStart);
   const byId = useMemo(() => Object.fromEntries(data.rows.flatMap(r => [r, ...(r.children || [])]).map(r => [r.id, r])), [data.rows]);
   const hero = byId[data.heroId];
   const plannedTotal = data.rows.filter(r => r.id !== "unaccounted").reduce((a, r) => a + r.planned, 0);
@@ -96,6 +98,7 @@ function Body({ data }: { data: DayDashboardData }) {
             {night ? <Tile l="Last night" v={`${fmt(night.hours)}h`} d={`bed ${clock(night.bed)} · ${Math.abs(bedDelta) < 10 ? "on plan" : `${hm(Math.abs(bedDelta) / 60)} ${bedDelta > 0 ? "late" : "early"}`}`} />
               : <Tile l="Last night" v="—" d={d.isFuture ? "not slept yet" : "no Sleep event"} muted />}
             <Tile l="Applications" v={String(data.applicationCount ?? "—")} d={data.applicationCount === null ? "Apps sheet unavailable" : d.isToday ? "applied today" : "applied that day"} muted={data.applicationCount === null} />
+            <Tile l="Wins" v={String(wins.data?.dayCount ?? "—")} d={wins.data ? `${wins.data.weekCount} this week · ${wins.data.monthCount} this month` : "Wins log"} href="#wins" />
           </div>
         </div>
         <DayTable rows={data.rows} data={data} />
@@ -131,6 +134,7 @@ function Body({ data }: { data: DayDashboardData }) {
         )}
       </section>
 
+      <WinsLog key={d.date} view="day" date={d.date} week={d.weekStart} state={wins} />
       <div className="section-label">The day, in your colors <span className={`tag ${data.source === "google" ? "live" : ""}`}>{data.source === "google" ? "live · calendar" : "sample"}</span></div>
       <section className="card span-12">
         <h2>{d.weekdayName}, {d.label}</h2>
@@ -142,8 +146,9 @@ function Body({ data }: { data: DayDashboardData }) {
   );
 }
 
-function Tile({ l, v, d, muted }: { l: string; v: string; d: string; muted?: boolean }) {
-  return <div className="tile"><div className="l">{l}</div><div className="v" style={muted ? { color: "var(--ink-3)" } : undefined}>{v}</div><div className="d">{d}</div></div>;
+function Tile({ l, v, d, muted, href }: { l: string; v: string; d: string; muted?: boolean; href?: string }) {
+  const content = <><div className="l">{l}</div><div className="v" style={muted ? { color: "var(--ink-3)" } : undefined}>{v}</div><div className="d">{d}</div></>;
+  return href ? <a className="tile wins-tile" href={href}>{content}</a> : <div className="tile">{content}</div>;
 }
 
 function DayTable({ rows, data }: { rows: DayRow[]; data: DayData }) {
