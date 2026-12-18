@@ -51,6 +51,11 @@
     ["admin", "groceries|errands?|laundry|clean|appointment"]
   ],
   "friendStopwords": ["Team", "Prep", "Standup"],
+  "applications": {
+    "spreadsheetId": "1QG_arYxnPEB9vhwG2xLk5laQ7I42mGbt3_vQFtslxRM",
+    "tab": "Apps",
+    "dateColumn": "Applied"
+  },
   "weather": {
     "location": "San Francisco",
     "unit": "fahrenheit",

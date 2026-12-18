@@ -19,7 +19,7 @@ export function hasGoogleCredentials(): boolean {
   return tokenPath() !== null;
 }
 
-export async function accessToken(): Promise<string> {
+export async function accessToken(signal?: AbortSignal | null): Promise<string> {
   if (cached && Date.now() < cached.expires - 60_000) return cached.token;
   const path = tokenPath();
   if (!path) throw new Error("GOOGLE_TOKEN_PATH is not set");
@@ -27,6 +27,7 @@ export async function accessToken(): Promise<string> {
   if (!file.refresh_token || !file.client_id) throw new Error(`${path} is not an authorized_user token file`);
   const res = await fetch(file.token_uri || "https://oauth2.googleapis.com/token", {
     method: "POST",
+    signal,
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       client_id: file.client_id, client_secret: file.client_secret,
@@ -40,7 +41,7 @@ export async function accessToken(): Promise<string> {
 }
 
 export async function googleFetch(url: string, init: RequestInit = {}): Promise<Response> {
-  const token = await accessToken();
+  const token = await accessToken(init.signal);
   const res = await fetch(url, { ...init, headers: { ...init.headers, authorization: `Bearer ${token}` } });
   if (res.status === 401) cached = null;
   return res;
