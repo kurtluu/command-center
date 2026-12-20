@@ -54,8 +54,9 @@ export function extractCardCycle(
 
   const beforeDone = transitions.filter(entry => Date.parse(entry.at) <= completedMs);
   const firstDoing = beforeDone.find(entry => columnOfStatus(entry.to) === "doing");
+  const startedInDoing = !firstDoing && beforeDone.some(entry => columnOfStatus(entry.from) === "doing");
   const firstWaiting = beforeDone.find(entry => columnOfStatus(entry.to) === "waiting");
-  const startTransition = firstDoing ?? firstWaiting;
+  const startTransition = firstDoing ?? (startedInDoing ? undefined : firstWaiting);
 
   let startedAt: string | null = null;
   let cycleBasis: CycleBasis | null = null;

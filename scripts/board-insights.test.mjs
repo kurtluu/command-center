@@ -58,6 +58,16 @@ test("extractCardCycle prefers In progress -> Done transitions and falls back to
   });
   assert.equal(timedCompletion.completedAt, "2026-12-21T01:30:00.000Z");
   assert.equal(timedCompletion.cycleDays, 1);
+
+  const createdInProgress = extractCardCycle(
+    [
+      { id: "1", at: "2026-12-17T00:00:00.000Z", kind: "status", from: "In progress", to: "Waiting" },
+      { id: "2", at: "2026-12-18T00:00:00.000Z", kind: "status", from: "Waiting", to: "Done" },
+    ],
+    { createdAt: "2026-12-14T00:00:00.000Z", timezone: tz },
+  );
+  assert.equal(createdInProgress.cycleBasis, "created");
+  assert.equal(createdInProgress.cycleDays, 4);
 });
 
 test("summarizeBoardInsights computes weekly throughput, cycle time, WIP, and column points", () => {
