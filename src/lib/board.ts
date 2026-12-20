@@ -199,23 +199,34 @@ export async function getBoard({ includePullRequests = true } = {}): Promise<Boa
 
   const since = now - (b.doneDays ?? 7) * 86_400_000;
   const historySince = cycleHistorySince(now, timezone);
-  const [projectPages, historyPages] = await Promise.all([
+  const warnings: string[] = [];
+  const [projectPages, taskPages, historyPages] = await Promise.all([
     queryDataSource(b.notion.projects),
     queryDataSource(b.notion.tasks, {
       or: [
         { property: P.status, status: { does_not_equal: "Done" } },
-        { timestamp: "last_edited_time", last_edited_time: { on_or_after: new Date(Math.min(since, historySince)).toISOString() } },
+        { timestamp: "last_edited_time", last_edited_time: { on_or_after: new Date(since).toISOString() } },
       ],
     }),
+    historySince < since ? queryDataSource(b.notion.tasks, {
+      and: [
+        { property: P.status, status: { equals: "Done" } },
+        { timestamp: "last_edited_time", last_edited_time: { on_or_after: new Date(historySince).toISOString() } },
+        { timestamp: "last_edited_time", last_edited_time: { before: new Date(since).toISOString() } },
+      ],
+    }).catch((e: Error) => {
+      warnings.push(`Older task completions aren't shown in velocity: ${e.message}.`);
+      return [];
+    }) : [],
   ]);
   const projects = projectPages.map(projectFrom);
   const byId = new Map(projects.map(p => [p.id, p]));
-  const taskPages = historyPages.filter(p => taskStatus(p) !== "Done" || Date.parse(p.last_edited_time) >= since);
   const cards = taskPages.map(p => taskCard(p, byId, timezone));
   const visibleIds = new Set(taskPages.map(p => p.id));
   const completed: Pick<Card, "column" | "completedAt">[] = [
     ...cards,
-    ...historyPages.filter(p => !visibleIds.has(p.id)).map(p => ({ column: "done" as const, completedAt: taskCompletedAt(p) })),
+    ...historyPages.filter(p => !visibleIds.has(p.id) && taskStatus(p) === "Done")
+      .map(p => ({ column: "done" as const, completedAt: taskCompletedAt(p) })),
   ];
   const githubToken = process.env.GITHUB_TOKEN?.trim();
   const pullRequests = includePullRequests ? Promise.all(cards.map(async (card, i) => {
@@ -236,7 +247,6 @@ export async function getBoard({ includePullRequests = true } = {}): Promise<Boa
     }).catch(() => {})
   ));
 
-  const warnings: string[] = [];
   try {
     const appSince = appDoneSince(config, now);
     const apps = await getAppCards(config, now, Math.min(appSince, historySince));

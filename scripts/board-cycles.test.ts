@@ -55,25 +55,39 @@ test("the sample board updates velocity when a card is completed or reopened", a
   assert.equal((await getBoard()).velocity.at(-1)?.done, before.done);
 });
 
-test("Notion history contributes to velocity without adding older Done cards to the board", async t => {
+test("a full Notion history query does not hide active cards or add older Done cards to the board", async t => {
   t.mock.method(Date, "now", () => monday + 12 * 3_600_000);
   const token = process.env.NOTION_TOKEN;
   process.env.NOTION_TOKEN = "fixture";
   t.after(() => { if (token === undefined) delete process.env.NOTION_TOKEN; else process.env.NOTION_TOKEN = token; });
   const config = loadConfig();
-  const query = t.mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) =>
-    Response.json({ results: String(args[0]).includes(config.board!.notion.tasks) ? [
-      { id: "old-done", last_edited_time: "2026-02-24T12:00:00Z", properties: { Status: { status: { name: "Done" } }, Completed: { date: { start: "2026-02-24" } } } },
-      { id: "recent-done", last_edited_time: "2026-03-09T18:00:00Z", properties: { Status: { status: { name: "Done" } }, Completed: { date: { start: "2026-03-09" } } } },
-      { id: "open-task", created_time: "2026-03-02T18:00:00Z", last_edited_time: "2026-03-02T18:00:00Z", properties: { Status: { status: { name: "This week" } } } },
-    ] : [] }));
+  const old = { last_edited_time: "2026-02-24T12:00:00Z", properties: { Status: { status: { name: "Done" } }, Completed: { date: { start: "2026-02-24" } } } };
+  const current = [
+    { id: "recent-done", last_edited_time: "2026-03-09T18:00:00Z", properties: { Status: { status: { name: "Done" } }, Completed: { date: { start: "2026-03-09" } } } },
+    { id: "open-task", created_time: "2026-03-02T18:00:00Z", last_edited_time: "2026-03-02T18:00:00Z", properties: { Status: { status: { name: "This week" } } } },
+  ];
+  const rows = [...Array.from({ length: 1000 }, (_, i) => ({ id: `old-${i}`, ...old })), ...current];
+  const query = t.mock.method(globalThis, "fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(url).includes(config.board!.notion.tasks)) return Response.json({ results: [] });
+    const { filter, start_cursor, page_size } = JSON.parse(String(init?.body));
+    const or = filter.or?.[1]?.last_edited_time;
+    const and = filter.and;
+    const matches = rows.filter(row => {
+      const done = row.properties.Status.status.name === "Done";
+      return or ? !done || row.last_edited_time >= or.on_or_after
+        : done && row.last_edited_time >= and[1].last_edited_time.on_or_after && row.last_edited_time < and[2].last_edited_time.before;
+    });
+    const offset = Number(start_cursor ?? 0);
+    const next = offset + page_size;
+    return Response.json({ results: matches.slice(offset, next), has_more: next < matches.length, next_cursor: String(next) });
+  });
   const board = await getBoard({ includePullRequests: false });
-  const taskRequest = query.mock.calls.find(call => String(call.arguments[0]).includes(config.board!.notion.tasks));
-  assert.ok(taskRequest);
-  assert.equal(JSON.parse(String(taskRequest.arguments[1]?.body)).filter.or[1].last_edited_time.on_or_after,
+  const historyRequest = query.mock.calls.map(call => JSON.parse(String(call.arguments[1]?.body))).find(body => body.filter?.and);
+  assert.ok(historyRequest);
+  assert.equal(historyRequest.filter.and[1].last_edited_time.on_or_after,
     new Date(cycleHistorySince(Date.now(), config.timezone)).toISOString());
   assert.deepEqual(board.cards.map(c => c.id), ["recent-done", "open-task"]);
-  assert.equal(board.velocity.find(c => c.start === "2026-02-23")?.done, 1);
+  assert.equal(board.velocity.find(c => c.start === "2026-02-23")?.done, 1000);
   assert.equal(board.velocity.at(-1)?.done, 1);
   assert.equal(cardCycle(board.cards[1], board.fetchedAt, board.timezone).carriedOver, true);
 });
