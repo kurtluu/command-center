@@ -252,8 +252,8 @@ export async function setAppStatus(config: AppConfig, id: string, status: string
   const from = app.get("status") || "Pending";
   if (from === status) return from;
   const letter = (name: string) => { const k = header.indexOf(name); if (k < 0) throw new Error(`No "${name}" column in ${sheet.tab}`); return columnLetter(k); };
-  const d = new Date();
-  const today = `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
+  const { m, d } = localDateOf(Date.now(), config.timezone);
+  const today = `${String(m).padStart(2, "0")}/${String(d).padStart(2, "0")}`;
   await writeAppValues(sheet, [
     { range: `${q(sheet.tab)}!${letter("status")}${app.row}`, values: [[status]] },
     { range: `${q(sheet.tab)}!${letter("update")}${app.row}`, values: [[today]] },

@@ -10,6 +10,7 @@ import { getAppCards } from "../src/lib/apps.ts";
 import { recordActivity } from "../src/lib/board-activity.ts";
 import { boardRunOutput, listBoardRuns } from "../src/lib/board-runs.ts";
 import { addCardComment, getBoard, getCardActivity, moveCard } from "../src/lib/board.ts";
+import { cardCycle } from "../src/lib/cycles.ts";
 
 function useBoardConfig(t) {
   const dir = mkdtempSync(join(tmpdir(), "board-activity-"));
@@ -176,6 +177,7 @@ test("application activity uses stored IDs through sheet sorts, edits and identi
         assert.equal(data[0].range, "'Apps'!C4");
         assert.equal(data[1].range, "'Apps'!D4");
         rows[2][2] = data[0].values[0][0];
+        rows[2][3] = data[1].values[0][0];
       }
       return Response.json({});
     }
@@ -210,6 +212,19 @@ test("application activity uses stored IDs through sheet sorts, edits and identi
   assert.deepEqual([status.from, status.to, comment.text, migrated.text], ["Recruiter Screen", "HM Interview", "Ask about remote work", "Old but attributable"]);
   await assert.rejects(addCardComment("app:2", "Stale browser"), /No application card found/);
   assert.equal(assignments, 1, "existing IDs are reused");
+  const previousTZ = process.env.TZ;
+  process.env.TZ = "UTC";
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-03-09T06:30:00Z") });
+  try {
+    await moveCard(firstId, null, "Rejected");
+    assert.equal(first[3], "03/08");
+    const closed = (await getAppCards(config)).find(card => card.id === firstId);
+    assert.equal(cardCycle(closed, Date.now(), config.timezone).start, "2026-03-02");
+  } finally {
+    t.mock.timers.reset();
+    if (previousTZ === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTZ;
+  }
   const added = ["New application", "Engineer", "Pending"];
   rows.push(added);
   const originalIds = [first, second, third].map(row => row[26]);
