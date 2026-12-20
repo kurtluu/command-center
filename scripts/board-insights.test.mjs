@@ -50,6 +50,14 @@ test("extractCardCycle prefers In progress -> Done transitions and falls back to
   });
   assert.equal(fromCreated.cycleBasis, "created");
   assert.equal(fromCreated.cycleDays, 2);
+
+  const timedCompletion = extractCardCycle([], {
+    completedDate: "2026-12-21T01:30:00.000Z",
+    createdAt: "2026-12-20T01:30:00.000Z",
+    timezone: tz,
+  });
+  assert.equal(timedCompletion.completedAt, "2026-12-21T01:30:00.000Z");
+  assert.equal(timedCompletion.cycleDays, 1);
 });
 
 test("summarizeBoardInsights computes weekly throughput, cycle time, WIP, and column points", () => {
