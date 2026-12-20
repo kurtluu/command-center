@@ -59,6 +59,14 @@ test("extractCardCycle prefers In progress -> Done transitions and falls back to
   assert.equal(timedCompletion.completedAt, "2026-12-21T01:30:00.000Z");
   assert.equal(timedCompletion.cycleDays, 1);
 
+  const offsetlessTimed = extractCardCycle([], {
+    completedDate: "2026-12-20T17:30:00",
+    createdAt: "2026-12-20T01:30:00.000Z",
+    timezone: tz,
+  });
+  assert.equal(offsetlessTimed.completedAt, "2026-12-21T01:30:00.000Z");
+  assert.equal(offsetlessTimed.cycleDays, 1);
+
   const createdInProgress = extractCardCycle(
     [
       { id: "1", at: "2026-12-17T00:00:00.000Z", kind: "status", from: "In progress", to: "Waiting" },

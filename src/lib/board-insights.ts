@@ -39,8 +39,16 @@ export function extractCardCycle(
   let completedAt = doneTransition?.at ?? fallback.completedAt;
   if (!completedAt && fallback.completedDate) {
     if (fallback.completedDate.includes("T")) {
-      const parsedMs = Date.parse(fallback.completedDate);
-      if (!Number.isNaN(parsedMs)) completedAt = new Date(parsedMs).toISOString();
+      if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(fallback.completedDate)) {
+        const parsedMs = Date.parse(fallback.completedDate);
+        if (!Number.isNaN(parsedMs)) completedAt = new Date(parsedMs).toISOString();
+      } else {
+        const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})/.exec(fallback.completedDate);
+        const parsed = match ? parseIsoDate(match[1]) : null;
+        if (parsed && match) {
+          completedAt = new Date(zonedToUtc(parsed, fallback.timezone, Number(match[2]), Number(match[3]))).toISOString();
+        }
+      }
     } else {
       const parsed = parseIsoDate(fallback.completedDate.slice(0, 10));
       if (parsed) completedAt = new Date(zonedToUtc(parsed, fallback.timezone, 12, 0)).toISOString();
