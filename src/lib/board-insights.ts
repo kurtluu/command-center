@@ -53,12 +53,9 @@ export function extractCardCycle(
       const dateStr = fallback.completedDate.slice(0, 10);
       const parsed = parseIsoDate(dateStr);
       if (parsed) {
-        const lastEditedMs = fallback.lastEditedAt ? Date.parse(fallback.lastEditedAt) : NaN;
         const createdMs = fallback.createdAt ? Date.parse(fallback.createdAt) : NaN;
         const noonMs = zonedToUtc(parsed, fallback.timezone, 12, 0);
-        if (!Number.isNaN(lastEditedMs) && isoDate(localDateOf(lastEditedMs, fallback.timezone)) === dateStr) {
-          completedAt = new Date(lastEditedMs).toISOString();
-        } else if (!Number.isNaN(createdMs) && isoDate(localDateOf(createdMs, fallback.timezone)) === dateStr && createdMs > noonMs) {
+        if (!Number.isNaN(createdMs) && isoDate(localDateOf(createdMs, fallback.timezone)) === dateStr && createdMs > noonMs) {
           completedAt = new Date(createdMs).toISOString();
         } else {
           completedAt = new Date(noonMs).toISOString();
