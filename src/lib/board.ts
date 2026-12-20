@@ -397,11 +397,15 @@ export async function findNotionTaskIdByTitle(title: string): Promise<string> {
     : await findTaskTitleCandidates(tasks, title));
 }
 
+function isBoardTaskDataSource(dataSourceId: string | undefined, tasks: string) {
+  return dataSourceId?.replaceAll("-", "") === tasks.replaceAll("-", "");
+}
+
 async function getBoardTask(id: string) {
   const tasks = loadConfig().board?.notion.tasks;
   if (!tasks) throw new Error("No tasks data source configured");
   const page = await getPage(id);
-  if (page.parent.data_source_id?.replaceAll("-", "") !== tasks.replaceAll("-", "")) throw new Error("Not a board task");
+  if (!isBoardTaskDataSource(page.parent.data_source_id, tasks)) throw new Error("Not a board task");
   return page;
 }
 
@@ -439,10 +443,13 @@ export async function getActiveBlockerIds(id: string): Promise<string[]> {
     const card = cardsById.get(normalizeCardId(id));
     return card ? activeBlockers(card, cardsById).map(blocker => blocker.id) : [];
   }
+  const tasks = loadConfig().board?.notion.tasks;
+  if (!tasks) return [];
   const blockers = await Promise.all(links.blockedBy.map(async blockerId => {
     try {
       const page = await getPage(blockerId);
-      if (!page.archived && !page.in_trash && taskStatus(page) !== COLUMN_TO_STATUS.done) return page.id;
+      if (isBoardTaskDataSource(page.parent.data_source_id, tasks) &&
+          !page.archived && !page.in_trash && taskStatus(page) !== COLUMN_TO_STATUS.done) return page.id;
     } catch (err) {
       if (!(err instanceof Error) || !err.message.startsWith("Notion 404:")) throw err;
     }

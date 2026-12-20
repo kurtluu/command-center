@@ -122,7 +122,8 @@ test("Notion Auto candidates are hidden and cannot be claimed while dependencies
   const blocker = makePage("blocker", "In progress");
   const archived = makePage("archived", "In progress", { archived: true });
   const trashed = makePage("trashed", "In progress", { in_trash: true });
-  const pages = new Map([ready, queued, blocker, archived, trashed].map(page => [page.id, page]));
+  const moved = makePage("moved", "In progress");
+  const pages = new Map([ready, queued, blocker, archived, trashed, moved].map(page => [page.id, page]));
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, { method }) => {
     calls.push([url, method]);
@@ -134,6 +135,8 @@ test("Notion Auto candidates are hidden and cannot be claimed while dependencies
   assert.deepEqual(await getActiveBlockerIds(ready.id), []);
   assert.deepEqual(calls, []);
   await addBoardCardLink(blocker.id, queued.id, "blocks");
+  await addBoardCardLink(moved.id, queued.id, "blocks");
+  moved.parent.data_source_id = "OTHER_DATA_SOURCE_ID";
   for (const id of [archived.id, trashed.id, "missing"]) addCardLink(id, queued.id, "blocks", false);
   assert.deepEqual(await getActiveBlockerIds(queued.id), [blocker.id]);
   assert.deepEqual((await listWeekAutoCards()).map(card => card.id), [ready.id]);
