@@ -8,6 +8,7 @@ export const STATUS_TO_COLUMN: Record<string, Column> = {
 export const COLUMN_TO_STATUS: Record<Column, string> = { backlog: "To-Do's", week: "This week", doing: "In progress", waiting: "Waiting", done: "Done" };
 
 export const TASK_PROPERTIES = { name: "Name", status: "Status", area: "Project", project: "Linked project", parent: "Parent", agent: "Agent", request: "Request", result: "Result", completed: "Completed", priority: "Priority", due: "Due", schedule: "Schedule", pullRequest: "Pull Request", contextUrl: "Context URL" };
+export const INTERRUPTED = "Run interrupted: the Command Center restarted while this was running. Press Run again.";
 
 export const taskStatus = (page: NotionPage) => read.status(page, TASK_PROPERTIES.status) || COLUMN_TO_STATUS.backlog;
 export const taskPriority = (page: NotionPage) => {
@@ -18,7 +19,8 @@ export const taskDue = (page: NotionPage) => read.date(page, TASK_PROPERTIES.due
 
 export function taskCardFields(page: NotionPage) {
   const notionStatus = taskStatus(page);
-  const interrupted = notionStatus === "Running" && !isRunning(page.id);
+  const interrupted = (notionStatus === "Running" && !isRunning(page.id))
+    || (notionStatus === "Waiting" && read.text(page, TASK_PROPERTIES.result) === INTERRUPTED);
   const status = interrupted ? "Waiting" : notionStatus;
   return {
     id: page.id,

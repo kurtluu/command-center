@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { decide, evaluateAlerts, type Alert, type LogEntry } from "../src/lib/alerts.ts";
+import { INTERRUPTED } from "../src/lib/board-notion.ts";
 import { sampleBoard } from "../src/lib/board-sample.ts";
 import { loadConfig } from "../src/lib/config.ts";
 import { running } from "../src/lib/run-state.ts";
@@ -70,13 +71,14 @@ function notionConfig(t: TestContext): AppConfig {
   };
 }
 
-function notionCard(id: string, status: string) {
+function notionCard(id: string, status: string, result = "") {
   return {
     id, last_edited_time: new Date(now).toISOString(),
     properties: {
       Name: { title: [{ plain_text: `${id}\nsubtitle` }] },
       Status: { status: { name: status } },
       Priority: { select: { name: " high " } },
+      Result: { rich_text: [{ plain_text: result }] },
     },
   };
 }
@@ -95,6 +97,21 @@ test("queries Notion read-only and distinguishes active runs from interrupted on
   assert.equal(digest.date, "2026-03-09");
   assert.equal(digest.count, 1);
   assert.deepEqual(digest.stalled.map(c => [c.id, c.title, c.priority, c.interrupted]), [["lost run", "lost run", "High", true]]);
+});
+
+test("a recently edited Waiting card retains its interruption reason after board reconciliation", async t => {
+  const config = notionConfig(t);
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    results: [
+      notionCard("reconciled run", "Waiting", INTERRUPTED),
+      notionCard("ordinary waiting card", "Waiting", "Waiting for feedback"),
+    ],
+    has_more: false,
+  }));
+  const { stalled } = await buildStandupDigest(now, config);
+  assert.deepEqual(stalled.map(c => [c.id, c.column, c.reason, c.idleDays]), [
+    ["reconciled run", "waiting", "run interrupted", 0],
+  ]);
 });
 
 test("alerts only in the local morning window, dedupe without spending budget, and respect mute and snooze", async t => {

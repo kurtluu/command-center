@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { getAppActivityId, getAppCards, setAppStatus } from "./apps.ts";
 import { loadConfig } from "./config.ts";
 import { claimAutoRun, clearParentIdReferences, correctTransitionTime, deleteActivityComment, hasAutoRunClaim, readActivity, readContextUrl, readParentId, recordActivity, recordTransition, writeContextUrl, writeParentId } from "./board-activity.ts";
-import { COLUMN_TO_STATUS, STATUS_TO_COLUMN, TASK_PROPERTIES as P, taskCardFields, taskDue, taskPriority, taskStatus } from "./board-notion.ts";
+import { COLUMN_TO_STATUS, INTERRUPTED, STATUS_TO_COLUMN, TASK_PROPERTIES as P, taskCardFields, taskDue, taskPriority, taskStatus } from "./board-notion.ts";
 import { displayDispatchResult, emmyPrMarker } from "./emmy-pr.ts";
 import { findGithubPullByMarker, getBoardPullState, githubPullPath, isGithubPullMerged } from "./github-pr.ts";
 import { createPage, deleteBlock, getPage, hasNotion, listImageBlocks, type NotionPage, queryDataSource, read, selectOptions, trashPage, updatePage, uploadImageBlock, write } from "./notion.ts";
@@ -20,7 +20,6 @@ export type { Area, Board, Card, CardEdits, Column, NewCard, Priority, Project, 
 
 const OPTIONAL_CARD_PROPERTIES = [P.priority, P.due, P.schedule, P.contextUrl, P.parent];
 
-const INTERRUPTED = "Run interrupted: the Command Center restarted while this was running. Press Run again.";
 const taskActivityKey = (id: string) => id.replaceAll("-", "").toLowerCase();
 const sampleStatus = (card: Card) => card.status === card.column ? COLUMN_TO_STATUS[card.column] : card.status;
 
@@ -81,6 +80,7 @@ function taskParentId(page: NotionPage): string | undefined {
 
 function taskCard(p: NotionPage, projects: Map<string, Project>, tz: string): Card {
   const { interrupted, lastEditedAt, ...card } = taskCardFields(p);
+  const interruptedWhileRunning = interrupted && taskStatus(p) === "Running";
   const { status } = card;
   const projectId = read.relation(p, P.project)[0] ?? null;
   const parentId = taskParentId(p);
@@ -90,10 +90,10 @@ function taskCard(p: NotionPage, projects: Map<string, Project>, tz: string): Ca
     area: read.select(p, P.area) ?? (projectId ? projects.get(projectId)?.area ?? null : null),
     projectId, ...(parentId ? { parentId } : {}), url: p.url,
     contextUrl: taskContextUrl(p),
-    agent: agent ?? undefined, request: read.text(p, P.request) || undefined, result: interrupted ? INTERRUPTED : displayDispatchResult(read.text(p, P.result)) || undefined,
+    agent: agent ?? undefined, request: read.text(p, P.request) || undefined, result: interruptedWhileRunning ? INTERRUPTED : displayDispatchResult(read.text(p, P.result)) || undefined,
     ...(cancellable.has(p.id) ? { canCancelRun: true } : {}),
     meta: status === "Running" ? "Agent running…" : status === "Needs review" ? "Agent finished · review the result"
-      : interrupted ? "Run interrupted · press Run again" : undefined,
+      : interruptedWhileRunning ? "Run interrupted · press Run again" : undefined,
     ...scheduleOf(p, tz),
     sort: -lastEditedAt,
   };
