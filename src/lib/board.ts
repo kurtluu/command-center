@@ -429,9 +429,8 @@ export async function addBoardCardLink(fromId: string, toId: string, kind: CardL
 }
 
 export async function removeBoardCardLink(fromId: string, toId: string, kind: CardLinkKind) {
-  const sample = !hasNotion();
-  const [from, to] = await Promise.all([cardLinkTarget(fromId, sample), cardLinkTarget(toId, sample)]);
-  removeCardLink(from, to, kind, sample);
+  if (typeof fromId !== "string" || typeof toId !== "string") throw new Error("Pick two task or agent cards");
+  removeCardLink(fromId.trim(), toId.trim(), kind, !hasNotion());
 }
 
 export async function getActiveBlockerIds(id: string): Promise<string[]> {

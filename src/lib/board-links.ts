@@ -59,6 +59,7 @@ function linkEdge(fromId: string, toId: string, kind: CardLinkKind): Edge {
   const to = normalizeCardId(toId);
   if (!from || !to || from.startsWith("app:") || to.startsWith("app:")) throw new Error("Pick two task or agent cards");
   if (from === to) throw new Error("A card cannot link to itself");
+  if (kind !== "blocks" && kind !== "blocked_by" && kind !== "duplicate") throw new Error("Pick a card relationship");
   return kind === "blocked_by" || (kind === "duplicate" && from > to) ? [toId, fromId] : [fromId, toId];
 }
 

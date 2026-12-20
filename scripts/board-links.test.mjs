@@ -7,7 +7,7 @@ import { DELETE, POST } from "../src/app/api/board/links/route.ts";
 import { dispatchCard } from "../src/lib/board-dispatch.ts";
 import { addCardLink, readAllCardLinks, readCardLinks, removeCardLink, resetSampleCardLinks } from "../src/lib/board-links.ts";
 import { activeBlockers, isCardBlocked } from "../src/lib/board-shared.ts";
-import { addBoardCardLink, beginAutoRun, createCard, deleteCard, getActiveBlockerIds, getBoard, listWeekAutoCards, moveCard } from "../src/lib/board.ts";
+import { addBoardCardLink, beginAutoRun, createCard, deleteCard, getActiveBlockerIds, getBoard, listWeekAutoCards, moveCard, removeBoardCardLink } from "../src/lib/board.ts";
 
 test("links persist as canonical edges and can be read and removed from either endpoint", t => {
   const path = mkdtempSync(join(tmpdir(), "cc-board-links-"));
@@ -69,6 +69,35 @@ test("the links API rejects invalid endpoints and dependency cycles and cleans u
   assert.equal(readCardLinks(a, true), undefined);
   assert.equal(readCardLinks(b, true), undefined);
   assert.equal(readCardLinks(c, true), undefined);
+});
+
+test("stale Notion links can be removed from either endpoint without looking up cards", async t => {
+  const path = mkdtempSync(join(tmpdir(), "cc-stale-links-"));
+  const saved = { COMMAND_CENTER_ACTIVITY_DIR: process.env.COMMAND_CENTER_ACTIVITY_DIR, NOTION_TOKEN: process.env.NOTION_TOKEN };
+  Object.assign(process.env, { COMMAND_CENTER_ACTIVITY_DIR: path, NOTION_TOKEN: "stub-notion" });
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(path, { recursive: true, force: true });
+  });
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ in_trash: true }));
+  addCardLink("surviving-card", "trashed-card", "duplicate", false);
+  addCardLink("trashed-card", "surviving-card", "blocks", false);
+
+  await assert.rejects(removeBoardCardLink("surviving-card", "  ", "duplicate"), /Pick two task or agent cards/);
+  await assert.rejects(removeBoardCardLink("app:external", "surviving-card", "blocks"), /Pick two task or agent cards/);
+  await assert.rejects(removeBoardCardLink("surviving-card", "trashed-card", "related"), /Pick a card relationship/);
+  await removeBoardCardLink(" SURVIVINGCARD ", "trashed-card", "duplicate");
+  const response = await DELETE(new Request("http://localhost/api/board/links", {
+    method: "DELETE",
+    body: JSON.stringify({ fromId: "trashed-card", toId: "surviving-card", kind: "blocks" }),
+  }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true });
+  assert.equal(readAllCardLinks(false).size, 0);
+  assert.equal(fetch.mock.callCount(), 0);
 });
 
 test("moving the last blocker to Done unblocks dispatch; merely assigning an agent is allowed", async t => {
