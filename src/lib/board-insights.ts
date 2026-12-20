@@ -5,7 +5,7 @@ import { sampleBoard } from "./board-sample.ts";
 import { cardTitle, normalizeAgent, type Card, type CardActivity } from "./board-shared.ts";
 import { loadConfig } from "./config.ts";
 import { hasNotion, queryDataSource, read, type NotionPage } from "./notion.ts";
-import { addDays, localDateOf, mondayOf, parseIsoDate, zonedToUtc } from "./time.ts";
+import { addDays, isoDate, localDateOf, mondayOf, parseIsoDate, zonedToUtc } from "./time.ts";
 
 export { parseInsightWeeks } from "./board-insights-shared.ts";
 export type { BoardInsightsPayload, CompletedInsightCard, InsightWeeks } from "./board-insights-shared.ts";
@@ -50,8 +50,20 @@ export function extractCardCycle(
         }
       }
     } else {
-      const parsed = parseIsoDate(fallback.completedDate.slice(0, 10));
-      if (parsed) completedAt = new Date(zonedToUtc(parsed, fallback.timezone, 12, 0)).toISOString();
+      const dateStr = fallback.completedDate.slice(0, 10);
+      const parsed = parseIsoDate(dateStr);
+      if (parsed) {
+        const lastEditedMs = fallback.lastEditedAt ? Date.parse(fallback.lastEditedAt) : NaN;
+        const createdMs = fallback.createdAt ? Date.parse(fallback.createdAt) : NaN;
+        const noonMs = zonedToUtc(parsed, fallback.timezone, 12, 0);
+        if (!Number.isNaN(lastEditedMs) && isoDate(localDateOf(lastEditedMs, fallback.timezone)) === dateStr) {
+          completedAt = new Date(lastEditedMs).toISOString();
+        } else if (!Number.isNaN(createdMs) && isoDate(localDateOf(createdMs, fallback.timezone)) === dateStr && createdMs > noonMs) {
+          completedAt = new Date(createdMs).toISOString();
+        } else {
+          completedAt = new Date(noonMs).toISOString();
+        }
+      }
     }
   }
   if (!completedAt) completedAt = fallback.lastEditedAt;
@@ -128,10 +140,14 @@ function buildSampleCompleted(timezone: string, nowMs: number): CompletedInsight
     const cycle = extractCardCycle(activities, {
       ...(hasDoneTransition
         ? {}
-        : {
-            completedAt: new Date(nowMs - 2 * 86_400_000).toISOString(),
-            createdAt: new Date(nowMs - 4 * 86_400_000).toISOString(),
-          }),
+        : card.completedAt
+          ? card.completedAt.includes("T")
+            ? { completedAt: card.completedAt, createdAt: card.createdAt }
+            : { completedDate: card.completedAt }
+          : {
+              completedAt: new Date(nowMs - 2 * 86_400_000).toISOString(),
+              createdAt: new Date(nowMs - 4 * 86_400_000).toISOString(),
+            }),
       timezone,
     });
     if (!cycle) continue;

@@ -76,6 +76,16 @@ test("extractCardCycle prefers In progress -> Done transitions and falls back to
   );
   assert.equal(createdInProgress.cycleBasis, "created");
   assert.equal(createdInProgress.cycleDays, 4);
+
+  const afternoonSameDay = extractCardCycle([], {
+    completedDate: "2026-12-20",
+    createdAt: "2026-12-20T23:00:00.000Z",
+    lastEditedAt: "2026-12-20T23:00:00.000Z",
+    timezone: tz,
+  });
+  assert.equal(afternoonSameDay.completedAt, "2026-12-20T23:00:00.000Z");
+  assert.equal(afternoonSameDay.cycleBasis, "created");
+  assert.equal(afternoonSameDay.cycleDays, 0);
 });
 
 test("summarizeBoardInsights computes weekly throughput, cycle time, WIP, and column points", () => {
@@ -139,6 +149,14 @@ test("getBoardInsights in sample mode reflects cards moved to Done during the se
   assert.equal(found.estimate, 5);
   assert.equal(found.title, "Live sample completion");
   assert.equal(found.cycleDays, null);
+
+  const doneId = await createCard({ title: "Created directly in Done", column: "done", area: "Side Projects", estimate: 2 });
+  t.after(() => deleteCard(doneId).catch(() => {}));
+  const afterDoneCreate = await getBoardInsights(8);
+  const directDone = afterDoneCreate.completed.find(c => c.id === doneId);
+  assert.ok(directDone, "expected card created directly in Done in insights");
+  assert.equal(directDone.cycleDays, 0);
+  assert.ok(Math.abs(Date.now() - Date.parse(directDone.completedAt)) < 60_000);
 });
 
 test("getBoardInsights queries Notion strictly read-only and uses recorded transitions", async t => {
