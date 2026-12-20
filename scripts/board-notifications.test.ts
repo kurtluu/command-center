@@ -11,7 +11,7 @@ const now = since + 60_000;
 const eventTime = new Date(since + 1000).toISOString();
 const snapshot = (cards: Card[], fetchedAt = since): Board => ({
   source: "sample", cards, fetchedAt, columns: COLUMNS,
-  areas: [], projects: [], agentOptions: [], warnings: [], weekLabel: "",
+  areas: [], projects: [], agentOptions: [], warnings: [], weekLabel: "", timezone: "UTC", velocity: [],
 });
 
 test("first load and source changes establish a baseline without replaying history", () => {
