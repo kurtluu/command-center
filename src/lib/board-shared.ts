@@ -60,6 +60,8 @@ export type CardActivity = {
 
 export const COMMENT_LIMIT = 4000;
 
+export type NotificationActivity = Pick<CardActivity, "id" | "at"> & { kind: "comment" | "agent-finished" };
+
 export type CardImage = { id: string; url: string; name: string; createdAt?: string };
 
 export const IMAGE_MAX_BYTES = 20 * 1024 * 1024;
@@ -92,6 +94,7 @@ export type Card = {
   url?: string; // open in Notion
   contextUrl?: string;
   pullRequest?: { url: string; number: string; state?: GithubPullState };
+  notificationActivity?: NotificationActivity[];
   agent?: AgentName;
   canCancelRun?: boolean;
   request?: string;

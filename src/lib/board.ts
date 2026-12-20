@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { getAppActivityId, getAppCards, setAppStatus } from "./apps.ts";
+import { notificationActivity } from "./board-notifications.ts";
 import { loadConfig } from "./config.ts";
 import { claimAutoRun, clearParentIdReferences, correctTransitionTime, deleteActivityComment, hasAutoRunClaim, readActivity, readContextUrl, readParentId, recordActivity, recordTransition, writeContextUrl, writeParentId } from "./board-activity.ts";
 import { COLUMN_TO_STATUS, INTERRUPTED, STATUS_TO_COLUMN, TASK_PROPERTIES as P, taskCardFields, taskDue, taskPriority, taskStatus } from "./board-notion.ts";
@@ -169,13 +170,30 @@ export async function deleteProject(id: string): Promise<void> {
   await trashPage(page.id);
 }
 
-export async function getBoard({ includePullRequests = true } = {}): Promise<Board> {
+function withNotificationActivity(cards: Card[], sample: boolean) {
+  for (const card of cards) {
+    const key = sample || card.source === "app" ? card.id : taskActivityKey(card.id);
+    try {
+      const activity = notificationActivity(readActivity(key, sample), card);
+      if (activity.length) card.notificationActivity = activity;
+    } catch (error) {
+      console.error(`[board] Could not read notification activity for ${card.id}:`, error);
+    }
+  }
+}
+
+export async function getBoard({ includePullRequests = true, includeNotificationActivity = false } = {}): Promise<Board> {
+  const fetchedAt = Date.now();
   const config = loadConfig();
   const b = config.board;
   if (!b) throw new Error("No board section in config/command-center.json");
   const weekLabel = weekRangeLabel(Date.now(), config.timezone);
   const agentOptions = boardAgentOptions(b.agentModels);
-  if (!hasNotion()) return { ...sampleBoard(), weekLabel, agentOptions };
+  if (!hasNotion()) {
+    const board = sampleBoard();
+    if (includeNotificationActivity) withNotificationActivity(board.cards, true);
+    return { ...board, fetchedAt, weekLabel, agentOptions };
+  }
 
   const doneDays = b.doneDays ?? 7;
   const since = new Date(Date.now() - doneDays * 86_400_000).toISOString();
@@ -214,8 +232,9 @@ export async function getBoard({ includePullRequests = true } = {}): Promise<Boa
   try { cards.push(...(await getAppCards(config))); }
   catch (e) { warnings.push(`Applications aren't shown: ${(e as Error).message}.`); }
   await pullRequests;
+  if (includeNotificationActivity) withNotificationActivity(cards, false);
 
-  return { source: "notion", columns: COLUMNS, weekLabel, areas: AREAS, projects, agentOptions, cards, warnings, fetchedAt: Date.now() };
+  return { source: "notion", columns: COLUMNS, weekLabel, areas: AREAS, projects, agentOptions, cards, warnings, fetchedAt };
 }
 
 export class ActiveCardRunError extends Error {
