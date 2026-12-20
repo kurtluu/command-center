@@ -124,8 +124,11 @@ test("only a verified merge moves a still-linked review card to Done", async t =
   const autoAmbiguous = emmyPage("emmy-ambiguous");
   const autoPartial = emmyPage("emmy-partial");
   const autoStale = emmyPage("emmy-stale");
+  const localRepo = emmyPage("local-claude", "Needs review");
+  localRepo.properties.Agent.select.name = "Claude Code";
+  localRepo.properties.Result.rich_text[0].plain_text = `Opened PR.\n\n${localRepo.marker}\n\nFull result: /tmp/run.md`;
   const failed = emmyPage("emmy-failed", "Waiting", "Run failed.");
-  const searchCases = [autoOpen, autoMerged, autoAmbiguous, autoPartial, autoStale];
+  const searchCases = [autoOpen, autoMerged, autoAmbiguous, autoPartial, autoStale, localRepo];
   pages.push(...searchCases, failed);
   const githubCalls = [];
   const searchCalls = [];
@@ -152,6 +155,7 @@ test("only a verified merge moves a still-linked review card to Done", async t =
           items = [hit(pr(16))];
           row.properties.Result.rich_text[0].plain_text = `${EMMY_DISPATCH_CONFIRMATION}\n${newEmmyPrMarker(row.id)}`;
         }
+        if (row === localRepo) items = [hit(pr(17), `Local fix\n\n${row.marker}\n`)];
         return Response.json({ items, total_count: items.length, incomplete_results: row === autoPartial });
       }
       assert.match(url, /^https:\/\/api\.github\.com\/repos\/example\/repo\/pulls\/\d+$/);
@@ -193,20 +197,20 @@ test("only a verified merge moves a still-linked review card to Done", async t =
   });
 
   await syncMergedPullRequests("stub-github", "Example");
-  assert.deepEqual(githubCalls, [1, 2, 3, 4, 5, 6, 7, 11, 12]);
+  assert.deepEqual(githubCalls, [1, 2, 3, 4, 5, 6, 7, 11, 12, 17]);
   assert.deepEqual(searchCalls, searchCases.map(p => p.id));
-  assert.deepEqual(linkWrites, [[autoOpen.id, pr(11)], [autoMerged.id, pr(12)]]);
-  assert.deepEqual(writes, ["merged-waiting", "merged-review", autoMerged.id]);
+  assert.deepEqual(linkWrites, [[autoOpen.id, pr(11)], [autoMerged.id, pr(12)], [localRepo.id, pr(17)]]);
+  assert.deepEqual(writes, ["merged-waiting", "merged-review", autoMerged.id, localRepo.id]);
   assert.equal(autoOpen.properties.Status.status.name, "Waiting");
   assert.match(log.mock.calls[0].arguments[1].message, /GitHub HTTP 404/);
   const status = async id => (await getCardActivity(id)).map(e => [e.kind, e.from, e.to]);
   assert.deepEqual(await status("merged-waiting"), [["status", "Waiting", "Done"]]);
   assert.deepEqual(await status("merged-review"), [["status", "Needs review", "Done"]]);
   await syncMergedPullRequests("stub-github", "");
-  assert.deepEqual(writes, ["merged-waiting", "merged-review", autoMerged.id]);
+  assert.deepEqual(writes, ["merged-waiting", "merged-review", autoMerged.id, localRepo.id]);
   pr11Merged = true;
   await syncMergedPullRequests("stub-github", "");
-  assert.deepEqual(writes, ["merged-waiting", "merged-review", autoMerged.id, autoOpen.id]);
+  assert.deepEqual(writes, ["merged-waiting", "merged-review", autoMerged.id, localRepo.id, autoOpen.id]);
   assert.deepEqual(await status(autoOpen.id), [["status", "Waiting", "Done"]]);
   assert.deepEqual(await status(autoMerged.id), [["status", "Needs review", "Done"]]);
   assert.deepEqual(searchCalls, searchCases.map(p => p.id));

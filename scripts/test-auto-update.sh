@@ -154,3 +154,34 @@ called "launchctl bootout gui/$(id -u)/local.command-center-updater"
 [[ ! -e "$HOME/Library/LaunchAgents/local.command-center-updater.plist" ]] ||
   fail "updater plist was not removed"
 echo "PASS: installer migrates an rsynced tree and uninstalls the updater"
+
+cat > "$scratch/bin/gh" <<'STUB'
+#!/bin/bash
+[[ "${GH_AUTH:-1}" == 1 ]]
+STUB
+chmod +x "$scratch/bin/gh"
+git -C "$APP_DIR" config user.name "Test User"
+git -C "$APP_DIR" config user.email "test@example.com"
+SKIP_LAUNCHCTL=1 "$root/deploy/check-agent-git.sh" > "$scratch/output" 2>&1 ||
+  { cat "$scratch/output"; fail "check-agent-git.sh failed on a valid setup"; }
+if SKIP_LAUNCHCTL=1 GH_AUTH=0 "$root/deploy/check-agent-git.sh" > "$scratch/output" 2>&1; then
+  fail "check-agent-git.sh passed with unauthenticated gh"
+fi
+rsync_app="$scratch/rsync-app"
+mkdir -p "$rsync_app/config"
+printf '{"board":{"agents":{"repoDir":"%s"}}}\n' "$APP_DIR" > "$rsync_app/config/command-center.json"
+APP_DIR="$rsync_app" SKIP_LAUNCHCTL=1 "$root/deploy/check-agent-git.sh" > "$scratch/output" 2>&1 ||
+  { cat "$scratch/output"; fail "check-agent-git.sh failed to use board.agents.repoDir"; }
+separate_clone="$scratch/separate-clone"
+git clone -q "$scratch/origin.git" "$separate_clone"
+git -C "$separate_clone" config user.name "Test User"
+git -C "$separate_clone" config user.email "test@example.com"
+mkdir -p "$APP_DIR/config"
+printf '{"board":{"agents":{"repoDir":"%s"}}}\n' "$separate_clone" > "$APP_DIR/config/command-center.json"
+echo dirty >> "$APP_DIR/example.txt"
+if SKIP_LAUNCHCTL=1 "$root/deploy/check-agent-git.sh" > "$scratch/output" 2>&1; then
+  fail "check-agent-git.sh passed when live git checkout had tracked edits behind separate repoDir"
+fi
+git -C "$APP_DIR" checkout -- example.txt
+rm -rf "$APP_DIR/config"
+echo "PASS: check-agent-git.sh validates git/gh readiness"

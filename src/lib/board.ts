@@ -282,19 +282,19 @@ async function moveNotionTask(page: NotionPage, status: string, at?: string) {
 
 const REVIEW_STATUSES = ["Waiting", "Needs review"];
 const awaitingReview = (page: NotionPage) => REVIEW_STATUSES.includes(taskStatus(page)) && !isRunning(page.id);
-const emmyMarkerAwaitingLink = (page: NotionPage) =>
-  awaitingReview(page) && isLinusWebhookAgent(normalizeAgent(read.select(page, P.agent))) && page.properties[P.pullRequest]?.type === "url"
+const prMarkerAwaitingLink = (page: NotionPage) =>
+  awaitingReview(page) && Boolean(read.select(page, P.agent)) && page.properties[P.pullRequest]?.type === "url"
     && !read.url(page, P.pullRequest) ? emmyPrMarker(page.id, read.text(page, P.result)) : null;
 
-async function linkEmmyPull(page: NotionPage, owner: string, token: string): Promise<string | null> {
-  const marker = emmyMarkerAwaitingLink(page);
+async function linkAgentPull(page: NotionPage, owner: string, token: string): Promise<string | null> {
+  const marker = prMarkerAwaitingLink(page);
   if (!marker) return null;
   const link = await findGithubPullByMarker(marker, owner, token);
   if (!link) return null;
   let linked = false;
   await writeStatusInOrder(taskActivityKey(page.id), async () => {
     const current = await getBoardTask(page.id);
-    if (emmyMarkerAwaitingLink(current) !== marker) return;
+    if (prMarkerAwaitingLink(current) !== marker) return;
     await updatePage(page.id, { [P.pullRequest]: write.url(link) });
     linked = true;
   });
@@ -311,7 +311,7 @@ export async function syncMergedPullRequests(token: string, searchOwner = proces
   for (const page of pages) {
     if (!awaitingReview(page)) continue;
     try {
-      const link = read.url(page, P.pullRequest) ?? (owner ? await linkEmmyPull(page, owner, token) : null);
+      const link = read.url(page, P.pullRequest) ?? (owner ? await linkAgentPull(page, owner, token) : null);
       const pull = githubPullPath(link);
       if (!pull || !await isGithubPullMerged(pull, token)) continue;
       await writeStatusInOrder(taskActivityKey(page.id), async () => {
@@ -630,7 +630,7 @@ export async function disarmPreviousRunPull(id: string): Promise<(() => Promise<
     const marker = emmyPrMarker(page.id, result);
     const pull = read.url(page, P.pullRequest);
     if (!marker && !pull) return;
-    const disarmedResult = marker ? result.split("\n").filter(line => line !== marker).join("\n").trim() : result;
+    const disarmedResult = marker ? result.split("\n").filter(line => line.trim() !== marker).join("\n").trim() : result;
     await updatePage(page.id, {
       ...(marker ? { [P.result]: write.text(disarmedResult) } : {}),
       ...(pull ? { [P.pullRequest]: write.url(null) } : {}),
@@ -649,8 +649,10 @@ export async function disarmPreviousRunPull(id: string): Promise<(() => Promise<
 }
 
 async function updateAgentPage(page: NotionPage, status: AgentStatus, result?: string, agent?: RoutableAgentName) {
-  const resetPull = status === "Waiting" && isLinusWebhookAgent(normalizeAgent(read.select(page, P.agent)))
-    && result && emmyPrMarker(page.id, result) && read.url(page, P.pullRequest);
+  const effectiveAgent = normalizeAgent(agent ?? read.select(page, P.agent));
+  const resetPull = Boolean(read.url(page, P.pullRequest)) && Boolean(effectiveAgent)
+    && ((status === "Running" && !isLinusWebhookAgent(effectiveAgent))
+      || (REVIEW_STATUSES.includes(status) && Boolean(result && emmyPrMarker(page.id, result))));
   await updatePage(page.id, {
     [P.status]: write.status(status),
     ...(result !== undefined ? { [P.result]: write.text(result) } : {}),
