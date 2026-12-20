@@ -9,6 +9,7 @@ import { buildDashboard } from "./dashboard.ts";
 import { buildDay, type DayRow } from "./day.ts";
 import { maskHandle, sendIMessage } from "./imessage.ts";
 import { replaceFile } from "./replace-file.ts";
+import { buildStandupDigest, DEFAULT_STANDUP } from "./standup.ts";
 import { addDays, isoDate, localDateOf, localParts, mondayOf, zonedToUtc } from "./time.ts";
 import type { AlertsConfig, AppConfig } from "./types.ts";
 import { UNSORTED } from "./types.ts";
@@ -22,8 +23,9 @@ import { UNSORTED } from "./types.ts";
 //   pace     at checkpoints (Wed/Fri noon): goals well behind pace that the calendar doesn't already cover,
 //            plus the next open windows to catch up in
 //   limits   a category or group past its daily cap (e.g. 2h of gaming today)
+//   standup  a morning digest of stalled board cards
 
-export type Rule = "bedtime" | "pace" | "limit";
+export type Rule = "bedtime" | "pace" | "limit" | "standup";
 export type Alert = { key: string; rule: Rule; id: string; text: string; budgeted: boolean };
 export type LogEntry = { at: number; key: string; rule: Rule; text: string; status: "sent" | "dry-run" | "failed"; error?: string };
 export type Decision = { alert: Alert; action: "send" | "hold" | "skip"; reason?: string };
@@ -41,6 +43,9 @@ const defaults = (a: AlertsConfig) => ({
   pace: a.pace === false ? null : {
     checkpoints: a.pace?.checkpoints ?? ["Wed 12:00", "Fri 12:00"],
     behindPct: a.pace?.behindPct ?? 25, minBehindHours: a.pace?.minBehindHours ?? 1,
+  },
+  standup: a.standup === false ? null : {
+    at: a.standup?.at ?? DEFAULT_STANDUP.at, windowHours: a.standup?.windowHours ?? DEFAULT_STANDUP.windowHours,
   },
   limits: a.limits ?? {},
   muted: a.muted ?? [],
@@ -166,17 +171,32 @@ async function limitAlerts(config: AppConfig, limits: Record<string, number>, no
   return out;
 }
 
+async function standupAlert(config: AppConfig, cfg: NonNullable<ReturnType<typeof defaults>["standup"]>, now: number): Promise<Alert | null> {
+  const { timezone } = config;
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(cfg.at)) throw new Error("alerts.standup.at must be HH:MM");
+  const { h, m } = hhmm(cfg.at);
+  const at = zonedToUtc(localDateOf(now, timezone), timezone, h, m);
+  if (!(at <= now && now < at + cfg.windowHours * HOUR)) return null;
+  const digest = await buildStandupDigest(now, config);
+  if (!digest.text) return null;
+  return { key: `standup:${digest.date}`, rule: "standup", id: "standup", budgeted: false, text: digest.text };
+}
+
 /** Every alert that is true at `now`, before mutes, dedupe, quiet hours and the weekly budget. */
 export async function evaluateAlerts(now = Date.now(), config: AppConfig = loadConfig()): Promise<Alert[]> {
   if (!config.alerts) return [];
   const a = defaults(config.alerts);
-  const [bedtime, pace] = await Promise.all([
+  const [bedtime, pace, standup] = await Promise.all([
     a.bedtime ? bedtimeAlert(config, a.bedtime, now) : null,
     a.pace ? paceAlert(config, a.pace, a.quietHours, now) : null,
+    a.standup ? standupAlert(config, a.standup, now).catch(err => {
+      console.error("[alerts] standup check failed:", err);
+      return null;
+    }) : null,
   ]);
   // Up past bedtime: that message already names what you're doing, so no separate gaming/doomscroll one.
   const limits = bedtime ? [] : await limitAlerts(config, a.limits, now);
-  return [bedtime, pace, ...limits].filter((x): x is Alert => !!x);
+  return [bedtime, pace, ...limits, standup].filter((x): x is Alert => !!x);
 }
 
 // ---------- the log and the send decision ----------
@@ -189,6 +209,8 @@ export function logPath(config: AppConfig = loadConfig()): string {
 export function readLog(path: string): LogEntry[] {
   try { return JSON.parse(readFileSync(path, "utf8")) as LogEntry[]; } catch { return []; }
 }
+
+export const isBudgetedRule = (rule: Rule) => rule === "pace" || rule === "limit";
 
 function writeLog(path: string, log: LogEntry[]) {
   mkdirSync(dirname(path), { recursive: true });
@@ -224,7 +246,7 @@ export function decide(alerts: Alert[], log: LogEntry[], now: number, config: Ap
   const a = defaults(config.alerts ?? {});
   const tz = config.timezone;
   const weekStart = zonedToUtc(mondayOf(localDateOf(now, tz)), tz);
-  let used = log.filter(e => e.at >= weekStart && e.rule !== "bedtime" && e.status !== "failed").length;
+  let used = log.filter(e => e.at >= weekStart && isBudgetedRule(e.rule) && e.status !== "failed").length;
   const [qs, qe] = a.quietHours.map(s => hhmm(s).min);
   const t = localMin(now, tz);
   const quiet = qs <= qe ? t >= qs && t < qe : t >= qs || t < qe;

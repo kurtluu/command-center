@@ -107,6 +107,7 @@
     "quietHours": ["02:30", "10:00"],
     "bedtime": { "graceMin": 30, "windowHours": 4 },
     "pace": { "checkpoints": ["Wed 12:00", "Fri 12:00"], "behindPct": 25, "minBehindHours": 1 },
+    "standup": { "at": "09:00", "staleDays": { "doing": 2, "waiting": 2, "week": 5 } },
     "limits": { "gaming": 2, "doomscroll": 1 },
     "muted": []
   }
