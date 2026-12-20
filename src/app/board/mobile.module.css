@@ -1,0 +1,11 @@
+@media (max-width: 640px) {
+  .mobile :global(.wrap) { padding: 12px max(12px, env(safe-area-inset-right)) max(32px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
+  .mobile :global(.top) { gap: 8px; margin-bottom: 12px; }
+  .mobile :global(.top .pill) { white-space: normal; overflow-wrap: anywhere; }
+  .mobile :global(.top .switch a) { display: inline-flex; align-items: center; min-height: 40px; }
+  .mobile :global(.board) { grid-template-columns: repeat(5, min(86vw, 360px)); overscroll-behavior-x: contain; }
+  .mobile :global(.col) { min-width: 0; }
+  .mobile :is(button, select, input:not([type="checkbox"], [type="radio"])) { min-height: 44px; }
+  .mobile :is(input, select, textarea) { max-width: 100%; font-size: 16px; }
+  .mobile input[type="search"] { flex: 1 1 100%; }
+}
