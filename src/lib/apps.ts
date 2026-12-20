@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { migrateLegacyActivity } from "./board-activity.ts";
 import { googleFetch, hasGoogleCredentials } from "./google/auth.ts";
-import { addDays, isoDate, localDateOf, parseIsoDate, type LocalDate } from "./time.ts";
+import { addDays, isoDate, localDateOf, parseIsoDate, zonedToUtc, type LocalDate } from "./time.ts";
 import type { AppConfig } from "./types.ts";
 import type { Card, Column } from "./board-shared.ts";
 
@@ -23,17 +23,6 @@ export function appColumn(status: string, appliedDaysAgo: number | null): Column
 }
 
 const q = (tab: string) => `'${tab.replace(/'/g, "''")}'`;
-
-/** "MM/DD" → epoch ms. The sheet has no year: take this year, or last year if that would be in the future. */
-function parseMd(md: string, now: number): number | null {
-  const m = /^(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?$/.exec(md.trim());
-  if (!m) return null;
-  const nowD = new Date(now);
-  let year = m[3] ? Number(m[3].length === 2 ? `20${m[3]}` : m[3]) : nowD.getFullYear();
-  let t = new Date(year, Number(m[1]) - 1, Number(m[2])).getTime();
-  if (!m[3] && t > now + 2 * 86_400_000) { year -= 1; t = new Date(year, Number(m[1]) - 1, Number(m[2])).getTime(); }
-  return t;
-}
 
 const ID_HEADER = "Application ID";
 const hash = (parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
@@ -63,10 +52,10 @@ async function fetchAppValues<T extends SheetValue = string>(sheet: AppSheet, ra
   return ((await res.json()) as { values?: T[][] }).values || [];
 }
 
-function appliedDate(value: SheetValue | undefined, today: LocalDate): string | null {
+function sheetDate(value: SheetValue | undefined, today: LocalDate): LocalDate | null {
   if (typeof value === "number") {
     const date = addDays({ y: 1899, m: 12, d: 30 }, Math.floor(value));
-    return date.y >= 1899 && date.y <= 9999 ? isoDate(date) : null;
+    return date.y >= 1899 && date.y <= 9999 ? date : null;
   }
   if (typeof value !== "string") return null;
   value = value.trim();
@@ -74,7 +63,7 @@ function appliedDate(value: SheetValue | undefined, today: LocalDate): string | 
   const date = md ? { y: md[3]?.length === 2 ? 2000 + Number(md[3]) : Number(md[3] ?? today.y), m: Number(md[1]), d: Number(md[2]) } : parseIsoDate(value);
   if (!date) return null;
   if (md && !md[3] && isoDate(date) > isoDate(addDays(today, 2))) date.y--;
-  return isoDate(addDays(date, 0)) === isoDate(date) ? isoDate(date) : null;
+  return isoDate(addDays(date, 0)) === isoDate(date) ? date : null;
 }
 
 const DATE_VALUES = new URLSearchParams({ valueRenderOption: "UNFORMATTED_VALUE", dateTimeRenderOption: "SERIAL_NUMBER" });
@@ -93,8 +82,10 @@ export async function getApplicationCount(config: AppConfig, start: LocalDate, d
     const today = localDateOf(now, config.timezone);
     const first = isoDate(start), end = isoDate(addDays(start, days)), last = isoDate(today);
     return rows.slice(1).filter(row => {
-      const date = appliedDate(row[applied], today);
-      return date !== null && date >= first && date < end && date <= last;
+      const date = sheetDate(row[applied], today);
+      if (!date) return false;
+      const key = isoDate(date);
+      return key >= first && key < end && key <= last;
     }).length;
   } catch {
     return null;
@@ -198,7 +189,9 @@ async function appRowsWithIds(sheet: AppSheet) {
 }
 
 export function appDoneSince(config: AppConfig, now: number) {
-  return now - (config.board?.apps?.closedDays ?? 14) * 86_400_000;
+  const days = config.board?.apps?.closedDays ?? 14;
+  const today = localDateOf(now, config.timezone);
+  return zonedToUtc(addDays(today, 1 - days), config.timezone);
 }
 
 export async function getAppCards(config: AppConfig, now = Date.now(), historySince = appDoneSince(config, now)): Promise<Card[]> {
@@ -211,21 +204,23 @@ export async function getAppCards(config: AppConfig, now = Date.now(), historySi
   for (const { id, get } of apps) {
     if (!id) continue;
     const company = get("company");
-    const applied = parseMd(get("applied"), now);
-    const updated = parseMd(get("update"), now);
+    const applied = sheetDate(get("applied"), today);
+    const updated = sheetDate(get("update"), today);
+    const appliedAt = applied && zonedToUtc(applied, config.timezone);
+    const lastChange = updated ? zonedToUtc(updated, config.timezone) : appliedAt ?? 0;
     const status = get("status") || "Pending";
-    const column = appColumn(status, applied === null ? null : (now - applied) / 86_400_000);
+    const column = appColumn(status, appliedAt === null ? null : (now - appliedAt) / 86_400_000);
     if (!column) continue;
-    if (column === "done" && (updated ?? applied ?? 0) < historySince) continue;
+    if (column === "done" && lastChange < historySince) continue;
     const next = [get("next action"), get("next action date")].filter(Boolean).join(" · ");
     cards.push({
       id: appCardId(sheet.base, sheet.tab, id), source: "app", title: company, subtitle: get("role"), column, status,
       area: "Job Search", projectId: null,
       meta: next ? `Next: ${next}` : get("applied") ? `Applied ${get("applied")}` : undefined,
       notes: get("notes") || undefined,
-      createdAt: appliedDate(get("applied"), today) ?? undefined,
-      completedAt: column === "done" ? appliedDate(get("update"), today) ?? undefined : undefined,
-      sort: -(updated ?? applied ?? 0),
+      createdAt: applied ? isoDate(applied) : undefined,
+      completedAt: column === "done" && updated ? isoDate(updated) : undefined,
+      sort: -lastChange,
     });
   }
   return cards;

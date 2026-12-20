@@ -234,3 +234,48 @@ test("application activity uses stored IDs through sheet sorts, edits and identi
   assert.deepEqual([first, second, third].map(row => row[26]), originalIds);
   assert.equal(assignments, 2, "new rows get IDs without replacing existing ones");
 });
+
+test("application closures use the board calendar for Done visibility and velocity", async t => {
+  const { dir, config } = useBoardConfig(t);
+  config.sheet = { spreadsheetId: "cycle-sheet" };
+  config.board.apps = { tab: "Apps", closedDays: 1 };
+  const token = join(dir, "token.json");
+  writeFileSync(token, JSON.stringify({ client_id: "stub", refresh_token: "stub" }));
+  for (const [key, value] of Object.entries({ GOOGLE_TOKEN_PATH: token, TZ: "UTC" })) {
+    const before = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (before === undefined) delete process.env[key]; else process.env[key] = before; });
+  }
+  const header = ["Company", "Role", "Status", "Update", "Application ID"];
+  const row = ["Example Inc.", "Engineer", "Recruiter Screen", "", "app-1"];
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    if (url === "https://oauth2.googleapis.com/token") return Response.json({ access_token: "stub", expires_in: 3600 });
+    if (url.startsWith("https://api.notion.com/")) return Response.json({ results: [] });
+    if (url.endsWith("/values:batchUpdate")) {
+      const { data } = JSON.parse(init.body);
+      [row[2], row[3]] = data.map(item => item.values[0][0]);
+      return Response.json({});
+    }
+    assert.ok(url.endsWith(encodeURIComponent("'Apps'!1:2000")));
+    return Response.json({ values: [header, row] });
+  });
+  const cases = [
+    { timezone: "America/Los_Angeles", now: "2026-03-09T06:30:00Z", date: "03/08", cycle: "2026-03-02" },
+    { timezone: "Asia/Tokyo", now: "2026-12-31T15:30:00Z", date: "01/01", cycle: "2026-12-28" },
+  ];
+  for (const { timezone, now, date, cycle } of cases) {
+    await t.test(timezone, async sub => {
+      config.timezone = timezone;
+      row[2] = "Recruiter Screen";
+      row[3] = "";
+      writeFileSync(process.env.COMMAND_CENTER_CONFIG, JSON.stringify(config));
+      sub.mock.timers.enable({ apis: ["Date"], now: Date.parse(now) });
+      const [app] = await getAppCards(config);
+      await moveCard(app.id, null, "Rejected");
+      assert.equal(row[3], date);
+      const board = await getBoard({ includePullRequests: false });
+      assert.equal(board.velocity.find(item => item.start === cycle)?.done, 1, "the closure counts in its board cycle");
+      assert.equal(board.cards.find(card => card.id === app.id)?.column, "done", "the closure is still visible in Done");
+    });
+  }
+});
