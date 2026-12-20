@@ -321,3 +321,9 @@ the **Messages app on the mini**, so that Mac must be signed in to iMessage. Ide
 
 Alerts run only in the production server (`next start`). `next dev` leaves them off unless `ALERTS=on`, and
 `ALERTS=off` turns them off in production too.
+
+With alerts configured, the morning standup sends one iMessage if there are stalled cards, starting at 09:00
+in the configured time zone. It can catch up until noon after a restart. It respects snooze and mutes but
+does not wait for quiet hours to end or count toward the weekly budget. Set `alerts.standup` to `false` to
+disable scheduled delivery. Run `npm run standup:preview` or request `GET /api/board/standup` to preview
+the digest without sending or changing any cards.

@@ -10,7 +10,7 @@ type Snapshot = {
 };
 
 const api = "/api/alerts";
-const ruleLabels = { bedtime: "Bedtime", pace: "Pace", limit: "Daily limit" };
+const ruleLabels = { bedtime: "Bedtime", pace: "Pace", limit: "Daily limit", standup: "Morning standup" };
 const statusLabels = { sent: "Sent", "dry-run": "Dry run", failed: "Failed" };
 
 export function DriftAlerts({ tz }: { tz: string }) {
@@ -77,7 +77,7 @@ export function DriftAlerts({ tz }: { tz: string }) {
       <div className="drift-head">
         <div>
           <h2 id="drift-alerts-title">Drift Alerts</h2>
-          <p className="sub">Recent bedtime, pace, and daily limit alerts</p>
+          <p className="sub">Recent bedtime, pace, daily limit, and morning standup alerts</p>
         </div>
         <div className="drift-controls">
           {status && <span className="sub" role="status">{status}</span>}

@@ -3,7 +3,7 @@
 //
 //   npm run alerts:preview -- 2026-12-03T01:40 2026-12-02T12:05
 //   npm run alerts:preview -- --sweep 2026-11-30 7     every 15 min for 7 days, one line per alert (first time it fires)
-import { decide, evaluateAlerts, type Alert } from "../src/lib/alerts.ts";
+import { decide, evaluateAlerts, isBudgetedRule, type Alert } from "../src/lib/alerts.ts";
 import { loadConfig } from "../src/lib/config.ts";
 import { addDays, parseIsoDate, zonedToUtc } from "../src/lib/time.ts";
 
@@ -31,7 +31,7 @@ if (args[0] === "--sweep") {
       console.log(`${stamp(t).padEnd(22)} [${d.alert.rule}] ${d.alert.text}`);
     }
   }
-  console.log(`\n${log.length} message${log.length === 1 ? "" : "s"} in ${days} days (${log.filter(e => e.rule !== "bedtime").length} count toward the weekly budget).`);
+  console.log(`\n${log.length} message${log.length === 1 ? "" : "s"} in ${days} days (${log.filter(e => isBudgetedRule(e.rule)).length} count toward the weekly budget).`);
 } else {
   for (const s of args) {
     const t = at(s);

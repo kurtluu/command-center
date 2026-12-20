@@ -1,4 +1,5 @@
 import type { AgentModels } from "./board-shared.ts";
+import type { StandupConfig } from "./standup.ts";
 
 export type CalEvent = {
   id: string;
@@ -72,12 +73,13 @@ export type BoardConfig = {
 export type AlertsConfig = {
   imessage?: { to: string };   // your phone number (+1…) or Apple ID email. Empty = dry run: alerts are logged, not sent
   checkEveryMin?: number;      // default 5
-  weeklyBudget?: number;       // pace + limit messages per Mon–Sun week (bedtime doesn't count). Default 5
+  weeklyBudget?: number;       // pace + limit messages per Mon–Sun week. Default 5
   quietHours?: [string, string]; // local "HH:MM" span when pace and limit alerts wait. Default ["02:30", "10:00"]
   bedtime?: false | { graceMin?: number; windowHours?: number }; // default 30 min after plannedBedtime, for 4h
   pace?: false | { checkpoints?: string[]; behindPct?: number; minBehindHours?: number }; // ["Wed 12:00", "Fri 12:00"], 25, 1
+  standup?: false | StandupConfig; // default 09:00 local time, for 3h
   limits?: Record<string, number>; // category or group id → hours per day before a message (e.g. { "gaming": 2 })
-  muted?: string[];            // "bedtime", "pace", "limit" or "limit:gaming"
+  muted?: string[];            // "bedtime", "pace", "standup", "limit" or "limit:gaming"
   logPath?: string;            // default ~/.config/command-center/alerts-log.json
 };
 

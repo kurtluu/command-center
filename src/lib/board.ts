@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { getAppActivityId, getAppCards, setAppStatus } from "./apps.ts";
 import { loadConfig } from "./config.ts";
 import { claimAutoRun, clearParentIdReferences, correctTransitionTime, deleteActivityComment, hasAutoRunClaim, readActivity, readContextUrl, readParentId, recordActivity, recordTransition, writeContextUrl, writeParentId } from "./board-activity.ts";
+import { COLUMN_TO_STATUS, INTERRUPTED, STATUS_TO_COLUMN, TASK_PROPERTIES as P, taskCardFields, taskDue, taskPriority, taskStatus } from "./board-notion.ts";
 import { displayDispatchResult, emmyPrMarker } from "./emmy-pr.ts";
 import { findGithubPullByMarker, getBoardPullState, githubPullPath, isGithubPullMerged } from "./github-pr.ts";
 import { createPage, deleteBlock, getPage, hasNotion, listImageBlocks, type NotionPage, queryDataSource, read, selectOptions, trashPage, updatePage, uploadImageBlock, write } from "./notion.ts";
@@ -9,7 +10,7 @@ import { sampleBoard } from "./board-sample.ts";
 import { cancellable, isRunning } from "./run-state.ts";
 import { localParts, parseIsoDate, weekRangeLabel, zonedToUtc } from "./time.ts";
 import type { AppConfig } from "./types.ts";
-import { AGENTS, AREAS, boardAgentOptions, cardTitle, compareWeekCards, COLUMNS, COMMENT_LIMIT, imageFileError, isContextUrl, isDueDate, isLinusWebhookAgent, normalizeAgent, NOTION_HEX, PRIORITIES, PROJECT_COLORS, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type Column, type NewCard, type NewProject, type Project, type RoutableAgentName, type SubCardDraft } from "./board-shared.ts";
+import { AGENTS, AREAS, boardAgentOptions, compareWeekCards, COLUMNS, COMMENT_LIMIT, imageFileError, isContextUrl, isDueDate, isLinusWebhookAgent, normalizeAgent, NOTION_HEX, PRIORITIES, PROJECT_COLORS, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type Column, type NewCard, type NewProject, type Project, type RoutableAgentName, type SubCardDraft } from "./board-shared.ts";
 
 // One Kanban for Notion tasks, Apps-sheet applications and agent cards. Each source stays its own source of
 // truth: this module maps its statuses onto the shared columns, and maps a move back to a status.
@@ -17,17 +18,8 @@ import { AGENTS, AREAS, boardAgentOptions, cardTitle, compareWeekCards, COLUMNS,
 export { AREAS, COLUMNS, NOTION_HEX } from "./board-shared.ts";
 export type { Area, Board, Card, CardEdits, Column, NewCard, Priority, Project, SubCardDraft } from "./board-shared.ts";
 
-// Task status ⇄ column. "Running" and "Needs review" belong to agent runs.
-const STATUS_TO_COLUMN: Record<string, Column> = {
-  "To-Do's": "backlog", "This week": "week", "In progress": "doing", Running: "doing", Waiting: "waiting", "Needs review": "waiting", Done: "done",
-};
-const COLUMN_TO_STATUS: Record<Column, string> = { backlog: "To-Do's", week: "This week", doing: "In progress", waiting: "Waiting", done: "Done" };
-
-const P = { name: "Name", status: "Status", area: "Project", project: "Linked project", parent: "Parent", agent: "Agent", request: "Request", result: "Result", completed: "Completed", priority: "Priority", due: "Due", schedule: "Schedule", pullRequest: "Pull Request", contextUrl: "Context URL" };
 const OPTIONAL_CARD_PROPERTIES = [P.priority, P.due, P.schedule, P.contextUrl, P.parent];
 
-const INTERRUPTED = "Run interrupted: the Command Center restarted while this was running. Press Run again.";
-const taskStatus = (p: NotionPage) => read.status(p, P.status) || COLUMN_TO_STATUS.backlog;
 const taskActivityKey = (id: string) => id.replaceAll("-", "").toLowerCase();
 const sampleStatus = (card: Card) => card.status === card.column ? COLUMN_TO_STATUS[card.column] : card.status;
 
@@ -40,8 +32,6 @@ async function writeStatusInOrder(id: string, writeStatus: () => Promise<void>) 
   try { await write; }
   finally { if (statusWrites.get(id) === write) statusWrites.delete(id); }
 }
-
-const priorityOf = (name: string | null) => PRIORITIES.find(x => x.toLowerCase() === name?.trim().toLowerCase());
 
 function checkSchedule({ priority, due, start, end }: Pick<NewCard, "priority" | "due" | "start" | "end">) {
   if (priority != null && !PRIORITIES.includes(priority)) throw new Error("Pick High, Medium or Low priority");
@@ -89,27 +79,23 @@ function taskParentId(page: NotionPage): string | undefined {
 }
 
 function taskCard(p: NotionPage, projects: Map<string, Project>, tz: string): Card {
-  let status = taskStatus(p);
-  // "Running" in Notion but not running in this process: a restart killed the run. Show it as Waiting
-  // (getBoard writes that back to Notion) instead of leaving it on Running forever.
-  const interrupted = status === "Running" && !isRunning(p.id);
-  if (interrupted) status = "Waiting";
+  const { interrupted, lastEditedAt, ...card } = taskCardFields(p);
+  const interruptedWhileRunning = interrupted && taskStatus(p) === "Running";
+  const { status } = card;
   const projectId = read.relation(p, P.project)[0] ?? null;
   const parentId = taskParentId(p);
   const agent = normalizeAgent(read.select(p, P.agent)) as Card["agent"] | null;
   return {
-    id: p.id, source: agent ? "agent" : "task", ...cardTitle(read.title(p, P.name) || "(untitled)"),
-    column: STATUS_TO_COLUMN[status] ?? "backlog", status,
+    ...card, source: agent ? "agent" : "task",
     area: read.select(p, P.area) ?? (projectId ? projects.get(projectId)?.area ?? null : null),
     projectId, ...(parentId ? { parentId } : {}), url: p.url,
     contextUrl: taskContextUrl(p),
-    agent: agent ?? undefined, request: read.text(p, P.request) || undefined, result: interrupted ? INTERRUPTED : displayDispatchResult(read.text(p, P.result)) || undefined,
+    agent: agent ?? undefined, request: read.text(p, P.request) || undefined, result: interruptedWhileRunning ? INTERRUPTED : displayDispatchResult(read.text(p, P.result)) || undefined,
     ...(cancellable.has(p.id) ? { canCancelRun: true } : {}),
     meta: status === "Running" ? "Agent running…" : status === "Needs review" ? "Agent finished · review the result"
-      : interrupted ? "Run interrupted · press Run again" : undefined,
-    priority: priorityOf(read.select(p, P.priority)), due: read.date(p, P.due)?.slice(0, 10) || undefined,
+      : interruptedWhileRunning ? "Run interrupted · press Run again" : undefined,
     ...scheduleOf(p, tz),
-    sort: -Date.parse(p.last_edited_time),
+    sort: -lastEditedAt,
   };
 }
 
@@ -549,8 +535,8 @@ export async function splitCard(parentId: string, subCards: SubCardDraft[], colu
       parentId: page.id,
       area: read.select(page, P.area),
       projectId: read.relation(page, P.project)[0] ?? null,
-      priority: priorityOf(read.select(page, P.priority)),
-      due: read.date(page, P.due)?.slice(0, 10) || undefined,
+      priority: taskPriority(page),
+      due: taskDue(page),
       column: defaultCol,
     };
   }
