@@ -398,7 +398,7 @@ export default function BoardView() {
                       finally { await load(); }
                     }}
                     onDelete={() => setPendingDelete({ kind: "card", card: c })} columns={data.columns} fetchedAt={data.fetchedAt}
-                    pasteEnabled={!editor && !splitTarget && !addingProject && !colorProject && !jumpOpen && !pendingDelete && !resultCard} />
+                    pasteEnabled={!editor && !splitTarget && !addingProject && !colorProject && !jumpOpen && !pendingDelete && !resultCard && !templatesOpen} />
                 ))}
                 {cards.length === 0 && <div className="col-empty">{dragId ? "Drop here" : "Nothing here"}</div>}
               </div>
