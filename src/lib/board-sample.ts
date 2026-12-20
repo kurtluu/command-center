@@ -3,6 +3,8 @@ import { AREAS, cardTitle, COLUMNS, isLinusWebhookAgent, localDate, NOTION_HEX, 
 import { appColumn } from "./apps.ts";
 import { readContextUrl, writeContextUrl } from "./board-activity.ts";
 import { addCardLink, clearCardLinks, readAllCardLinks } from "./board-links.ts";
+import { loadConfig } from "./config.ts";
+import { addDays, isoDate, localDateOf, mondayOf } from "./time.ts";
 
 // In-memory board for development without NOTION_TOKEN. Changes last until the server restarts.
 
@@ -20,13 +22,16 @@ const projects = (g.__ccSampleProjects ??= [
 ]);
 
 const inDays = (n: number) => localDate(new Date(Date.now() + n * 86_400_000));
+const cycleDay = (weeksAgo: number) => isoDate(addDays(mondayOf(localDateOf(Date.now(), loadConfig().timezone)), -7 * weeksAgo));
 
 const state = (g.__ccSampleCards ??= { cards: [], n: 0 });
 const images = (g.__ccSampleImages ??= new Map<string, CardImage[]>());
 const card = ({ contextUrl, ...c }: Partial<Card> & Pick<Card, "title" | "column" | "source">): Card => {
   const id = c.source === "app" ? `app:s${++state.n}` : `s${++state.n}`;
   if (contextUrl) writeContextUrl(id, true, contextUrl);
-  return { id, status: c.status ?? c.column, area: null, projectId: null, sort: state.n, url: "#", ...c };
+  const now = new Date(Date.now()).toISOString();
+  return { id, status: c.status ?? c.column, area: null, projectId: null, sort: state.n, url: "#", createdAt: now,
+    completedAt: c.column === "done" ? now : undefined, ...c };
 };
 
 const discordResult = `# Discord ideas digest
@@ -61,8 +66,11 @@ const seed = !state.n;
 if (seed) state.cards = [
   card({ source: "task", title: "Mock interview: system design", column: "week", area: "Job Search", priority: "High", due: inDays(2), start: `${inDays(1)}T10:00`, end: `${inDays(1)}T11:30` }),
   card({ source: "task", ...cardTitle("Read debriefs\nthree companies"), column: "backlog", area: "Job Search" }),
-  card({ source: "task", title: "Board tab: drag and drop", column: "doing", area: "Side Projects", projectId: "p-cc" }),
+  card({ source: "task", title: "Board tab: drag and drop", column: "doing", area: "Side Projects", projectId: "p-cc", createdAt: cycleDay(1) }),
   card({ source: "task", title: "Weather card", column: "done", area: "Side Projects", projectId: "p-cc" }),
+  card({ source: "task", title: "Add desktop theme toggle", column: "done", area: "Side Projects", projectId: "p-cc", completedAt: cycleDay(1) }),
+  card({ source: "task", title: "Draft case study template", column: "done", area: "Portfolio", projectId: "p-pf", completedAt: cycleDay(2) }),
+  card({ source: "task", title: "Publish the portfolio landing page", column: "done", area: "Portfolio", projectId: "p-pf", completedAt: cycleDay(2) }),
   card({ source: "task", title: "Planner prompt: fewer fun builds", column: "backlog", area: "Vault / AI", projectId: "p-ns" }),
   card({ source: "task", title: "Memory handling: RAG vs. notes", column: "doing", area: "Vault / AI", projectId: "p-hm" }),
   card({ source: "task", title: "Case study page for the board", column: "week", area: "Portfolio", projectId: "p-pf", due: inDays(5) }),
@@ -86,7 +94,7 @@ if (seed) {
   addCardLink(id("Case study page for the board"), id("Draft case study outline"), "duplicate", true);
 }
 
-function sampleBoard(): Omit<Board, "weekLabel" | "agentOptions"> {
+function sampleBoard(): Omit<Board, "weekLabel" | "agentOptions" | "timezone" | "velocity"> {
   const linksById = readAllCardLinks(true);
   const visibleCards = state.cards.map(c => ({ ...c,
     area: c.area ?? projects.find(p => p.id === c.projectId)?.area ?? null,
@@ -99,9 +107,13 @@ function sampleBoard(): Omit<Board, "weekLabel" | "agentOptions"> {
 
 const touch = (id: string, f: (c: Card) => Card) => { state.cards = state.cards.map(c => (c.id === id ? { ...f(c), sort: -Date.now() } : c)); };
 
-sampleBoard.move = async (id: string, column: Column) => touch(id, c => ({ ...c, column, status: column }));
+sampleBoard.move = async (id: string, column: Column, at?: string) =>
+  touch(id, c => ({ ...c, column, status: column, completedAt: column === "done" ? (at ?? new Date(Date.now()).toISOString()) : undefined }));
 sampleBoard.setContextUrl = (id: string, url: string | null) => writeContextUrl(id, true, url);
-sampleBoard.setApp = async (id: string, status: string) => touch(id, c => ({ ...c, status, column: appColumn(status, 0) ?? "waiting" }));
+sampleBoard.setApp = async (id: string, status: string) => touch(id, c => {
+  const column = appColumn(status, 0) ?? "waiting";
+  return { ...c, status, column, completedAt: column === "done" ? new Date(Date.now()).toISOString() : undefined };
+});
 sampleBoard.add = async (c: NewCard & { column: Column }) => {
   const added = card({ source: c.agent ? "agent" : "task", ...cardTitle(c.title), column: c.column, area: c.area ?? null, projectId: c.projectId ?? null, ...(c.parentId ? { parentId: c.parentId } : {}), agent: c.agent ?? undefined, request: c.request, priority: c.priority ?? undefined, due: c.due ?? undefined, start: c.start ?? undefined, end: (c.start && c.end) || undefined, sort: -Date.now() });
   state.cards.push(added);

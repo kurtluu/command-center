@@ -1,6 +1,7 @@
 // Board types and constants shared by the server modules and the page (no server imports here).
 
 import type { GithubPullState } from "./github-pr.ts";
+import type { CycleDates, CycleVelocity } from "./cycles.ts";
 
 export const COLUMNS = [
   { id: "backlog", name: "Backlog" },
@@ -79,7 +80,7 @@ export function isContextUrl(s: unknown): s is string {
 export type CardLinkKind = "blocks" | "blocked_by" | "duplicate";
 export type CardLinks = { blocks?: string[]; blockedBy?: string[]; duplicates?: string[] };
 
-export type Card = {
+export type Card = CycleDates & {
   links?: CardLinks;
   id: string; // Notion page id, or "app:<stable id>"
   source: "task" | "agent" | "app";
@@ -133,6 +134,8 @@ export type Board = {
   source: "notion" | "sample";
   columns: typeof COLUMNS;
   weekLabel: string;
+  timezone: string;
+  velocity: CycleVelocity[];
   areas: Area[];
   projects: Project[];
   agentOptions: ReturnType<typeof boardAgentOptions>;
