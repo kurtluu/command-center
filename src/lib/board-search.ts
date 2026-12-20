@@ -1,11 +1,12 @@
 import type { Card, Column, Project } from "./board-shared.ts";
 
-export type CardScope = { kind: "all" | "agents" | "apps" } | { kind: "area" | "project"; value: string };
+export type CardScope = { kind: "all" | "agents" | "apps" } | { kind: "area" | "project" | "agent"; value: string };
 
 export function matchesCardScope(card: Card, scope: CardScope) {
   switch (scope.kind) {
     case "all": return true;
     case "agents": return card.source === "agent";
+    case "agent": return card.agent === scope.value;
     case "apps": return card.source === "app";
     case "area": return card.area === scope.value || (scope.value === "Unsorted" && !card.area);
     case "project": return card.projectId === scope.value;
