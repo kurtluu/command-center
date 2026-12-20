@@ -167,4 +167,9 @@ SKIP_LAUNCHCTL=1 "$root/deploy/check-agent-git.sh" > "$scratch/output" 2>&1 ||
 if SKIP_LAUNCHCTL=1 GH_AUTH=0 "$root/deploy/check-agent-git.sh" > "$scratch/output" 2>&1; then
   fail "check-agent-git.sh passed with unauthenticated gh"
 fi
+rsync_app="$scratch/rsync-app"
+mkdir -p "$rsync_app/config"
+printf '{"board":{"agents":{"repoDir":"%s"}}}\n' "$APP_DIR" > "$rsync_app/config/command-center.json"
+APP_DIR="$rsync_app" SKIP_LAUNCHCTL=1 "$root/deploy/check-agent-git.sh" > "$scratch/output" 2>&1 ||
+  { cat "$scratch/output"; fail "check-agent-git.sh failed to use board.agents.repoDir"; }
 echo "PASS: check-agent-git.sh validates git/gh readiness"

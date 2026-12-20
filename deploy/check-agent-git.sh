@@ -6,7 +6,23 @@ export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
 export GIT_TERMINAL_PROMPT=0
 
 APP_DIR="${APP_DIR:-$HOME/command-center}"
-REPO_DIR="${REPO_DIR:-$APP_DIR}"
+cfg="$APP_DIR/config/command-center.json"
+if [[ -z "${REPO_DIR:-}" && -f "$cfg" ]] && command -v node >/dev/null 2>&1; then
+  configured_repo="$(node -e '
+    const fs = require("fs"), os = require("os"), path = require("path");
+    try {
+      const c = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+      const r = c?.board?.agents?.repoDir;
+      if (typeof r === "string" && r.trim()) {
+        const s = r.trim();
+        process.stdout.write(s.startsWith("~/") ? path.join(os.homedir(), s.slice(2)) : path.resolve(process.argv[2], s));
+      }
+    } catch {}
+  ' "$cfg" "$APP_DIR" || true)"
+  REPO_DIR="${configured_repo:-$APP_DIR}"
+else
+  REPO_DIR="${REPO_DIR:-$APP_DIR}"
+fi
 BRANCH="${BRANCH:-main}"
 
 failures=0
@@ -62,7 +78,6 @@ if [[ "${SKIP_LAUNCHCTL:-0}" != 1 ]] && [[ "$(uname -s)" == "Darwin" ]]; then
   fi
 fi
 
-cfg="$APP_DIR/config/command-center.json"
 if [[ -f "$cfg" ]]; then
   if grep -Eq '"repoProjectIds"[[:space:]]*:[[:space:]]*\[[[:space:]]*"' "$cfg"; then
     pass "board.agents.repoProjectIds is set in config/command-center.json"
