@@ -47,7 +47,7 @@ export async function queryDataSource(id: string, filter?: unknown, sorts?: unkn
 }
 
 export const getPage = (id: string) =>
-  call<NotionPage & { parent: { data_source_id?: string } }>(`/pages/${encodeURIComponent(id)}`, { method: "GET" });
+  call<NotionPage & { parent: { data_source_id?: string }; archived?: boolean; in_trash?: boolean }>(`/pages/${encodeURIComponent(id)}`, { method: "GET" });
 
 export async function selectOptions(dataSourceId: string, property: string): Promise<{ id: string; name: string }[]> {
   const source = await call<{ properties: Record<string, { select?: { options: { id: string; name: string }[] } }> }>(

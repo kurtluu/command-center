@@ -1,13 +1,15 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { findBoardCards, type CardScope } from "@/lib/board-search";
-import { APP_STATUSES, COMMENT_LIMIT, compareWeekCards, imageFileError, isLinusWebhookAgent, localDate, normalizeAgent, NOTION_HEX, PRIORITIES, PROJECT_COLORS, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
+import { activeBlockers, APP_STATUSES, COMMENT_LIMIT, compareWeekCards, imageFileError, isLinusWebhookAgent, localDate, normalizeAgent, NOTION_HEX, PRIORITIES, PROJECT_COLORS, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
 import AgentResultDialog from "./AgentResultDialog";
 import BoardJump from "./BoardJump";
 import BoardRunHistory from "./BoardRunHistory";
 import searchStyles from "./BoardSearch.module.css";
 import CardActivity from "./CardActivity";
 import CardImages, { ImagePicker, ImagePreview, pastedImages, uploadCardImage } from "./CardImages";
+import CardLinks from "./CardLinks";
+import linkStyles from "./CardLinks.module.css";
 import SplitCardDialog from "./SplitCardDialog";
 import { ago, useTheme, useUrlParam, ViewSwitch } from "./shell";
 
@@ -374,7 +376,7 @@ export default function BoardView() {
                     onToggle={() => { setJumpTarget(null); setOpen(o => (o === c.id ? null : c.id)); }}
                     onDragStart={() => setDragId(c.id)} onDragEnd={() => { setDragId(null); setOverCol(null); }}
                     onMove={col => move(c, col)} onAppStatus={s => setAppStatus(c, s)} onRun={followUp => run(c, followUp)} onEdit={() => setEditor(c)}
-                    onSplit={() => setSplitTarget(c)} onJump={jumpTo}
+                    onSplit={() => setSplitTarget(c)} onJump={jumpTo} cardsById={cardsById} onLinksChanged={load}
                     agentOptions={data.agentOptions} onAgent={async agent => { await saveCardEdits(c.id, { agent }); await load(); }}
                     onResult={() => setResultCard(c)}
                     onCancel={async () => {
@@ -432,10 +434,11 @@ function AgentBadge({ agent, running }: { agent: Card["agent"]; running?: boolea
   return <span className="ktag agent" data-agent={normalizeAgent(agent)}>{running ? "⟳ " : "⚙ "}{agent}</span>;
 }
 
-function CardView({ card: c, color, project, parent, subCards, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onSplit, onJump, onAgent, onDelete, onResult, onCancel, columns, fetchedAt, pasteEnabled, agentOptions }: {
+function CardView({ card: c, color, project, parent, subCards, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onSplit, onJump, cardsById, onLinksChanged, onAgent, onDelete, onResult, onCancel, columns, fetchedAt, pasteEnabled, agentOptions }: {
   card: Card; color: string; project?: Project; parent?: Card; subCards: Card[]; open: boolean; highlight: boolean; onToggle: () => void; onDragStart: () => void; onDragEnd: () => void;
   onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: (followUp?: string) => Promise<void>; onEdit: () => void; onSplit: () => void; onJump: (card: Card) => void; onDelete: () => void; onResult: () => void; columns: Board["columns"]; fetchedAt: number; pasteEnabled: boolean;
   agentOptions: Board["agentOptions"]; onAgent: (agent: Card["agent"] | null) => Promise<void>;
+  cardsById: Map<string, Card>; onLinksChanged: () => Promise<void>;
   onCancel: () => Promise<void>;
 }) {
   const [pendingAgent, setPendingAgent] = useState<NonNullable<Card["agent"]> | "" | null>(null);
@@ -455,6 +458,8 @@ function CardView({ card: c, color, project, parent, subCards, open, highlight, 
   const when = scheduleLabel(c.start, c.end);
   const hasSavedResult = c.source === "agent" && !isLinusWebhookAgent(c.agent);
   const doneSubs = subCards.filter(sub => sub.column === "done").length;
+  const blockerCount = activeBlockers(c, cardsById).length;
+  const blocksCount = c.links?.blocks?.length ?? 0;
   const changeAgent = async (agent: NonNullable<Card["agent"]> | "") => {
     setPendingAgent(agent);
     setAgentError("");
@@ -481,6 +486,9 @@ function CardView({ card: c, color, project, parent, subCards, open, highlight, 
           {project && <span className="ktag" style={{ color: project.color, borderColor: `color-mix(in srgb, ${project.color} 45%, transparent)` }}>{project.name}</span>}
           {!project && c.area && c.source !== "app" && <span className="ktag">{c.area}</span>}
           <AgentBadge agent={c.agent} running={running} />
+          {blockerCount > 0 && <span className={`ktag ${linkStyles.blocked}`}>Blocked ({blockerCount})</span>}
+          {blocksCount > 0 && <span className="ktag">Blocks {blocksCount}</span>}
+          {!!c.links?.duplicates?.length && <span className="ktag">Duplicate</span>}
           {subCards.length > 0 && (
             <span className={`ktag subcount ${doneSubs === subCards.length ? "done" : ""}`}>
               ↳ {doneSubs > 0 ? `${doneSubs}/${subCards.length} done` : `${subCards.length} sub ${subCards.length === 1 ? "card" : "cards"}`}
@@ -601,6 +609,7 @@ function CardView({ card: c, color, project, parent, subCards, open, highlight, 
             {!canFollowUp && notionLink}
           </div>
           {agentError && <p className="sub" role="alert" style={{ color: "var(--critical)" }}>{agentError}</p>}
+          {c.source !== "app" && <CardLinks card={c} cardsById={cardsById} onJump={onJump} onChanged={onLinksChanged} />}
           {c.source !== "app" && <CardImages id={c.id} pasteEnabled={pasteEnabled} />}
           <CardActivity id={c.id} fetchedAt={fetchedAt} />
         </div>

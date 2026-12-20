@@ -2,6 +2,7 @@ import { cancellable } from "./run-state.ts";
 import { AREAS, cardTitle, COLUMNS, isLinusWebhookAgent, localDate, NOTION_HEX, type Board, type Card, type CardEdits, type CardImage, type Column, type NewCard, type NewProject, type Project } from "./board-shared.ts";
 import { appColumn } from "./apps.ts";
 import { readContextUrl, writeContextUrl } from "./board-activity.ts";
+import { addCardLink, clearCardLinks, readAllCardLinks } from "./board-links.ts";
 
 // In-memory board for development without NOTION_TOKEN. Changes last until the server restarts.
 
@@ -56,7 +57,8 @@ follow_up: Next Friday
 Ask one channel to volunteer, draft the first digest by hand, and review it with two readers before automating collection. See the [Discord community moderation guide](https://discord.com/moderation) for guidance on working with channel moderators.
 `;
 
-if (!state.n) state.cards = [
+const seed = !state.n;
+if (seed) state.cards = [
   card({ source: "task", title: "Mock interview: system design", column: "week", area: "Job Search", priority: "High", due: inDays(2), start: `${inDays(1)}T10:00`, end: `${inDays(1)}T11:30` }),
   card({ source: "task", ...cardTitle("Read debriefs\nthree companies"), column: "backlog", area: "Job Search" }),
   card({ source: "task", title: "Board tab: drag and drop", column: "doing", area: "Side Projects", projectId: "p-cc" }),
@@ -78,10 +80,18 @@ if (!state.n) state.cards = [
   card({ source: "agent", title: "Triage weekly backlog and pick an agent", column: "week", area: "Vault / AI", projectId: "p-cc", agent: "Auto", request: "Pick whether Aifred, Claude Code, Antigravity, or Linus should handle this task and run it." }),
 ];
 
+if (seed) {
+  const id = (title: string) => state.cards.find(c => c.title === title)!.id;
+  addCardLink(id("Board tab: drag and drop"), id("Draft case study outline"), "blocks", true);
+  addCardLink(id("Case study page for the board"), id("Draft case study outline"), "duplicate", true);
+}
+
 function sampleBoard(): Omit<Board, "weekLabel" | "agentOptions"> {
+  const linksById = readAllCardLinks(true);
   const visibleCards = state.cards.map(c => ({ ...c,
     area: c.area ?? projects.find(p => p.id === c.projectId)?.area ?? null,
     contextUrl: readContextUrl(c.id, true),
+    links: linksById.get(c.id),
     ...(cancellable.has(c.id) ? { canCancelRun: true } : {}),
   }));
   return { source: "sample", columns: COLUMNS, areas: AREAS, projects: projects.map(p => ({ ...p })), cards: visibleCards, warnings: [], fetchedAt: Date.now() };
@@ -131,6 +141,7 @@ sampleBoard.remove = async (id: string) => {
     .filter(c => c.id !== id)
     .map(c => (c.parentId === id ? { ...c, parentId: undefined } : c));
   images.delete(id);
+  clearCardLinks(id, true);
 };
 sampleBoard.addProject = ({ name, area }: NewProject): Project => {
   const project = { id: `p-${crypto.randomUUID()}`, name, area: area ?? null, color: NOTION_HEX.gray, active: true, link: null, url: "#" };

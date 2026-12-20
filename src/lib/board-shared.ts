@@ -76,7 +76,11 @@ export function isContextUrl(s: unknown): s is string {
   return typeof s === "string" && /^https?:\/\//i.test(s.trim()) && URL.canParse(s);
 }
 
+export type CardLinkKind = "blocks" | "blocked_by" | "duplicate";
+export type CardLinks = { blocks?: string[]; blockedBy?: string[]; duplicates?: string[] };
+
 export type Card = {
+  links?: CardLinks;
   id: string; // Notion page id, or "app:<stable id>"
   source: "task" | "agent" | "app";
   title: string;
@@ -102,6 +106,25 @@ export type Card = {
   end?: string; // same form as start
   sort: number; // lower first within a column
 };
+
+export const normalizeCardId = (id: string) => id.replaceAll("-", "").toLowerCase();
+
+export function findCardById(id: string, cardsById: Map<string, Card>): Card | undefined {
+  const key = normalizeCardId(id);
+  return cardsById.get(id) ?? cardsById.get(key) ??
+    [...cardsById.values()].find(card => normalizeCardId(card.id) === key);
+}
+
+export function activeBlockers(card: Card, cardsById: Map<string, Card>): Card[] {
+  return (card.links?.blockedBy ?? []).flatMap(id => {
+    const blocker = findCardById(id, cardsById);
+    return blocker && blocker.column !== "done" ? [blocker] : [];
+  });
+}
+
+export function isCardBlocked(card: Card, cardsById: Map<string, Card>): boolean {
+  return activeBlockers(card, cardsById).length > 0;
+}
 
 export type Project = { id: string; name: string; area: string | null; color: string; active: boolean; link: string | null; url: string };
 export type Area = { name: string; color: string };
