@@ -10,6 +10,7 @@ import { getAppCards } from "../src/lib/apps.ts";
 import { recordActivity } from "../src/lib/board-activity.ts";
 import { boardRunOutput, listBoardRuns } from "../src/lib/board-runs.ts";
 import { addCardComment, getBoard, getCardActivity, moveCard } from "../src/lib/board.ts";
+import { cardCycle } from "../src/lib/cycles.ts";
 
 function useBoardConfig(t) {
   const dir = mkdtempSync(join(tmpdir(), "board-activity-"));
@@ -176,6 +177,7 @@ test("application activity uses stored IDs through sheet sorts, edits and identi
         assert.equal(data[0].range, "'Apps'!C4");
         assert.equal(data[1].range, "'Apps'!D4");
         rows[2][2] = data[0].values[0][0];
+        rows[2][3] = data[1].values[0][0];
       }
       return Response.json({});
     }
@@ -210,6 +212,19 @@ test("application activity uses stored IDs through sheet sorts, edits and identi
   assert.deepEqual([status.from, status.to, comment.text, migrated.text], ["Recruiter Screen", "HM Interview", "Ask about remote work", "Old but attributable"]);
   await assert.rejects(addCardComment("app:2", "Stale browser"), /No application card found/);
   assert.equal(assignments, 1, "existing IDs are reused");
+  const previousTZ = process.env.TZ;
+  process.env.TZ = "UTC";
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-03-09T06:30:00Z") });
+  try {
+    await moveCard(firstId, null, "Rejected");
+    assert.equal(first[3], "03/08");
+    const closed = (await getAppCards(config)).find(card => card.id === firstId);
+    assert.equal(cardCycle(closed, Date.now(), config.timezone).start, "2026-03-02");
+  } finally {
+    t.mock.timers.reset();
+    if (previousTZ === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTZ;
+  }
   const added = ["New application", "Engineer", "Pending"];
   rows.push(added);
   const originalIds = [first, second, third].map(row => row[26]);
@@ -218,4 +233,59 @@ test("application activity uses stored IDs through sheet sorts, edits and identi
   assert.ok(added[26]);
   assert.deepEqual([first, second, third].map(row => row[26]), originalIds);
   assert.equal(assignments, 2, "new rows get IDs without replacing existing ones");
+});
+
+test("application closures use the board calendar for Done visibility and velocity", async t => {
+  const { dir, config } = useBoardConfig(t);
+  config.sheet = { spreadsheetId: "cycle-sheet" };
+  config.board.apps = { tab: "Apps", closedDays: 1 };
+  const token = join(dir, "token.json");
+  writeFileSync(token, JSON.stringify({ client_id: "stub", refresh_token: "stub" }));
+  for (const [key, value] of Object.entries({ GOOGLE_TOKEN_PATH: token, TZ: "UTC" })) {
+    const before = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (before === undefined) delete process.env[key]; else process.env[key] = before; });
+  }
+  const header = ["Company", "Role", "Status", "Update", "Application ID", "Applied"];
+  const row = ["Example Inc.", "Engineer", "Recruiter Screen", "", "app-1"];
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    if (url === "https://oauth2.googleapis.com/token") return Response.json({ access_token: "stub", expires_in: 3600 });
+    if (url.startsWith("https://api.notion.com/")) return Response.json({ results: [] });
+    if (url.endsWith("/values:batchUpdate")) {
+      const { data } = JSON.parse(init.body);
+      [row[2], row[3]] = data.map(item => item.values[0][0]);
+      return Response.json({});
+    }
+    assert.ok(url.endsWith(encodeURIComponent("'Apps'!1:2000")));
+    return Response.json({ values: [header, row] });
+  });
+  const cases = [
+    { timezone: "America/Los_Angeles", now: "2026-03-09T06:30:00Z", date: "03/08", cycle: "2026-03-02" },
+    { timezone: "Asia/Tokyo", now: "2026-12-31T15:30:00Z", date: "01/01", cycle: "2026-12-28" },
+  ];
+  for (const { timezone, now, date, cycle } of cases) {
+    await t.test(timezone, async sub => {
+      config.timezone = timezone;
+      row[2] = "Recruiter Screen";
+      row[3] = "";
+      writeFileSync(process.env.COMMAND_CENTER_CONFIG, JSON.stringify(config));
+      sub.mock.timers.enable({ apis: ["Date"], now: Date.parse(now) });
+      const [app] = await getAppCards(config);
+      await moveCard(app.id, null, "Rejected");
+      assert.equal(row[3], date);
+      const board = await getBoard({ includePullRequests: false });
+      assert.equal(board.velocity.find(item => item.start === cycle)?.done, 1, "the closure counts in its board cycle");
+      assert.equal(board.cards.find(card => card.id === app.id)?.column, "done", "the closure is still visible in Done");
+    });
+  }
+  await t.test("a yearless leap day still ages out a Pending application in a non-leap year", async () => {
+    config.timezone = "America/Los_Angeles";
+    row[2] = "Pending";
+    row[3] = "";
+    row[5] = "02/29";
+    assert.deepEqual(await getAppCards(config, Date.parse("2026-04-15T12:00:00Z")), []);
+    const [recent] = await getAppCards(config, Date.parse("2026-03-03T12:00:00Z"));
+    assert.equal(recent?.column, "waiting");
+    assert.equal(recent.createdAt, "2026-03-01");
+  });
 });
