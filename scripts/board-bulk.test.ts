@@ -34,10 +34,16 @@ test("bulk requests use per-card endpoints and change only the requested fields"
   });
   assert.deepEqual(bulkCardRequest(card, { kind: "project", project: { id: "project-2", area: null } })?.body,
     { id: card.id, projectId: "project-2" });
-  assert.deepEqual(bulkCardRequest(card, { kind: "project", project: null })?.body, { id: card.id, projectId: null });
   assert.deepEqual(bulkCardRequest(card, { kind: "delete" }), {
     url: "/api/board/delete", method: "POST", body: { id: card.id },
   });
+});
+
+test("bulk unlinking saves the displayed area, which may be inherited from the project", () => {
+  assert.deepEqual(bulkCardRequest(card, { kind: "project", project: null })?.body,
+    { id: card.id, projectId: null, area: "Personal" });
+  assert.deepEqual(bulkCardRequest({ ...card, area: null }, { kind: "project", project: null })?.body,
+    { id: card.id, projectId: null });
 });
 
 test("bulk requests skip no-op changes, applications, and running cards", () => {

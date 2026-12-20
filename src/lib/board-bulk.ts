@@ -41,7 +41,7 @@ export function bulkCardRequest(card: Card, edit: BulkEdit) {
     case "project": {
       const projectId = edit.project?.id ?? null;
       if (card.projectId === projectId) return null;
-      const area = edit.project?.area;
+      const area = edit.project ? edit.project.area : card.area;
       return { url: "/api/board", method: "PATCH", body: { id, projectId, ...(area ? { area } : {}) } };
     }
     case "delete":
