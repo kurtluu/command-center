@@ -6,12 +6,15 @@ import { cardCycle, type CardCycle } from "@/lib/cycles";
 import AgentResultDialog from "./AgentResultDialog";
 import BoardCycles, { CardCycleTag } from "./BoardCycles";
 import BoardJump from "./BoardJump";
+import BoardNotifications from "./BoardNotifications";
 import BoardRunHistory from "./BoardRunHistory";
 import searchStyles from "./BoardSearch.module.css";
 import CardActivity from "./CardActivity";
 import CardImages, { ImagePicker, ImagePreview, pastedImages, uploadCardImage } from "./CardImages";
 import SplitCardDialog from "./SplitCardDialog";
 import { ago, useTheme, useUrlParam, ViewSwitch } from "./shell";
+import { useBoardNotifications } from "./useBoardNotifications";
+import { diffBoardNotifications } from "@/lib/board-notifications";
 
 // One Kanban for Notion tasks, applications and agent cards. Filters: an area, a project, Agents or Applications.
 // Tasks and agent cards drag between columns (or move from the card's details); applications change status
@@ -42,14 +45,25 @@ const filterKey = (f: CardScope) => (f.kind === "area" || f.kind === "project" ?
 function useBoard() {
   const [data, setData] = useState<Board | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { notices, addNotices, markRead } = useBoardNotifications();
+  const previous = useRef<Board | null>(null);
+  const request = useRef(0);
+  const applied = useRef(0);
   const load = useCallback(async () => {
+    const sequence = ++request.current;
     try {
       const res = await fetch("/api/board", { cache: "no-store" });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || res.statusText);
+      if (sequence < applied.current) return;
+      applied.current = sequence;
+      addNotices(diffBoardNotifications(previous.current, json));
+      previous.current = json;
       setData(json); setError(null);
-    } catch (e) { setError((e as Error).message); }
-  }, []);
+    } catch (e) {
+      if (sequence >= applied.current) setError((e as Error).message);
+    }
+  }, [addNotices]);
   const anyRunning = data?.cards.some(c => c.status === "Running") ?? false;
   useEffect(() => {
     const first = setTimeout(load, 0);
@@ -58,7 +72,7 @@ function useBoard() {
     window.addEventListener("focus", onFocus);
     return () => { clearTimeout(first); clearInterval(id); window.removeEventListener("focus", onFocus); };
   }, [load, anyRunning]);
-  return { data, setData, error, setError, load };
+  return { data, setData, error, setError, load, notices, markRead };
 }
 
 async function writeBoard<T = unknown>(url: string, body: unknown, method = "POST"): Promise<T> {
@@ -73,7 +87,7 @@ async function saveCardEdits(id: string, edits: CardEdits) {
 }
 
 export default function BoardView() {
-  const { data, setData, error, setError, load } = useBoard();
+  const { data, setData, error, setError, load, notices, markRead } = useBoard();
   const [theme, toggleTheme] = useTheme();
   const [f, setF] = useUrlParam("f");
   const filter = useMemo(() => parseFilter(f), [f]);
@@ -258,6 +272,10 @@ export default function BoardView() {
           {error ? `Error · ${error}` : data.source === "notion" ? `Notion synced · ${ago(data.fetchedAt)}` : "Sample board"}
         </span>
         <button className="ghost" onClick={toggleTheme}>{theme === "dark" ? "Light" : "Dark"} mode</button>
+        <BoardNotifications notices={notices} cardIds={cardsById} onRead={markRead} onOpenCard={id => {
+          const card = cardsById.get(id);
+          if (card) jumpTo(card);
+        }} />
       </header>
 
       {data.source === "sample" && <div className="banner board-banner">Sample cards. Connect Notion to see your real board: set <code>NOTION_TOKEN</code> in <code>.env.local</code> and share To-Do&apos;s Kanban and Projects with the integration. Changes here only last until the server restarts.</div>}
@@ -388,7 +406,7 @@ export default function BoardView() {
                       try { await writeBoard("/api/board/cancel", { id: c.id }); }
                       finally { await load(); }
                     }}
-                    onDelete={() => setPendingDelete({ kind: "card", card: c })} columns={data.columns} fetchedAt={data.fetchedAt}
+                    onDelete={() => setPendingDelete({ kind: "card", card: c })} columns={data.columns} fetchedAt={data.fetchedAt} onComment={load}
                     pasteEnabled={!editor && !splitTarget && !addingProject && !colorProject && !jumpOpen && !pendingDelete && !resultCard} />
                 ))}
                 {cards.length === 0 && <div className="col-empty">{dragId ? "Drop here" : "Nothing here"}</div>}
@@ -439,12 +457,13 @@ function AgentBadge({ agent, running }: { agent: Card["agent"]; running?: boolea
   return <span className="ktag agent" data-agent={normalizeAgent(agent)}>{running ? "⟳ " : "⚙ "}{agent}</span>;
 }
 
-function CardView({ card: c, cycle, color, project, parent, subCards, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onSplit, onJump, onAgent, onDelete, onResult, onCancel, columns, fetchedAt, pasteEnabled, agentOptions }: {
+function CardView({ card: c, cycle, color, project, parent, subCards, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onSplit, onJump, onAgent, onDelete, onResult, onCancel, onComment, columns, fetchedAt, pasteEnabled, agentOptions }: {
   cycle: CardCycle;
   card: Card; color: string; project?: Project; parent?: Card; subCards: Card[]; open: boolean; highlight: boolean; onToggle: () => void; onDragStart: () => void; onDragEnd: () => void;
   onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: (followUp?: string) => Promise<void>; onEdit: () => void; onSplit: () => void; onJump: (card: Card) => void; onDelete: () => void; onResult: () => void; columns: Board["columns"]; fetchedAt: number; pasteEnabled: boolean;
   agentOptions: Board["agentOptions"]; onAgent: (agent: Card["agent"] | null) => Promise<void>;
   onCancel: () => Promise<void>;
+  onComment: () => void;
 }) {
   const [pendingAgent, setPendingAgent] = useState<NonNullable<Card["agent"]> | "" | null>(null);
   const [agentError, setAgentError] = useState("");
@@ -611,7 +630,7 @@ function CardView({ card: c, cycle, color, project, parent, subCards, open, high
           </div>
           {agentError && <p className="sub" role="alert" style={{ color: "var(--critical)" }}>{agentError}</p>}
           {c.source !== "app" && <CardImages id={c.id} pasteEnabled={pasteEnabled} />}
-          <CardActivity id={c.id} fetchedAt={fetchedAt} />
+          <CardActivity id={c.id} fetchedAt={fetchedAt} onComment={onComment} />
         </div>
       )}
     </article>

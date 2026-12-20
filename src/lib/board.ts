@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { appDoneSince, getAppActivityId, getAppCards, setAppStatus } from "./apps.ts";
+import { notificationActivity } from "./board-notifications.ts";
 import { loadConfig } from "./config.ts";
 import { claimAutoRun, clearParentIdReferences, correctTransitionTime, deleteActivityComment, hasAutoRunClaim, readActivity, readContextUrl, readParentId, recordActivity, recordTransition, writeContextUrl, writeParentId } from "./board-activity.ts";
 import { COLUMN_TO_STATUS, INTERRUPTED, STATUS_TO_COLUMN, TASK_PROPERTIES as P, taskCardFields, taskDue, taskPriority, taskStatus } from "./board-notion.ts";
@@ -214,16 +215,29 @@ export async function deleteProject(id: string): Promise<void> {
   await trashPage(page.id);
 }
 
-export async function getBoard({ includePullRequests = true } = {}): Promise<Board> {
+function withNotificationActivity(cards: Card[], sample: boolean) {
+  for (const card of cards) {
+    const key = sample || card.source === "app" ? card.id : taskActivityKey(card.id);
+    try {
+      const activity = notificationActivity(readActivity(key, sample), card);
+      if (activity.length) card.notificationActivity = activity;
+    } catch (error) {
+      console.error(`[board] Could not read notification activity for ${card.id}:`, error);
+    }
+  }
+}
+
+export async function getBoard({ includePullRequests = true, includeNotificationActivity = false } = {}): Promise<Board> {
+  const now = Date.now();
   const config = loadConfig();
   const b = config.board;
   if (!b) throw new Error("No board section in config/command-center.json");
   const { timezone } = config;
-  const now = Date.now();
   const weekLabel = weekRangeLabel(now, timezone);
   const agentOptions = boardAgentOptions(b.agentModels);
   if (!hasNotion()) {
     const board = sampleBoard();
+    if (includeNotificationActivity) withNotificationActivity(board.cards, true);
     return { ...board, weekLabel, timezone, agentOptions, velocity: cycleVelocity(board.cards, now, timezone), fetchedAt: now };
   }
 
@@ -285,6 +299,7 @@ export async function getBoard({ includePullRequests = true } = {}): Promise<Boa
   }
   catch (e) { warnings.push(`Applications aren't shown: ${(e as Error).message}.`); }
   await pullRequests;
+  if (includeNotificationActivity) withNotificationActivity(cards, false);
 
   return { source: "notion", columns: COLUMNS, weekLabel, timezone, velocity: cycleVelocity(completed, now, timezone),
     areas: AREAS, projects, agentOptions, cards, warnings, fetchedAt: now };
@@ -796,7 +811,7 @@ export async function beginAutoRun(id: string, selection?: AutoRunSelection): Pr
 }
 
 /** Used by the agent runner: status + result text on an agent card. */
-export async function setAgentState(id: string, status: AgentStatus, result?: string, saved?: { text: string; file?: string }): Promise<void> {
+export async function setAgentState(id: string, status: AgentStatus, result?: string, saved?: { text: string; file?: string }, reason?: "dispatched"): Promise<void> {
   const sample = !hasNotion();
   const key = sample ? id : taskActivityKey(id);
   await writeStatusInOrder(key, async () => {
@@ -809,7 +824,7 @@ export async function setAgentState(id: string, status: AgentStatus, result?: st
       from = taskStatus(page);
       await updateAgentPage(page, status, result);
     }
-    recordTransition(key, sample, from, status, saved ?? (result ? { text: result } : undefined));
+    recordTransition(key, sample, from, status, saved ?? (result ? { text: result } : undefined), undefined, reason);
   });
 }
 
