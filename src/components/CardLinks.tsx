@@ -84,7 +84,11 @@ export default function CardLinks({ card, cardsById, onJump, onChanged }: {
           </select>
           <select aria-label="Linked card" value={toId} disabled={busy || !choices.length} onChange={e => setToId(e.target.value)}>
             <option value="">{choices.length ? "Choose a card" : "No other cards"}</option>
-            {choices.map(other => <option key={other.id} value={other.id}>{other.title}</option>)}
+            {choices.map(other => (
+              <option key={other.id} value={other.id}>
+                {other.title}{other.subtitle ? ` — ${other.subtitle}` : ""}
+              </option>
+            ))}
           </select>
           <div className={styles.actions}>
             <button type="submit" className="primary" disabled={!toId || busy}>Add</button>
