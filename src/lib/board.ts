@@ -3,6 +3,7 @@ import { appDoneSince, getAppActivityId, getAppCards, setAppStatus } from "./app
 import { notificationActivity } from "./board-notifications.ts";
 import { loadConfig } from "./config.ts";
 import { claimAutoRun, clearParentIdReferences, correctTransitionTime, deleteActivityComment, hasAutoRunClaim, readActivity, readContextUrl, readParentId, recordActivity, recordTransition, writeContextUrl, writeParentId } from "./board-activity.ts";
+import { addCardLink, clearCardLinks, readAllCardLinks, readCardLinks, removeCardLink } from "./board-links.ts";
 import { COLUMN_TO_STATUS, INTERRUPTED, STATUS_TO_COLUMN, TASK_PROPERTIES as P, taskCardFields, taskDue, taskPriority, taskStatus } from "./board-notion.ts";
 import { cycleHistorySince, cycleVelocity } from "./cycles.ts";
 import { displayDispatchResult, emmyPrMarker } from "./emmy-pr.ts";
@@ -13,7 +14,7 @@ import { buildRoadmap, type RoadmapCard } from "./roadmap.ts";
 import { cancellable, isRunning } from "./run-state.ts";
 import { localParts, parseIsoDate, weekRangeLabel, zonedToUtc } from "./time.ts";
 import type { AppConfig } from "./types.ts";
-import { AGENTS, AREAS, boardAgentOptions, compareWeekCards, COLUMNS, COMMENT_LIMIT, imageFileError, isContextUrl, isDueDate, isLinusWebhookAgent, normalizeAgent, NOTION_HEX, PRIORITIES, PROJECT_COLORS, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type Column, type NewCard, type NewProject, type Project, type RoutableAgentName, type SubCardDraft } from "./board-shared.ts";
+import { activeBlockers, AGENTS, AREAS, boardAgentOptions, compareWeekCards, COLUMNS, COMMENT_LIMIT, imageFileError, isContextUrl, isDueDate, isLinusWebhookAgent, normalizeAgent, normalizeCardId, NOTION_HEX, PRIORITIES, PROJECT_COLORS, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type CardLinkKind, type Column, type NewCard, type NewProject, type Project, type RoutableAgentName, type SubCardDraft } from "./board-shared.ts";
 
 // One Kanban for Notion tasks, Apps-sheet applications and agent cards. Each source stays its own source of
 // truth: this module maps its statuses onto the shared columns, and maps a move back to a status.
@@ -23,7 +24,7 @@ export type { Area, Board, Card, CardEdits, Column, NewCard, Priority, Project, 
 
 const OPTIONAL_CARD_PROPERTIES = [P.priority, P.due, P.schedule, P.contextUrl, P.parent, P.completed];
 
-const taskActivityKey = (id: string) => id.replaceAll("-", "").toLowerCase();
+const taskActivityKey = normalizeCardId;
 const sampleStatus = (card: Card) => card.status === card.column ? COLUMN_TO_STATUS[card.column] : card.status;
 
 const g = globalThis as typeof globalThis & { __ccStatusWrites?: Map<string, Promise<void>>; __ccPrMergeLoop?: boolean };
@@ -265,7 +266,10 @@ export async function getBoard({ includePullRequests = true, includeNotification
   ]);
   const projects = projectPages.map(projectFrom);
   const byId = new Map(projects.map(p => [p.id, p]));
-  const cards = taskPages.map(p => taskCard(p, byId, timezone));
+  const linksById = readAllCardLinks(false);
+  const cards: Card[] = taskPages.map(p => ({
+    ...taskCard(p, byId, timezone), links: linksById.get(normalizeCardId(p.id)),
+  }));
   const visibleIds = new Set(taskPages.map(p => p.id));
   const completed: Pick<Card, "column" | "completedAt">[] = [
     ...cards,
@@ -480,12 +484,63 @@ export async function findNotionTaskIdByTitle(title: string): Promise<string> {
     : await findTaskTitleCandidates(tasks, title));
 }
 
+function isBoardTaskDataSource(dataSourceId: string | undefined, tasks: string) {
+  return dataSourceId?.replaceAll("-", "") === tasks.replaceAll("-", "");
+}
+
 async function getBoardTask(id: string) {
   const tasks = loadConfig().board?.notion.tasks;
   if (!tasks) throw new Error("No tasks data source configured");
   const page = await getPage(id);
-  if (page.parent.data_source_id?.replaceAll("-", "") !== tasks.replaceAll("-", "")) throw new Error("Not a board task");
+  if (!isBoardTaskDataSource(page.parent.data_source_id, tasks)) throw new Error("Not a board task");
   return page;
+}
+
+async function cardLinkTarget(id: string, sample: boolean): Promise<string> {
+  const key = normalizeCardId(id);
+  if (!key || key.startsWith("app:")) throw new Error("Pick two task or agent cards");
+  if (sample) {
+    const card = sampleBoard().cards.find(c => normalizeCardId(c.id) === key);
+    if (!card) throw new Error("No board card found");
+    return card.id;
+  }
+  const page = await getBoardTask(id);
+  if (page.archived || page.in_trash) throw new Error("No board card found");
+  return page.id;
+}
+
+export async function addBoardCardLink(fromId: string, toId: string, kind: CardLinkKind) {
+  const sample = !hasNotion();
+  const [from, to] = await Promise.all([cardLinkTarget(fromId, sample), cardLinkTarget(toId, sample)]);
+  addCardLink(from, to, kind, sample);
+}
+
+export async function removeBoardCardLink(fromId: string, toId: string, kind: CardLinkKind) {
+  if (typeof fromId !== "string" || typeof toId !== "string") throw new Error("Pick two task or agent cards");
+  removeCardLink(fromId.trim(), toId.trim(), kind, !hasNotion());
+}
+
+export async function getActiveBlockerIds(id: string): Promise<string[]> {
+  const sample = !hasNotion();
+  const links = readCardLinks(id, sample);
+  if (!links?.blockedBy?.length) return [];
+  if (sample) {
+    const cardsById = new Map(sampleBoard().cards.map(card => [normalizeCardId(card.id), card]));
+    const card = cardsById.get(normalizeCardId(id));
+    return card ? activeBlockers(card, cardsById).map(blocker => blocker.id) : [];
+  }
+  const tasks = loadConfig().board?.notion.tasks;
+  if (!tasks) return [];
+  const blockers = await Promise.all(links.blockedBy.map(async blockerId => {
+    try {
+      const page = await getPage(blockerId);
+      if (isBoardTaskDataSource(page.parent.data_source_id, tasks) &&
+          !page.archived && !page.in_trash && taskStatus(page) !== COLUMN_TO_STATUS.done) return page.id;
+    } catch (err) {
+      if (!(err instanceof Error) || !err.message.startsWith("Notion 404:")) throw err;
+    }
+  }));
+  return blockers.filter(id => id !== undefined);
 }
 
 async function activityTarget(id: string) {
@@ -706,6 +761,7 @@ export async function deleteCard(id: string): Promise<void> {
   await trashPage(page.id);
   writeParentId(taskActivityKey(page.id), false, null);
   clearParentIdReferences(page.id, false);
+  clearCardLinks(page.id, false);
 }
 
 type AgentStatus = "Running" | "Needs review" | "Waiting";
@@ -783,9 +839,11 @@ export async function listWeekAutoCards(): Promise<(Card & { version: string })[
     ],
   });
   const projects = new Map<string, Project>();
-  return pages.filter(isUnrunAuto).map(page => ({
-    ...taskCard(page, projects, config.timezone), version: autoRunVersion(page),
-  })).sort(compareWeekCards);
+  const candidates = await Promise.all(pages.filter(isUnrunAuto).map(async page =>
+    (await getActiveBlockerIds(page.id)).length ? undefined : {
+      ...taskCard(page, projects, config.timezone), version: autoRunVersion(page),
+    }));
+  return candidates.filter(card => card !== undefined).sort(compareWeekCards);
 }
 
 export async function beginAutoRun(id: string, selection?: AutoRunSelection): Promise<Card | undefined> {
@@ -801,7 +859,7 @@ export async function beginAutoRun(id: string, selection?: AutoRunSelection): Pr
         projects.set(project.id, projectFrom(project));
       }
     }
-    if (!claimAutoRun(key)) return;
+    if ((await getActiveBlockerIds(page.id)).length || !claimAutoRun(key)) return;
     await updateAgentPage(page, "Running", "", selection?.agent);
     recordTransition(key, false, taskStatus(page), "Running");
     card = taskCard(page, projects, config.timezone);

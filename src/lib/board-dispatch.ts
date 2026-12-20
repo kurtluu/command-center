@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { assertAgentConfigured, startRoutedRun } from "./agents.ts";
 import { clearAutoFollowUp } from "./board-activity.ts";
-import { ActiveCardRunError, editCard, findNotionTaskIdByTitle, moveCard, setCardContextUrl, TaskTitleMatchError } from "./board.ts";
+import { ActiveCardRunError, editCard, findNotionTaskIdByTitle, getActiveBlockerIds, moveCard, setCardContextUrl, TaskTitleMatchError } from "./board.ts";
 import { isContextUrl, resolveRoutableAgent, ROUTABLE_AGENTS, type RoutableAgentName } from "./board-shared.ts";
 import { hasNotion } from "./notion.ts";
 
@@ -34,6 +34,7 @@ export async function dispatchCard(input: { id: string; agent: RoutableAgentName
   const id = input.id.trim();
   if (!id || id.startsWith("app:")) throw new Error("Pick a task or agent card to dispatch");
   const shouldRun = input.run ?? input.agent !== "Linus";
+  if (shouldRun && (await getActiveBlockerIds(id)).length) throw new Error("Card is blocked by incomplete dependencies");
   if (shouldRun) assertAgentConfigured(input.agent);
   const cardId = await editCard(id, { agent: input.agent });
   if (input.contextUrl) await setCardContextUrl(cardId, input.contextUrl);
