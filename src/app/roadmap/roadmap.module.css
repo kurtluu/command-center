@@ -1,0 +1,48 @@
+.panel { padding: 0; }
+.intro { padding: 24px 26px 14px; }
+.intro h2 { margin: 0 0 4px; font-size: 26px; letter-spacing: -0.025em; }
+.intro p, .empty { color: var(--ink-2); margin: 0; }
+.empty { padding: 12px 26px 24px; }
+.description {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 0 26px 15px; color: var(--ink-2); font-size: 12px;
+}
+.scroll { overflow-x: auto; border-radius: 0 0 15px 15px; }
+.timeline { width: 100%; min-width: 690px; border-collapse: collapse; table-layout: fixed; }
+.timeline th, .timeline td { text-align: left; vertical-align: middle; border-top: 1px solid var(--border); }
+.timeline thead { background: var(--glass-2); color: var(--ink-2); font-size: 12px; }
+.timeline th { width: 214px; padding: 12px 18px 12px 26px; font-weight: 550; }
+.timeline td, .timeline thead th:last-child { width: auto; padding: 12px 26px 12px 20px; border-left: 1px solid var(--border); }
+.axis { position: relative; height: 18px; }
+.axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.project { display: flex; align-items: baseline; gap: 8px; overflow-wrap: anywhere; }
+.project span { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: var(--project-color); }
+.projectMeta, .progress, .dates { color: var(--ink-2); font-size: 12px; font-weight: 400; }
+.projectMeta:empty { display: none; }
+.progress { display: flex; justify-content: space-between; gap: 8px; margin: 8px 0 4px; }
+.meter { height: 4px; }
+.meter, .bar { background: var(--track); border-radius: 999px; overflow: hidden; }
+.meter span, .bar span { display: block; height: 100%; border-radius: inherit; background: var(--project-color); }
+.rail { position: relative; height: 25px; }
+.tick { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--border); }
+.bar {
+  position: absolute; top: 6px; height: 13px; min-width: 1px;
+  background: color-mix(in srgb, var(--project-color) 28%, var(--track));
+}
+.marker {
+  position: absolute; top: 8px; width: 9px; height: 9px; border: 1px solid var(--card);
+  background: var(--ink); border-radius: 1px; transform: translateX(-50%) rotate(45deg);
+}
+.milestones { display: flex; flex-wrap: wrap; gap: 5px; list-style: none; margin: 6px 0 0; padding: 0; }
+.milestones li {
+  display: flex; align-items: baseline; gap: 6px; padding: 2px 7px; border: 1px solid var(--border);
+  background: var(--glass-2); border-radius: 6px; font-size: 11px; min-width: 0; overflow-wrap: anywhere;
+}
+.milestones time { color: var(--ink-2); white-space: nowrap; }
+.milestones li > span { color: var(--project-color); }
+.visuallyHidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 600px) {
+  .intro { padding: 18px 16px 12px; }
+  .description { padding-inline: 16px; }
+  .timeline th { width: 150px; padding-inline: 12px; }
+}

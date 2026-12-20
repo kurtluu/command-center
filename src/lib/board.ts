@@ -8,6 +8,7 @@ import { displayDispatchResult, emmyPrMarker } from "./emmy-pr.ts";
 import { findGithubPullByMarker, getBoardPullState, githubPullPath, isGithubPullMerged } from "./github-pr.ts";
 import { createPage, deleteBlock, getPage, hasNotion, listImageBlocks, type NotionPage, queryDataSource, read, selectOptions, trashPage, updatePage, uploadImageBlock, write } from "./notion.ts";
 import { sampleBoard } from "./board-sample.ts";
+import { buildRoadmap, type RoadmapCard } from "./roadmap.ts";
 import { cancellable, isRunning } from "./run-state.ts";
 import { localParts, parseIsoDate, weekRangeLabel, zonedToUtc } from "./time.ts";
 import type { AppConfig } from "./types.ts";
@@ -130,6 +131,25 @@ function projectFrom(p: NotionPage): Project {
     color: NOTION_HEX[(read.select(p, "Color") || "gray").toLowerCase()] ?? NOTION_HEX.gray,
     active: read.checkbox(p, "Active"), link: read.url(p, "Link"), url: p.url,
   };
+}
+
+export async function getRoadmap() {
+  if (!hasNotion()) {
+    const { projects, cards } = sampleBoard();
+    return { ...buildRoadmap(projects, cards), source: "sample" as const };
+  }
+
+  const { board, timezone } = loadConfig();
+  if (!board) throw new Error("No board section in config/command-center.json");
+  const [projectPages, taskPages] = await Promise.all([
+    queryDataSource(board.notion.projects, undefined, undefined, { maxRows: Infinity }),
+    queryDataSource(board.notion.tasks, { property: P.project, relation: { is_not_empty: true } }, undefined, { maxRows: Infinity }),
+  ]);
+  const cards = taskPages.map((page): RoadmapCard => {
+    const { id, title, column, due } = taskCardFields(page, { inProcess: false });
+    return { id, title, column, due, projectId: read.relation(page, P.project)[0] ?? null, ...scheduleOf(page, timezone) };
+  });
+  return { ...buildRoadmap(projectPages.map(projectFrom), cards), source: "notion" as const };
 }
 
 export async function createProject(input: NewProject): Promise<Project> {
