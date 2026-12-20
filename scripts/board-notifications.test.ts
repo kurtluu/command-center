@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { addCardComment, createCard, getBoard, setAgentState } from "../src/lib/board.ts";
-import { appendBoardNotifications, diffBoardNotifications, notificationActivity } from "../src/lib/board-notifications.ts";
+import { diffBoardNotifications, mergeBoardNotifications, notificationActivity } from "../src/lib/board-notifications.ts";
 import { COLUMNS } from "../src/lib/board-shared.ts";
 import type { Board, Card } from "../src/lib/board-shared.ts";
 
@@ -32,7 +32,16 @@ test("a run that starts and finishes between polls and each new comment generate
   const incoming = diffBoardNotifications(snapshot([card]), snapshot([{ ...card, notificationActivity: activity }], now));
   assert.deepEqual(incoming.map(({ id, kind }) => [id, kind]), [["new", "comment"], ["finish", "agent-finished"]]);
   const read = incoming.map(notice => ({ ...notice, read: true }));
-  assert.deepEqual(appendBoardNotifications(read, incoming), read);
+  assert.deepEqual(mergeBoardNotifications(read, incoming), mergeBoardNotifications([], read));
+});
+
+test("merging two tab snapshots preserves both tabs' new notices and read state in either order", () => {
+  const shared = { id: "shared", cardId: card.id, title: card.title, kind: "comment", at: eventTime, read: false } as const;
+  const left = { ...shared, id: "left", at: new Date(since + 2000).toISOString() };
+  const right = { ...shared, id: "right", at: new Date(since + 3000).toISOString() };
+  const read = { ...shared, read: true };
+  assert.deepEqual(mergeBoardNotifications([left, shared], [right, read]), [right, left, read]);
+  assert.deepEqual(mergeBoardNotifications([right, read], [left, shared]), [right, left, read]);
 });
 
 test("only a confirmed merge notifies, including when the merge poller links and moves the card in one poll", () => {

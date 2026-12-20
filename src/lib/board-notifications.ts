@@ -46,7 +46,13 @@ export function diffBoardNotifications(previous: Board | null, next: Board): Boa
   return notices.sort((a, b) => b.at.localeCompare(a.at));
 }
 
-export function appendBoardNotifications(current: BoardNotification[], incoming: BoardNotification[]) {
-  const seen = new Set(current.map(notice => notice.id));
-  return [...incoming.filter(notice => !seen.has(notice.id)), ...current].slice(0, NOTIFICATION_LIMIT);
+export function mergeBoardNotifications(current: BoardNotification[], incoming: BoardNotification[]) {
+  const byId = new Map(current.map(notice => [notice.id, notice]));
+  for (const notice of incoming) {
+    const existing = byId.get(notice.id);
+    if (!existing) byId.set(notice.id, notice);
+    else if (notice.read && !existing.read) byId.set(notice.id, { ...existing, read: true });
+  }
+  return [...byId.values()].sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || a.id.localeCompare(b.id))
+    .slice(0, NOTIFICATION_LIMIT);
 }
