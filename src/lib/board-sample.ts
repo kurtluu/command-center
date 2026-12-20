@@ -57,25 +57,25 @@ Ask one channel to volunteer, draft the first digest by hand, and review it with
 `;
 
 if (!state.n) state.cards = [
-  card({ source: "task", title: "Mock interview: system design", column: "week", area: "Job Search", priority: "High", due: inDays(2), start: `${inDays(1)}T10:00`, end: `${inDays(1)}T11:30` }),
-  card({ source: "task", ...cardTitle("Read debriefs\nthree companies"), column: "backlog", area: "Job Search" }),
-  card({ source: "task", title: "Board tab: drag and drop", column: "doing", area: "Side Projects", projectId: "p-cc" }),
-  card({ source: "task", title: "Weather card", column: "done", area: "Side Projects", projectId: "p-cc" }),
-  card({ source: "task", title: "Planner prompt: fewer fun builds", column: "backlog", area: "Vault / AI", projectId: "p-ns" }),
-  card({ source: "task", title: "Memory handling: RAG vs. notes", column: "doing", area: "Vault / AI", projectId: "p-hm" }),
-  card({ source: "task", title: "Case study page for the board", column: "week", area: "Portfolio", projectId: "p-pf", due: inDays(5) }),
-  card({ source: "task", title: "Book dentist", column: "backlog", area: "Personal" }),
-  card({ source: "task", title: "Return shoes", column: "waiting", area: "Personal" }),
-  card({ source: "agent", title: "Research the next interviewer", column: "backlog", area: "Job Search", agent: "Claude Code", request: "Find the interviewer's background and write 5 tailored questions to ask." }),
-  card({ source: "agent", title: "Draft case study outline", column: "week", area: "Portfolio", projectId: "p-pf", priority: "Medium", due: inDays(4), start: inDays(0), end: inDays(3), agent: "Antigravity", request: "Outline the Command Center case study with architecture notes and screenshots to capture." }),
-  card({ source: "agent", title: "Review the case study outline", column: "waiting", status: "Waiting", area: "Portfolio", projectId: "p-pf", agent: "Linus", request: "Suggest improvements to the Command Center case study outline.", contextUrl: "https://app.devin.ai/sessions/428b8e67e7fa43d6981bc0434697347c" }),
-  card({ source: "agent", title: "Summarize this week's Discord ideas", column: "waiting", status: "Needs review", area: "Vault / AI", agent: "Aifred", meta: "Agent finished · review the result", result: discordResult }),
+  card({ source: "task", title: "Mock interview: system design", column: "week", area: "Job Search", priority: "High", estimate: 5, due: inDays(2), start: `${inDays(1)}T10:00`, end: `${inDays(1)}T11:30` }),
+  card({ source: "task", ...cardTitle("Read debriefs\nthree companies"), column: "backlog", area: "Job Search", estimate: 2 }),
+  card({ source: "task", title: "Board tab: drag and drop", column: "doing", area: "Side Projects", projectId: "p-cc", estimate: 5 }),
+  card({ source: "task", title: "Weather card", column: "done", area: "Side Projects", projectId: "p-cc", estimate: 3 }),
+  card({ source: "task", title: "Planner prompt: fewer fun builds", column: "backlog", area: "Vault / AI", projectId: "p-ns", estimate: 2 }),
+  card({ source: "task", title: "Memory handling: RAG vs. notes", column: "doing", area: "Vault / AI", projectId: "p-hm", estimate: 8 }),
+  card({ source: "task", title: "Case study page for the board", column: "week", area: "Portfolio", projectId: "p-pf", estimate: 5, due: inDays(5) }),
+  card({ source: "task", title: "Book dentist", column: "backlog", area: "Personal", estimate: 1 }),
+  card({ source: "task", title: "Return shoes", column: "waiting", area: "Personal", estimate: 1 }),
+  card({ source: "agent", title: "Research the next interviewer", column: "backlog", area: "Job Search", estimate: 2, agent: "Claude Code", request: "Find the interviewer's background and write 5 tailored questions to ask." }),
+  card({ source: "agent", title: "Draft case study outline", column: "week", area: "Portfolio", projectId: "p-pf", priority: "Medium", estimate: 3, due: inDays(4), start: inDays(0), end: inDays(3), agent: "Antigravity", request: "Outline the Command Center case study with architecture notes and screenshots to capture." }),
+  card({ source: "agent", title: "Review the case study outline", column: "waiting", status: "Waiting", area: "Portfolio", projectId: "p-pf", estimate: 2, agent: "Linus", request: "Suggest improvements to the Command Center case study outline.", contextUrl: "https://app.devin.ai/sessions/428b8e67e7fa43d6981bc0434697347c" }),
+  card({ source: "agent", title: "Summarize this week's Discord ideas", column: "waiting", status: "Needs review", area: "Vault / AI", estimate: 3, agent: "Aifred", meta: "Agent finished · review the result", result: discordResult }),
   card({ source: "app", title: "Acme Voice AI", subtitle: "Solutions Engineer", column: "doing", status: "HM Interview", area: "Job Search", meta: "Next: HM interview · 12/10" }),
   card({ source: "app", title: "Example Labs", subtitle: "Forward Deployed Engineer", column: "waiting", status: "Pending", area: "Job Search", meta: "Applied 12/01" }),
   card({ source: "app", title: "Sample Corp", subtitle: "Sales Engineer", column: "done", status: "Rejected", area: "Job Search", meta: "Applied 11/18" }),
-  card({ source: "task", title: "Send thank-you notes", column: "week", area: "Job Search", priority: "High", due: inDays(-1) }),
-  card({ source: "task", title: "Renew passport", column: "week", area: "Personal", priority: "Low" }),
-  card({ source: "agent", title: "Triage weekly backlog and pick an agent", column: "week", area: "Vault / AI", projectId: "p-cc", agent: "Auto", request: "Pick whether Aifred, Claude Code, Antigravity, or Linus should handle this task and run it." }),
+  card({ source: "task", title: "Send thank-you notes", column: "week", area: "Job Search", priority: "High", estimate: 1, due: inDays(-1) }),
+  card({ source: "task", title: "Renew passport", column: "week", area: "Personal", priority: "Low", estimate: 1 }),
+  card({ source: "agent", title: "Triage weekly backlog and pick an agent", column: "week", area: "Vault / AI", projectId: "p-cc", estimate: 2, agent: "Auto", request: "Pick whether Aifred, Claude Code, Antigravity, or Linus should handle this task and run it." }),
 ];
 
 function sampleBoard(): Omit<Board, "weekLabel" | "agentOptions"> {
@@ -93,7 +93,7 @@ sampleBoard.move = async (id: string, column: Column) => touch(id, c => ({ ...c,
 sampleBoard.setContextUrl = (id: string, url: string | null) => writeContextUrl(id, true, url);
 sampleBoard.setApp = async (id: string, status: string) => touch(id, c => ({ ...c, status, column: appColumn(status, 0) ?? "waiting" }));
 sampleBoard.add = async (c: NewCard & { column: Column }) => {
-  const added = card({ source: c.agent ? "agent" : "task", ...cardTitle(c.title), column: c.column, area: c.area ?? null, projectId: c.projectId ?? null, ...(c.parentId ? { parentId: c.parentId } : {}), agent: c.agent ?? undefined, request: c.request, priority: c.priority ?? undefined, due: c.due ?? undefined, start: c.start ?? undefined, end: (c.start && c.end) || undefined, sort: -Date.now() });
+  const added = card({ source: c.agent ? "agent" : "task", ...cardTitle(c.title), column: c.column, area: c.area ?? null, projectId: c.projectId ?? null, ...(c.parentId ? { parentId: c.parentId } : {}), agent: c.agent ?? undefined, request: c.request, priority: c.priority ?? undefined, estimate: c.estimate ?? undefined, due: c.due ?? undefined, start: c.start ?? undefined, end: (c.start && c.end) || undefined, sort: -Date.now() });
   state.cards.push(added);
   return added.id;
 };
@@ -111,7 +111,7 @@ sampleBoard.removeImage = (id: string, imageId: string) => {
   else images.delete(id);
   return next;
 };
-sampleBoard.edit = async (id: string, { title, area, projectId, agent, request, priority, due, start, end }: CardEdits) => {
+sampleBoard.edit = async (id: string, { title, area, projectId, agent, request, priority, estimate, due, start, end }: CardEdits) => {
   if (!state.cards.some(c => c.id === id && c.source !== "app")) throw new Error("Not a board task");
   touch(id, c => ({
     ...c,
@@ -121,6 +121,7 @@ sampleBoard.edit = async (id: string, { title, area, projectId, agent, request, 
     ...(agent !== undefined ? { agent: agent ?? undefined, source: agent ? "agent" : "task" } : {}),
     ...(request !== undefined ? { request: request || undefined } : {}),
     ...(priority !== undefined ? { priority: priority ?? undefined } : {}),
+    ...(estimate !== undefined ? { estimate: estimate ?? undefined } : {}),
     ...(due !== undefined ? { due: due || undefined } : {}),
     ...(start !== undefined ? { start: start || undefined, end: (start && end) || undefined } : {}),
   }));

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { isContextUrl, type CardActivity } from "./board-shared.ts";
+import { isContextUrl, isEstimate, type CardActivity } from "./board-shared.ts";
 import { replaceFile } from "./replace-file.ts";
 
 type ActivityInput<T = CardActivity> = T extends CardActivity ? Omit<T, "id" | "at"> : never;
@@ -10,10 +10,12 @@ const g = globalThis as typeof globalThis & {
   __ccSampleActivity?: Map<string, CardActivity[]>;
   __ccSampleContextUrls?: Map<string, string>;
   __ccSampleParentIds?: Map<string, string>;
+  __ccSampleEstimates?: Map<string, number>;
 };
 const sampleActivity = (g.__ccSampleActivity ??= new Map());
 const sampleContextUrls = (g.__ccSampleContextUrls ??= new Map());
 const sampleParentIds = (g.__ccSampleParentIds ??= new Map());
+const sampleEstimates = (g.__ccSampleEstimates ??= new Map());
 
 function activityDir() {
   return process.env.COMMAND_CENTER_ACTIVITY_DIR || "fixtures/card-activity";
@@ -123,6 +125,33 @@ export function clearParentIdReferences(parentId: string, sample: boolean): void
     } catch {
       // Ignore unreadable or concurrently removed sidecars.
     }
+  }
+}
+
+const estimateFile = (key: string) => `${activityFile(key)}.estimate`;
+
+export function readEstimate(key: string, sample: boolean): number | undefined {
+  if (sample) return sampleEstimates.get(key);
+  try {
+    const raw = readFileSync(/* turbopackIgnore: true */ estimateFile(key), "utf8").trim();
+    const parsed = Number(raw);
+    return raw && isEstimate(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function writeEstimate(key: string, sample: boolean, estimate: number | null): void {
+  if (sample) {
+    if (estimate === null) sampleEstimates.delete(key);
+    else sampleEstimates.set(key, estimate);
+    return;
+  }
+  const file = estimateFile(key);
+  if (estimate === null) rmSync(file, { force: true });
+  else {
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    replaceFile(file, String(estimate));
   }
 }
 

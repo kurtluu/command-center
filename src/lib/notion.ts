@@ -155,6 +155,7 @@ export const read = {
   select: (p: NotionPage, name: string): string | null => p.properties[name]?.select?.name ?? null,
   status: (p: NotionPage, name: string): string | null => p.properties[name]?.status?.name ?? null,
   checkbox: (p: NotionPage, name: string): boolean => Boolean(p.properties[name]?.checkbox),
+  number: (p: NotionPage, name: string): number | null => typeof p.properties[name]?.number === "number" ? p.properties[name].number : null,
   url: (p: NotionPage, name: string): string | null => p.properties[name]?.url ?? null,
   date: (p: NotionPage, name: string): string | null => p.properties[name]?.date?.start ?? null,
   dateRange: (p: NotionPage, name: string): { start: string; end: string | null; time_zone: string | null } | null => p.properties[name]?.date ?? null,
@@ -169,6 +170,7 @@ export const write = {
   select: (name: string | null) => ({ select: name ? { name } : null }),
   status: (name: string) => ({ status: { name } }),
   relation: (ids: string[]) => ({ relation: ids.map(id => ({ id })) }),
+  number: (value: number | null) => ({ number: value }),
   url: (url: string | null) => ({ url }),
   date: (iso: string | null) => ({ date: iso ? { start: iso } : null }),
   dateRange: (start: string | null, end: string | null, timeZone: string | null) =>
