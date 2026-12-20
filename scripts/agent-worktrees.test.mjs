@@ -100,7 +100,7 @@ test("local board runs honor repo worktrees and relative SSH vaults", { skip: pr
   const command = join(dir, "agent");
   const capture = join(dir, "capture");
   writeFileSync(command, `#!/bin/sh
-printf '%s\\n' "$PWD" "$(git branch --show-current)" "$TERMINAL_CWD" > "$CAPTURE"
+printf '%s\\n' "$PWD" "$(git branch --show-current)" "$TERMINAL_CWD" "\${GITHUB_TOKEN:-}" "\${GH_TOKEN:-}" > "$CAPTURE"
 case "$1" in
   --output-format) printf '%s\\n' "$@" >> "$CAPTURE" ;;
   *) cat >> "$CAPTURE" ;;
@@ -114,6 +114,8 @@ printf '%s\\n' "stub result"
   });
   const env = {
     NOTION_TOKEN: "stub",
+    GITHUB_TOKEN: "readonly-board-token",
+    GH_TOKEN: "readonly-board-gh-token",
     COMMAND_CENTER_CONFIG: join(dir, "config.json"),
     COMMAND_CENTER_ACTIVITY_DIR: join(dir, "activity"),
     CAPTURE: capture,
@@ -157,11 +159,13 @@ printf '%s\\n' "stub result"
     for (let i = 0; i < 200 && isRunning(page.id); i++) await setTimeout(10);
     assert.equal(isRunning(page.id), false);
     assert.equal(page.properties.Status.status.name, "Needs review");
-    const [cwd, branch, terminalCwd, ...prompt] = readFileSync(capture, "utf8").split("\n");
+    const [cwd, branch, terminalCwd, githubToken, ghToken, ...prompt] = readFileSync(capture, "utf8").split("\n");
     assert.ok(cwd.startsWith(`${root}/`));
     assert.ok(!dirs.has(cwd));
     dirs.add(cwd);
     assert.match(branch, /^board\//);
+    assert.equal(githubToken, "");
+    assert.equal(ghToken, "");
     const promptText = prompt.join("\n");
     assert.ok(promptText.includes(`git push -u origin ${branch}`));
     assert.ok(promptText.includes("gh pr create --base main"));
