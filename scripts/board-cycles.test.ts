@@ -65,6 +65,10 @@ test("a full Notion history query does not hide active cards or add older Done c
   const current = [
     { id: "recent-done", last_edited_time: "2026-03-09T18:00:00Z", properties: { Status: { status: { name: "Done" } }, Completed: { date: { start: "2026-03-09" } } } },
     { id: "open-task", created_time: "2026-03-02T18:00:00Z", last_edited_time: "2026-03-02T18:00:00Z", properties: { Status: { status: { name: "This week" } } } },
+    { id: "zoned-done", last_edited_time: "2026-03-09T06:59:59.125Z", properties: {
+      Status: { status: { name: "Done" } },
+      Completed: { date: { start: "2026-03-09T02:59:59.125", time_zone: "America/New_York" } },
+    } },
   ];
   const rows = [...Array.from({ length: 1000 }, (_, i) => ({ id: `old-${i}`, ...old })), ...current];
   const query = t.mock.method(globalThis, "fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
@@ -86,8 +90,11 @@ test("a full Notion history query does not hide active cards or add older Done c
   assert.ok(historyRequest);
   assert.equal(historyRequest.filter.and[1].last_edited_time.on_or_after,
     new Date(cycleHistorySince(Date.now(), config.timezone)).toISOString());
-  assert.deepEqual(board.cards.map(c => c.id), ["recent-done", "open-task"]);
+  assert.deepEqual(board.cards.map(c => c.id), ["recent-done", "open-task", "zoned-done"]);
   assert.equal(board.velocity.find(c => c.start === "2026-02-23")?.done, 1000);
   assert.equal(board.velocity.at(-1)?.done, 1);
+  assert.equal(board.cards[2].completedAt, "2026-03-09T06:59:59.125Z");
+  assert.equal(cardCycle(board.cards[2], board.fetchedAt, board.timezone).start, "2026-03-02");
+  assert.equal(board.velocity.find(c => c.start === "2026-03-02")?.done, 1);
   assert.equal(cardCycle(board.cards[1], board.fetchedAt, board.timezone).carriedOver, true);
 });

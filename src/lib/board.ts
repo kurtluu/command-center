@@ -80,8 +80,18 @@ function taskParentId(page: NotionPage): string | undefined {
 }
 
 function taskCompletedAt(page: NotionPage): string | undefined {
-  const date = read.date(page, P.completed);
-  if (!date || date.length !== 10) return date ?? undefined;
+  const range = read.dateRange(page, P.completed);
+  const date = range?.start;
+  if (!date) return undefined;
+  if (date.length !== 10) {
+    if (!range.time_zone || /(Z|[+-]\d{2}:\d{2})$/.test(date)) return date;
+    const day = isDueDate(date.slice(0, 10)) ? parseIsoDate(date.slice(0, 10)) : null;
+    const wall = Date.parse(`${date}Z`);
+    if (!day || !Number.isFinite(wall)) return undefined;
+    const clock = new Date(wall);
+    const minute = zonedToUtc(day, range.time_zone, clock.getUTCHours(), clock.getUTCMinutes());
+    return new Date(minute + clock.getUTCSeconds() * 1000 + clock.getUTCMilliseconds()).toISOString();
+  }
   try {
     const transition = readActivity(taskActivityKey(page.id), false).find(entry => entry.kind === "status");
     if (transition?.kind === "status" && transition.to === "Done" && transition.at.slice(0, 10) === date) return transition.at;
