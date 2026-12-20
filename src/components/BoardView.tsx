@@ -163,6 +163,7 @@ export default function BoardView() {
   const filtering = !!(query.trim() || column || filter.kind !== "all");
   const clearSearch = () => { setQuery(""); setColumn(""); setFilter({ kind: "all" }); };
   const jumpTo = (card: Card) => {
+    if (insightsOpen) setViewParam(null);
     if (!visible.some(c => c.id === card.id)) clearSearch();
     setJumpOpen(false);
     setOpen(card.id);
