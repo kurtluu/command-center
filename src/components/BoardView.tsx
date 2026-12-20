@@ -5,10 +5,12 @@ import { boardSelection, bulkCardRequest, canBulkEdit, type BulkEdit } from "@/l
 import type { BoardCommand } from "@/lib/board-commands";
 import { findBoardCards, type CardScope } from "@/lib/board-search";
 import { APP_STATUSES, COMMENT_LIMIT, compareWeekCards, imageFileError, isLinusWebhookAgent, localDate, normalizeAgent, NOTION_HEX, PRIORITIES, PROJECT_COLORS, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
+import { cardCycle, type CardCycle } from "@/lib/cycles";
 import AgentResultDialog from "./AgentResultDialog";
 import BoardBulkBar from "./BoardBulkBar";
 import bulkStyles from "./BoardBulkBar.module.css";
 import BoardCommandPalette from "./BoardCommandPalette";
+import BoardCycles, { CardCycleTag } from "./BoardCycles";
 import BoardJump from "./BoardJump";
 import BoardRunHistory from "./BoardRunHistory";
 import searchStyles from "./BoardSearch.module.css";
@@ -162,6 +164,7 @@ export default function BoardView() {
 
   const visible = useMemo(() => findBoardCards(data?.cards ?? [], projects, query, filter, column),
     [data, projects, query, filter, column]);
+  const cycles = useMemo(() => new Map(data?.cards.map(c => [c.id, cardCycle(c, data.fetchedAt, data.timezone)])), [data]);
 
   if (!data) return <div className="skeleton">{error ? `Couldn't load the board: ${error}` : "Loading your board…"}</div>;
 
@@ -248,7 +251,9 @@ export default function BoardView() {
   // Optimistic move: show it now, write it, then reload whatever the source says.
   const move = async (card: Card, column: Column) => {
     if (card.column === column || card.source === "app") return;
-    setData({ ...data, cards: data.cards.map(c => (c.id === card.id ? { ...c, column, sort: -Date.now() } : c)) });
+    setData({ ...data, cards: data.cards.map(c => (c.id === card.id ? {
+      ...c, column, sort: -Date.now(), completedAt: column === "done" ? new Date(data.fetchedAt).toISOString() : undefined,
+    } : c)) });
     try { await writeBoard("/api/board/move", { id: card.id, column }); } catch (e) { setError((e as Error).message); }
     load();
   };
@@ -338,6 +343,7 @@ export default function BoardView() {
 
       {data.source === "sample" && <div className="banner board-banner">Sample cards. Connect Notion to see your real board: set <code>NOTION_TOKEN</code> in <code>.env.local</code> and share To-Do&apos;s Kanban and Projects with the integration. Changes here only last until the server restarts.</div>}
       {data.warnings.map(w => <div key={w} className="banner board-banner">{w}</div>)}
+      <BoardCycles velocity={data.velocity} carriedOver={open_.filter(c => cycles.get(c.id)?.carriedOver).length} />
 
       <div className="chips" role="toolbar" aria-label="Filter">
         <Chip on={filter.kind === "all"} onClick={() => setFilter({ kind: "all" })} label="All" n={open_.length} />
@@ -464,6 +470,7 @@ export default function BoardView() {
               <div className="col-cards">
                 {cards.map(c => (
                   <CardView key={c.id} card={c} color={colorOf(c)} project={c.projectId ? projects.get(c.projectId) : undefined}
+                    cycle={cycles.get(c.id)!}
                     parent={c.parentId ? cardsById.get(c.parentId) : undefined}
                     subCards={subCardsByParent.get(c.id) ?? []}
                     selected={selection.has(c.id)} selectionBusy={bulkBusy}
@@ -533,7 +540,8 @@ function AgentBadge({ agent, running }: { agent: Card["agent"]; running?: boolea
   return <span className="ktag agent" data-agent={normalizeAgent(agent)}>{running ? "⟳ " : "⚙ "}{agent}</span>;
 }
 
-function CardView({ card: c, color, project, parent, subCards, open, highlight, selected, selectionBusy, onSelect, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onSplit, onJump, onAgent, onDelete, onResult, onCancel, columns, fetchedAt, pasteEnabled, agentOptions }: {
+function CardView({ card: c, cycle, color, project, parent, subCards, open, highlight, selected, selectionBusy, onSelect, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onSplit, onJump, onAgent, onDelete, onResult, onCancel, columns, fetchedAt, pasteEnabled, agentOptions }: {
+  cycle: CardCycle;
   selected: boolean; selectionBusy: boolean; onSelect: () => void;
   card: Card; color: string; project?: Project; parent?: Card; subCards: Card[]; open: boolean; highlight: boolean; onToggle: () => void; onDragStart: () => void; onDragEnd: () => void;
   onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: (followUp?: string) => Promise<void>; onEdit: () => void; onSplit: () => void; onJump: (card: Card) => void; onDelete: () => void; onResult: () => void; columns: Board["columns"]; fetchedAt: number; pasteEnabled: boolean;
@@ -595,6 +603,7 @@ function CardView({ card: c, color, project, parent, subCards, open, highlight, 
           {c.priority && <span className={`ktag prio-${c.priority.toLowerCase()}`} title="Priority">{c.priority}</span>}
           {due && <span className={`ktag due ${due.state}`} title={`Due ${c.due}`}>{due.label}</span>}
           {when && <span className="ktag when" title={`Start ${c.start?.replace("T", " ")}${c.end ? ` · End ${c.end.replace("T", " ")}` : ""}`}>{when}</span>}
+          <CardCycleTag cycle={cycle} />
         </div>
         {c.meta && <div className="km">{c.meta}</div>}
       </button>
