@@ -1,0 +1,36 @@
+
+.heading, .item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+li.item {
+  flex-direction: row;
+}
+.heading h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.items {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.item > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.form input[type="number"] {
+  width: 6ch;
+}

@@ -9,6 +9,8 @@ export async function register() {
   if (process.env.NODE_ENV === "production" && process.env.NOTION_TOKEN) {
     const { startAutoRunLoop } = await import("./lib/agents.ts");
     startAutoRunLoop();
+    const { startRecurringCardLoop } = await import("./lib/board-templates.ts");
+    startRecurringCardLoop();
   }
   const on = process.env.ALERTS === "on" || (process.env.NODE_ENV === "production" && process.env.ALERTS !== "off");
   if (!on) return;
