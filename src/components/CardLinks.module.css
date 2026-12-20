@@ -1,0 +1,16 @@
+.links { margin: 12px 0; display: grid; gap: 6px; justify-items: start; }
+.links > button, .actions button { padding: 3px 7px; font-size: 11px; }
+span.blocked { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 45%, transparent); }
+.row { display: grid; gap: 3px; width: 100%; min-width: 0; }
+.label { color: var(--ink-2); font-size: 11px; font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; margin: 0; padding: 0; }
+.chip { display: inline-flex; align-items: stretch; max-width: 100%; border: 1px solid var(--border); border-radius: 6px; color: var(--ink-2); font-size: 11px; }
+.chip button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.chip button:hover:not(:disabled) { color: var(--ink); text-decoration: underline; }
+.jump { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 2px 5px; }
+.chip .remove { padding: 0 5px; border-left: 1px solid var(--border); }
+.done { color: var(--ink-3); }
+.form { display: grid; gap: 4px; width: 100%; min-width: 0; }
+.form select { min-width: 0; width: 100%; font-size: 11px; }
+.actions { display: flex; gap: 4px; }
+.error { margin: 0; font-size: 11px; color: var(--critical); }
