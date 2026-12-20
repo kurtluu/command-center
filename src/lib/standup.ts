@@ -70,20 +70,22 @@ export function formatStandupDigest(stalled: StalledCard[], now: number, tz: str
   return lines.join("\n");
 }
 
-export async function buildStandupDigest(now = Date.now(), config: AppConfig = loadConfig()): Promise<StandupDigest> {
+export async function buildStandupDigest(
+  now = Date.now(), config: AppConfig = loadConfig(), { inProcess = true }: { inProcess?: boolean } = {},
+): Promise<StandupDigest> {
   const { timezone } = config;
   const tasks = config.board?.notion.tasks;
   const cfg = config.alerts?.standup || undefined;
   const cards: StandupCard[] = hasNotion() && tasks
     ? (await queryDataSource(tasks)).map(page => {
-      const { id, title, column, priority, due, lastEditedAt, interrupted } = taskCardFields(page);
+      const { id, title, column, priority, due, lastEditedAt, interrupted } = taskCardFields(page, { inProcess });
       return { id, title, column, priority, due, lastEditedAt, interrupted };
     })
     : sampleBoard().cards.map(({ id, title, column, priority, due, sort, status }) => ({
       id, title, column, priority, due,
       // Untouched sample cards are seeded with ordinal positions, not edit timestamps.
       lastEditedAt: sort < 0 ? -sort : NaN,
-      interrupted: status === "Running" && !isRunning(id),
+      interrupted: inProcess && status === "Running" && !isRunning(id),
     }));
   const stalled = findStalledCards(cards, now, timezone, cfg);
   return { date: isoDate(localDateOf(now, timezone)), stalled, count: stalled.length, text: formatStandupDigest(stalled, now, timezone, cfg?.maxCards) };

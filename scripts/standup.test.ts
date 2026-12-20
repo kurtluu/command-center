@@ -114,6 +114,25 @@ test("a recently edited Waiting card retains its interruption reason after board
   ]);
 });
 
+test("out-of-process previews preserve saved interruptions but do not infer them from Running", async t => {
+  const config = notionConfig(t);
+  const active = notionCard("active", "Running");
+  const overdue = notionCard("overdue", "Running");
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    results: [
+      active,
+      { ...overdue, properties: { ...overdue.properties, Due: { date: { start: "2026-03-08" } } } },
+      notionCard("reconciled", "Waiting", INTERRUPTED),
+    ],
+    has_more: false,
+  }));
+  const { stalled } = await buildStandupDigest(now, config, { inProcess: false });
+  assert.deepEqual(stalled.map(c => [c.id, c.column, c.interrupted, c.reason]), [
+    ["overdue", "doing", false, "overdue by 1 day"],
+    ["reconciled", "waiting", true, "run interrupted"],
+  ]);
+});
+
 test("alerts only in the local morning window, dedupe without spending budget, and respect mute and snooze", async t => {
   const config = notionConfig(t);
   const fetch = t.mock.method(globalThis, "fetch", async () =>

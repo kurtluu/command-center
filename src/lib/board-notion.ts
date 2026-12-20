@@ -17,9 +17,9 @@ export const taskPriority = (page: NotionPage) => {
 };
 export const taskDue = (page: NotionPage) => read.date(page, TASK_PROPERTIES.due)?.slice(0, 10) || undefined;
 
-export function taskCardFields(page: NotionPage) {
+export function taskCardFields(page: NotionPage, { inProcess = true }: { inProcess?: boolean } = {}) {
   const notionStatus = taskStatus(page);
-  const interrupted = (notionStatus === "Running" && !isRunning(page.id))
+  const interrupted = (inProcess && notionStatus === "Running" && !isRunning(page.id))
     || (notionStatus === "Waiting" && read.text(page, TASK_PROPERTIES.result) === INTERRUPTED);
   const status = interrupted ? "Waiting" : notionStatus;
   return {
