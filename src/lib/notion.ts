@@ -32,7 +32,7 @@ async function call<T>(path: string, init: { method: string; body?: unknown }): 
 export type NotionPage = { id: string; url: string; last_edited_time: string; created_time: string; properties: Record<string, any> };
 
 /** All rows of a data source that match `filter`, following pagination. */
-export async function queryDataSource(id: string, filter?: unknown, sorts?: unknown): Promise<NotionPage[]> {
+export async function queryDataSource(id: string, filter?: unknown, sorts?: unknown, { maxRows = 1000 } = {}): Promise<NotionPage[]> {
   const out: NotionPage[] = [];
   let cursor: string | undefined;
   do {
@@ -42,12 +42,12 @@ export async function queryDataSource(id: string, filter?: unknown, sorts?: unkn
     });
     out.push(...res.results);
     cursor = res.has_more ? res.next_cursor ?? undefined : undefined;
-  } while (cursor && out.length < 1000);
+  } while (cursor && out.length < maxRows);
   return out;
 }
 
 export const getPage = (id: string) =>
-  call<NotionPage & { parent: { data_source_id?: string } }>(`/pages/${encodeURIComponent(id)}`, { method: "GET" });
+  call<NotionPage & { parent: { data_source_id?: string }; archived?: boolean; in_trash?: boolean }>(`/pages/${encodeURIComponent(id)}`, { method: "GET" });
 
 export async function selectOptions(dataSourceId: string, property: string): Promise<{ id: string; name: string }[]> {
   const source = await call<{ properties: Record<string, { select?: { options: { id: string; name: string }[] } }> }>(

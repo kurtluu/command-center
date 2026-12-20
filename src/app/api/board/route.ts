@@ -4,7 +4,7 @@ import { createCard, editCard, getBoard, type CardEdits, type NewCard } from "@/
 export async function GET() {
   await connection();
   try {
-    return Response.json(await getBoard(), { headers: { "cache-control": "no-store" } });
+    return Response.json(await getBoard({ includeNotificationActivity: true }), { headers: { "cache-control": "no-store" } });
   } catch (err) {
     console.error(err);
     return Response.json({ error: (err as Error).message }, { status: 500 });

@@ -204,7 +204,7 @@ function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => 
       throw deliveryError;
     }
     if (isLinusWebhookAgent(card.agent)) {
-      await setAgentState(id, "Waiting", text).catch(() => {
+      await setAgentState(id, "Waiting", text, undefined, status === "dispatched" ? "dispatched" : undefined).catch(() => {
         if (status === "dispatched") console.error("Linus accepted the card, but Command Center couldn't save the dispatch confirmation.");
       });
     } else if (status === "completed") {

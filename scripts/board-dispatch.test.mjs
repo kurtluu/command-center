@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { configuredRoutableAgents, isRunning, startRun } from "../src/lib/agents.ts";
 import { handleBoardDispatch } from "../src/lib/board-dispatch.ts";
+import { diffBoardNotifications } from "../src/lib/board-notifications.ts";
 import { AGENTS, resolveRoutableAgent, ROUTABLE_AGENTS } from "../src/lib/board-shared.ts";
 import { addCardComment, createCard, getAgentCard, getBoard, getCardActivity } from "../src/lib/board.ts";
 import { AUTO_DISPATCH_CONFIRMATION, emmyPrMarker } from "../src/lib/emmy-pr.ts";
@@ -118,6 +119,7 @@ test("Auto cards go to the Linus webhook with routing metadata and instructions"
     });
   });
 
+  const beforeDispatch = await getBoard({ includeNotificationActivity: true });
   await startRun(card.id);
   for (let i = 0; i < 100 && isRunning(card.id); i++) await setTimeout(10);
   assert.equal(isRunning(card.id), false);
@@ -137,6 +139,10 @@ test("Auto cards go to the Linus webhook with routing metadata and instructions"
   assert.deepEqual(writes.map(w => w.status), ["Running", "Waiting"]);
   assert.equal(writes[1].result, `${AUTO_DISPATCH_CONFIRMATION}\n${payload.pull_request_marker}`);
   assert.equal(emmyPrMarker(card.id, writes[1].result), payload.pull_request_marker);
+  const afterDispatch = await getBoard({ includeNotificationActivity: true });
+  assert.ok((await getCardActivity(card.id)).some(entry =>
+    entry.kind === "status" && entry.from === "Running" && entry.to === "Waiting" && entry.reason === "dispatched"));
+  assert.deepEqual(diffBoardNotifications(beforeDispatch, afterDispatch), []);
 
   card.properties.Status.status.name = "Needs review";
   card.properties.Result = { rich_text: [{ plain_text: "Draft backlog reviewed; two entries lack estimates." }] };
@@ -151,6 +157,8 @@ test("Auto cards go to the Linus webhook with routing metadata and instructions"
   };
   assert.equal((await route()).status, 200);
   await awaitLocalRun();
+  const afterLocalRun = await getBoard({ includeNotificationActivity: true });
+  assert.deepEqual(diffBoardNotifications(afterDispatch, afterLocalRun).map(notice => notice.kind), ["agent-finished"]);
   assert.equal(prompts.length, 1);
   assert.match(prompts[0], /Sort the backlog[\s\S]*two entries lack estimates\.[\s\S]*Estimate those two entries\./);
   assert.equal((await getAgentCard(card.id)).request, "Sort the backlog and execute the top item.");

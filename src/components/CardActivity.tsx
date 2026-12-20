@@ -10,7 +10,7 @@ async function readResponse<T>(res: Response): Promise<T> {
   return json;
 }
 
-export default function CardActivity({ id, fetchedAt }: { id: string; fetchedAt: number }) {
+export default function CardActivity({ id, fetchedAt, onComment }: { id: string; fetchedAt: number; onComment: () => void }) {
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [writeError, setWriteError] = useState("");
@@ -44,7 +44,7 @@ export default function CardActivity({ id, fetchedAt }: { id: string; fetchedAt:
       pendingLoad.current?.abort();
       setEntries(next);
       setLoadError("");
-      if (method === "POST") setText("");
+      if (method === "POST") { setText(""); onComment(); }
     } catch (e) {
       setWriteError((e as Error).message);
     } finally {

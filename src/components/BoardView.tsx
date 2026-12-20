@@ -2,19 +2,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { sumPoints } from "@/lib/board-insights-shared";
 import { findBoardCards, type CardScope } from "@/lib/board-search";
-import { APP_STATUSES, COMMENT_LIMIT, compareWeekCards, ESTIMATES, formatEstimate, imageFileError, isLinusWebhookAgent, localDate, normalizeAgent, NOTION_HEX, PRIORITIES, PROJECT_COLORS, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
+import { activeBlockers, APP_STATUSES, COLUMNS, COMMENT_LIMIT, compareWeekCards, ESTIMATES, formatEstimate, imageFileError, isLinusWebhookAgent, localDate, normalizeAgent, NOTION_HEX, PRIORITIES, PROJECT_COLORS, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
+import type { CardTemplate } from "@/lib/board-templates-shared";
 import { cardCycle, type CardCycle } from "@/lib/cycles";
 import AgentResultDialog from "./AgentResultDialog";
 import BoardCycles, { CardCycleTag } from "./BoardCycles";
 import BoardInsights from "./BoardInsights";
 import BoardJump from "./BoardJump";
+import BoardNotifications from "./BoardNotifications";
 import BoardRunHistory from "./BoardRunHistory";
+import BoardTemplatesDialog from "./BoardTemplatesDialog";
 import searchStyles from "./BoardSearch.module.css";
 import CardActivity from "./CardActivity";
 import CardImages, { ImagePicker, ImagePreview, pastedImages, uploadCardImage } from "./CardImages";
+import CardLinks from "./CardLinks";
+import linkStyles from "./CardLinks.module.css";
 import SplitCardDialog from "./SplitCardDialog";
 import { ago, useTheme, useUrlParam, ViewSwitch } from "./shell";
 import { TooltipProvider } from "./tooltip";
+import { useBoardNotifications } from "./useBoardNotifications";
+import { diffBoardNotifications } from "@/lib/board-notifications";
 
 // One Kanban for Notion tasks, applications and agent cards. Filters: an area, a project, Agents or Applications.
 // Tasks and agent cards drag between columns (or move from the card's details); applications change status
@@ -45,14 +52,25 @@ const filterKey = (f: CardScope) => (f.kind === "area" || f.kind === "project" ?
 function useBoard() {
   const [data, setData] = useState<Board | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { notices, addNotices, markRead } = useBoardNotifications();
+  const previous = useRef<Board | null>(null);
+  const request = useRef(0);
+  const applied = useRef(0);
   const load = useCallback(async () => {
+    const sequence = ++request.current;
     try {
       const res = await fetch("/api/board", { cache: "no-store" });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || res.statusText);
+      if (sequence < applied.current) return;
+      applied.current = sequence;
+      addNotices(diffBoardNotifications(previous.current, json));
+      previous.current = json;
       setData(json); setError(null);
-    } catch (e) { setError((e as Error).message); }
-  }, []);
+    } catch (e) {
+      if (sequence >= applied.current) setError((e as Error).message);
+    }
+  }, [addNotices]);
   const anyRunning = data?.cards.some(c => c.status === "Running") ?? false;
   useEffect(() => {
     const first = setTimeout(load, 0);
@@ -61,7 +79,7 @@ function useBoard() {
     window.addEventListener("focus", onFocus);
     return () => { clearTimeout(first); clearInterval(id); window.removeEventListener("focus", onFocus); };
   }, [load, anyRunning]);
-  return { data, setData, error, setError, load };
+  return { data, setData, error, setError, load, notices, markRead };
 }
 
 async function writeBoard<T = unknown>(url: string, body: unknown, method = "POST"): Promise<T> {
@@ -76,7 +94,7 @@ async function saveCardEdits(id: string, edits: CardEdits) {
 }
 
 export default function BoardView() {
-  const { data, setData, error, setError, load } = useBoard();
+  const { data, setData, error, setError, load, notices, markRead } = useBoard();
   const [theme, toggleTheme] = useTheme();
   const [f, setF] = useUrlParam("f");
   const [viewParam, setViewParam] = useUrlParam("view");
@@ -90,6 +108,8 @@ export default function BoardView() {
   const [open, setOpen] = useState<string | null>(null);
   const [resultCard, setResultCard] = useState<Card | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [templateDraft, setTemplateDraft] = useState<{ template: CardTemplate; key: number }>();
   const [editor, setEditor] = useState<"new" | Card | null>(null);
   const [splitTarget, setSplitTarget] = useState<Card | null>(null);
   const [addingProject, setAddingProject] = useState(false);
@@ -102,12 +122,13 @@ export default function BoardView() {
   const closeEditor = () => {
     setEditor(null);
     setDraftProjectId(null);
+    setTemplateDraft(undefined);
   };
 
   const boardReady = !!data;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || jumpOpen || pendingDelete || resultCard || colorProject || splitTarget || (editor && editor !== "new")) return;
+      if (e.defaultPrevented || e.isComposing || jumpOpen || pendingDelete || resultCard || colorProject || splitTarget || templatesOpen || (editor && editor !== "new")) return;
       const editing = e.target instanceof HTMLElement &&
         (e.target.isContentEditable || e.target.closest("input, textarea, select"));
       if (boardReady && !editing && e.key === "/" && !e.altKey && !e.metaKey && !e.ctrlKey) {
@@ -124,7 +145,7 @@ export default function BoardView() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [boardReady, jumpOpen, pendingDelete, resultCard, addingProject, colorProject, splitTarget, editor]);
+  }, [boardReady, jumpOpen, pendingDelete, resultCard, addingProject, colorProject, splitTarget, templatesOpen, editor]);
 
   useEffect(() => {
     if (!jumpTarget) return;
@@ -265,6 +286,10 @@ export default function BoardView() {
           {error ? `Error · ${error}` : data.source === "notion" ? `Notion synced · ${ago(data.fetchedAt)}` : "Sample board"}
         </span>
         <button className="ghost" onClick={toggleTheme}>{theme === "dark" ? "Light" : "Dark"} mode</button>
+        <BoardNotifications notices={notices} cardIds={cardsById} onRead={markRead} onOpenCard={id => {
+          const card = cardsById.get(id);
+          if (card) jumpTo(card);
+        }} />
       </header>
 
       {data.source === "sample" && <div className="banner board-banner">Sample cards. Connect Notion to see your real board: set <code>NOTION_TOKEN</code> in <code>.env.local</code> and share To-Do&apos;s Kanban and Projects with the integration. Changes here only last until the server restarts.</div>}
@@ -286,6 +311,7 @@ export default function BoardView() {
           {insightsOpen ? "Board view" : "Insights"}
         </button>
         <button className="ghost" aria-expanded={historyOpen} onClick={() => setHistoryOpen(value => !value)}>Run history</button>
+        <button className="ghost" aria-haspopup="dialog" onClick={() => setTemplatesOpen(true)}>Templates</button>
         <button className="ghost" onClick={() => setAddingProject(true)}>+ New project</button>
         <button className="primary add-btn" onClick={() => setEditor("new")} title="New card (n)">+ New card</button>
       </div>
@@ -343,7 +369,8 @@ export default function BoardView() {
           setColorProject(null);
         }} />}
 
-      {editor && <CardForm key={editor === "new" ? "new" : editor.id} card={editor === "new" ? undefined : editor}
+      {editor && <CardForm key={editor === "new" ? `new:${templateDraft?.key ?? 0}` : editor.id} card={editor === "new" ? undefined : editor}
+        template={editor === "new" ? templateDraft?.template : undefined}
         projects={data.projects} areas={data.areas.map(a => a.name)} area={filterArea} projectId={filterProject} draftProjectId={draftProjectId}
         agentOptions={data.agentOptions} agentDefault={filter.kind === "agents"} onClose={closeEditor}
         onCreate={async c => {
@@ -371,6 +398,15 @@ export default function BoardView() {
         onConfirm={() => pendingDelete.kind === "card" ? remove(pendingDelete.card.id) : removeProject(pendingDelete.project)} />}
 
       {historyOpen && <BoardRunHistory fetchedAt={data.fetchedAt} onClose={() => setHistoryOpen(false)} />}
+      {templatesOpen && <BoardTemplatesDialog areas={data.areas} projects={data.projects} agentOptions={data.agentOptions}
+        onClose={() => setTemplatesOpen(false)}
+        onUseTemplate={template => {
+          setTemplatesOpen(false);
+          setDraftProjectId(null);
+          setTemplateDraft(current => ({ template, key: (current?.key ?? 0) + 1 }));
+          setEditor("new");
+        }}
+        onCardCreated={() => void load()} />}
       {insightsOpen ? (
         <BoardInsights cards={data.cards} projects={projects} scope={filter} fetchedAt={data.fetchedAt} onClose={() => setViewParam(null)} />
       ) : (
@@ -399,7 +435,7 @@ export default function BoardView() {
                     onToggle={() => { setJumpTarget(null); setOpen(o => (o === c.id ? null : c.id)); }}
                     onDragStart={() => setDragId(c.id)} onDragEnd={() => { setDragId(null); setOverCol(null); }}
                     onMove={col => move(c, col)} onAppStatus={s => setAppStatus(c, s)} onRun={followUp => run(c, followUp)} onEdit={() => setEditor(c)}
-                    onSplit={() => setSplitTarget(c)} onJump={jumpTo}
+                    onSplit={() => setSplitTarget(c)} onJump={jumpTo} cardsById={cardsById} onLinksChanged={load}
                     agentOptions={data.agentOptions} onAgent={async agent => { await saveCardEdits(c.id, { agent }); await load(); }}
                     onEstimate={async estimate => { await saveCardEdits(c.id, { estimate }); await load(); }}
                     onResult={() => setResultCard(c)}
@@ -407,8 +443,8 @@ export default function BoardView() {
                       try { await writeBoard("/api/board/cancel", { id: c.id }); }
                       finally { await load(); }
                     }}
-                    onDelete={() => setPendingDelete({ kind: "card", card: c })} columns={data.columns} fetchedAt={data.fetchedAt}
-                    pasteEnabled={!editor && !splitTarget && !addingProject && !colorProject && !jumpOpen && !pendingDelete && !resultCard} />
+                    onDelete={() => setPendingDelete({ kind: "card", card: c })} columns={data.columns} fetchedAt={data.fetchedAt} onComment={load}
+                    pasteEnabled={!editor && !splitTarget && !addingProject && !colorProject && !jumpOpen && !pendingDelete && !resultCard && !templatesOpen} />
                 ))}
                 {cards.length === 0 && <div className="col-empty">{dragId ? "Drop here" : "Nothing here"}</div>}
               </div>
@@ -476,13 +512,15 @@ function EstimateSelect({ value, disabled, onChange, className }: {
   );
 }
 
-function CardView({ card: c, cycle, color, project, parent, subCards, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onSplit, onJump, onAgent, onEstimate, onDelete, onResult, onCancel, columns, fetchedAt, pasteEnabled, agentOptions }: {
+function CardView({ card: c, cycle, color, project, parent, subCards, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onSplit, onJump, cardsById, onLinksChanged, onAgent, onEstimate, onDelete, onResult, onCancel, onComment, columns, fetchedAt, pasteEnabled, agentOptions }: {
   cycle: CardCycle;
   card: Card; color: string; project?: Project; parent?: Card; subCards: Card[]; open: boolean; highlight: boolean; onToggle: () => void; onDragStart: () => void; onDragEnd: () => void;
   onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: (followUp?: string) => Promise<void>; onEdit: () => void; onSplit: () => void; onJump: (card: Card) => void; onDelete: () => void; onResult: () => void; columns: Board["columns"]; fetchedAt: number; pasteEnabled: boolean;
   agentOptions: Board["agentOptions"]; onAgent: (agent: Card["agent"] | null) => Promise<void>;
   onEstimate: (estimate: number | null) => Promise<void>;
+  cardsById: Map<string, Card>; onLinksChanged: () => Promise<void>;
   onCancel: () => Promise<void>;
+  onComment: () => void;
 }) {
   const [pendingAgent, setPendingAgent] = useState<NonNullable<Card["agent"]> | "" | null>(null);
   const [pendingEstimate, setPendingEstimate] = useState<string | null>(null);
@@ -502,6 +540,8 @@ function CardView({ card: c, cycle, color, project, parent, subCards, open, high
   const when = scheduleLabel(c.start, c.end);
   const hasSavedResult = c.source === "agent" && !isLinusWebhookAgent(c.agent);
   const doneSubs = subCards.filter(sub => sub.column === "done").length;
+  const blockerCount = activeBlockers(c, cardsById).length;
+  const blocksCount = c.links?.blocks?.length ?? 0;
   const changeAgent = async (agent: NonNullable<Card["agent"]> | "") => {
     setPendingAgent(agent);
     setAgentError("");
@@ -535,6 +575,9 @@ function CardView({ card: c, cycle, color, project, parent, subCards, open, high
           {project && <span className="ktag" style={{ color: project.color, borderColor: `color-mix(in srgb, ${project.color} 45%, transparent)` }}>{project.name}</span>}
           {!project && c.area && c.source !== "app" && <span className="ktag">{c.area}</span>}
           <AgentBadge agent={c.agent} running={running} />
+          {blockerCount > 0 && <span className={`ktag ${linkStyles.blocked}`}>Blocked ({blockerCount})</span>}
+          {blocksCount > 0 && <span className="ktag">Blocks {blocksCount}</span>}
+          {!!c.links?.duplicates?.length && <span className="ktag">Duplicate</span>}
           {subCards.length > 0 && (
             <span className={`ktag subcount ${doneSubs === subCards.length ? "done" : ""}`}>
               ↳ {doneSubs > 0 ? `${doneSubs}/${subCards.length} done` : `${subCards.length} sub ${subCards.length === 1 ? "card" : "cards"}`}
@@ -658,8 +701,9 @@ function CardView({ card: c, cycle, color, project, parent, subCards, open, high
             {!canFollowUp && notionLink}
           </div>
           {agentError && <p className="sub" role="alert" style={{ color: "var(--critical)" }}>{agentError}</p>}
+          {c.source !== "app" && <CardLinks card={c} cardsById={cardsById} onJump={onJump} onChanged={onLinksChanged} />}
           {c.source !== "app" && <CardImages id={c.id} pasteEnabled={pasteEnabled} />}
-          <CardActivity id={c.id} fetchedAt={fetchedAt} />
+          <CardActivity id={c.id} fetchedAt={fetchedAt} onComment={onComment} />
         </div>
       )}
     </article>
@@ -765,26 +809,28 @@ function DeleteConfirmation({ name, linkedCount, onCancel, onConfirm }: { name: 
   );
 }
 
-function CardForm({ card, projects, areas, area, projectId, draftProjectId, agentOptions, agentDefault, onClose, onCreate, onEdit }: {
+function CardForm({ card, template, projects, areas, area, projectId, draftProjectId, agentOptions, agentDefault, onClose, onCreate, onEdit }: {
   card?: Card; projects: Project[]; areas: string[]; area: string | null; projectId: string | null; draftProjectId: string | null; agentDefault: boolean;
+  template?: CardTemplate;
   agentOptions: Board["agentOptions"]; onClose: () => void; onCreate: (c: NewCard) => Promise<string>; onEdit: (id: string, edits: CardEdits) => Promise<void>;
 }) {
-  const originalTitle = card?.fullTitle ?? card?.title ?? "";
+  const originalTitle = card?.fullTitle ?? card?.title ?? template?.title ?? "";
   const [title, setTitle] = useState(originalTitle);
-  const [a, setA] = useState((card ? card.area : area) ?? "");
-  const [pickedProjectId, setP] = useState((card ? card.projectId : projectId) ?? "");
+  const [a, setA] = useState((card ? card.area : template?.area ??
+    (template?.projectId ? projects.find(item => item.id === template.projectId)?.area : area)) ?? "");
+  const [pickedProjectId, setP] = useState((card ? card.projectId : template?.projectId ?? (template?.area ? null : projectId)) ?? "");
   const [missingProjectId] = useState(() => card?.projectId && !projects.some(x => x.id === card.projectId) ? card.projectId : null);
   const p = pickedProjectId === missingProjectId || projects.some(x => x.id === pickedProjectId) ? pickedProjectId : "";
-  const [agent, setAgent] = useState<NonNullable<Card["agent"]> | "">(card ? card.agent ?? "" : agentDefault ? "Claude Code" : "");
-  const [request, setRequest] = useState(card?.request ?? "");
-  const [priority, setPriority] = useState<Priority | "">(card?.priority ?? "");
+  const [agent, setAgent] = useState<NonNullable<Card["agent"]> | "">(card ? card.agent ?? "" : template?.agent ?? (agentDefault ? "Claude Code" : ""));
+  const [request, setRequest] = useState(card?.request ?? template?.request ?? "");
+  const [priority, setPriority] = useState<Priority | "">(card?.priority ?? template?.priority ?? "");
   const [estimate, setEstimate] = useState(card?.estimate != null ? String(card.estimate) : "");
   const [due, setDue] = useState(card?.due ?? "");
   const [startDate, setStartDate] = useState(card?.start?.slice(0, 10) ?? "");
   const [startTime, setStartTime] = useState(card?.start?.slice(11, 16) ?? "");
   const [endDate, setEndDate] = useState(card?.end?.slice(0, 10) ?? "");
   const [endTime, setEndTime] = useState(card?.end?.slice(11, 16) ?? "");
-  const [column, setColumn] = useState<Column>("backlog");
+  const [column, setColumn] = useState<Column>(template?.column ?? "backlog");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [imageError, setImageError] = useState("");
@@ -855,7 +901,7 @@ function CardForm({ card, projects, areas, area, projectId, draftProjectId, agen
         close();
       } else {
         const parsedEstimate = estimate ? Number(estimate) : null;
-        const id = createdId ?? await onCreate({ title, area: a || null, projectId: p || null, agent: agent || null, request: agent ? request : "", column, priority: priority || null, estimate: parsedEstimate, due: due || null, start, end });
+        const id = createdId ?? await onCreate({ title, area: a || null, projectId: p || null, agent: agent || null, request: agent || template ? request : "", column, priority: priority || null, estimate: parsedEstimate, due: due || null, start, end });
         setCreatedId(id);
         const errors: string[] = [];
         for (const { file, url } of draftImages) {
@@ -896,9 +942,11 @@ function CardForm({ card, projects, areas, area, projectId, draftProjectId, agen
           <input type="time" aria-label="Start time" value={startTime} onChange={e => setStartTime(e.target.value)} /></label>
         <label>Ends <input type="date" aria-label="End date" value={endDate} onChange={e => setEndDate(e.target.value)} />
           <input type="time" aria-label="End time" value={endTime} onChange={e => setEndTime(e.target.value)} /></label>
-        {!card && <label>Column <select value={column} onChange={e => setColumn(e.target.value as Column)}><option value="backlog">Backlog</option><option value="week">This week</option><option value="doing">In progress</option></select></label>}
+        {!card && <label>Column <select value={column} onChange={e => setColumn(e.target.value as Column)}>
+          {(template ? COLUMNS : COLUMNS.slice(0, 3)).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select></label>}
       </div>
-      {(agent || card?.request) && <textarea aria-label="Request" placeholder="Details for the agent: what to find or make, and where to save it. It starts only when you press Run." value={request} onChange={e => setRequest(e.target.value)} rows={3} />}
+      {(agent || card?.request || template?.request) && <textarea aria-label="Request" placeholder="Details for the agent: what to find or make, and where to save it. It starts only when you press Run." value={request} onChange={e => setRequest(e.target.value)} rows={3} />}
       </fieldset>
       {!card && <section className="kimages" aria-label="Images">
         <h4>Images</h4>
