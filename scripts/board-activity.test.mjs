@@ -246,7 +246,7 @@ test("application closures use the board calendar for Done visibility and veloci
     process.env[key] = value;
     t.after(() => { if (before === undefined) delete process.env[key]; else process.env[key] = before; });
   }
-  const header = ["Company", "Role", "Status", "Update", "Application ID"];
+  const header = ["Company", "Role", "Status", "Update", "Application ID", "Applied"];
   const row = ["Example Inc.", "Engineer", "Recruiter Screen", "", "app-1"];
   t.mock.method(globalThis, "fetch", (url, init) => {
     if (url === "https://oauth2.googleapis.com/token") return Response.json({ access_token: "stub", expires_in: 3600 });
@@ -278,4 +278,14 @@ test("application closures use the board calendar for Done visibility and veloci
       assert.equal(board.cards.find(card => card.id === app.id)?.column, "done", "the closure is still visible in Done");
     });
   }
+  await t.test("a yearless leap day still ages out a Pending application in a non-leap year", async () => {
+    config.timezone = "America/Los_Angeles";
+    row[2] = "Pending";
+    row[3] = "";
+    row[5] = "02/29";
+    assert.deepEqual(await getAppCards(config, Date.parse("2026-04-15T12:00:00Z")), []);
+    const [recent] = await getAppCards(config, Date.parse("2026-03-03T12:00:00Z"));
+    assert.equal(recent?.column, "waiting");
+    assert.equal(recent.createdAt, "2026-03-01");
+  });
 });

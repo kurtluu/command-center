@@ -52,7 +52,7 @@ async function fetchAppValues<T extends SheetValue = string>(sheet: AppSheet, ra
   return ((await res.json()) as { values?: T[][] }).values || [];
 }
 
-function sheetDate(value: SheetValue | undefined, today: LocalDate): LocalDate | null {
+function sheetDate(value: SheetValue | undefined, today: LocalDate, rollYearlessLeapDay = false): LocalDate | null {
   if (typeof value === "number") {
     const date = addDays({ y: 1899, m: 12, d: 30 }, Math.floor(value));
     return date.y >= 1899 && date.y <= 9999 ? date : null;
@@ -63,7 +63,9 @@ function sheetDate(value: SheetValue | undefined, today: LocalDate): LocalDate |
   const date = md ? { y: md[3]?.length === 2 ? 2000 + Number(md[3]) : Number(md[3] ?? today.y), m: Number(md[1]), d: Number(md[2]) } : parseIsoDate(value);
   if (!date) return null;
   if (md && !md[3] && isoDate(date) > isoDate(addDays(today, 2))) date.y--;
-  return isoDate(addDays(date, 0)) === isoDate(date) ? date : null;
+  const normalized = addDays(date, 0);
+  if (rollYearlessLeapDay && md && !md[3] && date.m === 2 && date.d === 29) return normalized;
+  return isoDate(normalized) === isoDate(date) ? date : null;
 }
 
 const DATE_VALUES = new URLSearchParams({ valueRenderOption: "UNFORMATTED_VALUE", dateTimeRenderOption: "SERIAL_NUMBER" });
@@ -204,7 +206,7 @@ export async function getAppCards(config: AppConfig, now = Date.now(), historySi
   for (const { id, get } of apps) {
     if (!id) continue;
     const company = get("company");
-    const applied = sheetDate(get("applied"), today);
+    const applied = sheetDate(get("applied"), today, true);
     const updated = sheetDate(get("update"), today);
     const appliedAt = applied && zonedToUtc(applied, config.timezone);
     const lastChange = updated ? zonedToUtc(updated, config.timezone) : appliedAt ?? 0;
