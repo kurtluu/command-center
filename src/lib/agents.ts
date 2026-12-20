@@ -22,7 +22,7 @@ const expand = (p: string) => (p.startsWith("~/") ? join(homedir(), p.slice(2)) 
 export { isRunning } from "./run-state.ts";
 export { latestResult, savedResult } from "./board-runs.ts";
 
-function prompt(card: Card, worktree?: AgentWorktree): string {
+function prompt(card: Card, worktree?: AgentWorktree, prMarker?: string): string {
   return [
     `You're running as an agent card from the user's Command Center board.`,
     ``,
@@ -31,7 +31,7 @@ function prompt(card: Card, worktree?: AgentWorktree): string {
     ``,
     `Rules: never send, post, apply or publish anything outward-facing (emails, messages, LinkedIn, applications). Write a draft instead and say where it is.`,
     worktree
-      ? `Your only repository workspace is ${worktree.cwd}. Do all repository work there, including terminal commands. Never use or edit the live Command Center checkout, even if the task asks you to. Stay on ${worktree.branch}; commit your changes and push only that branch with git push -u origin ${worktree.branch}. Do not merge or push to any other branch.`
+      ? `Your only repository workspace is ${worktree.cwd}. Do all repository work there, including terminal commands. Never use or edit the live Command Center checkout, even if the task asks you to. Stay on ${worktree.branch}; commit your changes, push only that branch with git push -u origin ${worktree.branch}, and open a GitHub pull request against main (for example with gh pr create --base main).${prMarker ? ` Include this exact line in the PR body:\n\n${prMarker}\n` : ""} Do not merge the pull request or push to any other branch.`
       : `This run is not a repository workspace. Never use or edit the live Command Center checkout and don't push to git. If this task requires Command Center repository work, stop and ask for a run with Workspace: command-center.`,
     `End with a short summary: what you did, what the user should review, and where any files you wrote are.`,
   ].join("\n");
@@ -136,6 +136,7 @@ function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => 
     let status: RunStatus;
     let deliveryError: unknown;
     let worktree: AgentWorktree | undefined;
+    let prMarker: string | undefined;
     try {
       if (isLinusWebhookAgent(card.agent)) {
         text = sample
@@ -160,6 +161,7 @@ function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => 
             throw new Error("Repository worktrees require a local agent or SSH to the same machine.");
           }
           worktree = await createAgentWorktree(id, cfg.worktreesDir, process.cwd(), cfg.repoDir);
+          prMarker = newEmmyPrMarker(id);
         } else if (card.agent !== "Aifred" && !agent?.ssh && await isInDeployment(cfg.vaultDir)) {
           throw new Error("board.agents.vaultDir cannot be inside the live Command Center checkout. Use a notes folder or mark the card as repository work.");
         }
@@ -169,7 +171,7 @@ function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => 
           text = result.text;
           if (result.contextUrl) await saveRunContext(id, result.contextUrl);
         } else {
-          const input = prompt(card, worktree);
+          const input = prompt(card, worktree, prMarker);
           text = card.agent === "Aifred" ? await runHermesCli(input, agent!, worktree!.cwd, onCancel)
             : card.agent === "Antigravity" ? await runAntigravity(input, onCancel, worktree?.cwd)
             : await runClaude(input, { onCancel, cwd: worktree?.cwd, guardVault: !worktree });
@@ -207,7 +209,8 @@ function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => 
       });
     } else if (status === "completed") {
       const summary = text.trim().slice(-1500) || "Agent completed without output."; // the summary is asked for last
-      await setAgentState(id, "Needs review", sample ? summary : `${summary}\n\nFull result: ${file ?? "(not saved)"}`, { text: summary, file });
+      const notionResult = sample ? summary : [summary, prMarker, `Full result: ${file ?? "(not saved)"}`].filter(Boolean).join("\n\n");
+      await setAgentState(id, "Needs review", notionResult, { text: summary, file });
     } else {
       const summary = status === "cancelled" ? ["Run cancelled.", retained].filter(Boolean).join("\n\n") : text;
       await setAgentState(id, "Waiting", summary, { text: summary, file });

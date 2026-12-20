@@ -13,8 +13,9 @@ const expand = (path: string) => path.startsWith("~/") ? join(homedir(), path.sl
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
   try {
+    const path = `${join(homedir(), ".local/bin")}:/opt/homebrew/bin:${process.env.PATH ?? ""}`;
     const { stdout } = await exec("git", args, {
-      cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, timeout: 60_000,
+      cwd, env: { ...process.env, PATH: path, GIT_TERMINAL_PROMPT: "0" }, timeout: 60_000,
     });
     return stdout.trimEnd();
   } catch {

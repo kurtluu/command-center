@@ -134,8 +134,11 @@ The board fetches `origin/main` and gives each local run a new `board/…` branc
 `~/command-center-worktrees` (override with `board.agents.worktreesDir`, outside the deployment checkout).
 Git-backed auto-update deployments use the deployment checkout as the source. For a fresh rsync deployment
 without Git metadata, clone Command Center separately and set `board.agents.repoDir` to that clone's path.
-The agent runs and pushes its own branch from there; it must not use the live checkout. Git's `origin` must
-be writable by the agent's account without an interactive credential prompt. For Aifred repository
+The agent runs, commits, pushes its own branch, and opens a GitHub pull request against `main` from there; it must
+not use the live checkout or merge the PR. Once you merge the PR, `local.command-center-updater` deploys `main` within
+a minute. On the mini, configure Git author identity (`git config --global user.name` and `user.email`), sign in with
+`gh auth login && gh auth setup-git` so `git push` and `gh pr create` work without interactive prompts, and verify
+everything with `~/command-center/deploy/check-agent-git.sh`. For Aifred repository
 runs, install a Hermes CLI that supports `chat --query-file -` and use a local terminal backend with no fixed
 terminal working directory in the CLI's Hermes configuration. The launcher defaults to `hermes` on the
 mini's PATH; override the command with `board.agents.hermes.cli.command` and optional CLI arguments with
@@ -266,10 +269,10 @@ If Linus reaches the mini from outside your tailnet, expose only `/api/board/dis
    and set `GITHUB_PR_SEARCH_OWNER=kurtluu` (or the GitHub user/organization that owns
    the target repositories). Restart the service as above.
 
-For new Linus runs, the dispatch includes a `pull_request_marker` and asks Linus to copy
-it verbatim onto its own line in the PR body. The board fills `Pull Request` when it
-finds one matching PR. Linus does not need to write to Notion. PRs opened from runs
-dispatched before this feature have no marker; link those manually in Notion if needed.
+For new Linus runs and local repository agent runs, the run prompt includes a `pull_request_marker`
+(`Card: ccpr…`) and asks the agent to copy it verbatim onto its own line in the PR body. The board
+fills `Pull Request` when it finds one matching PR, without the agent writing to Notion. PRs opened
+from runs dispatched before this feature have no marker; link those manually in Notion if needed.
 
 The production server checks linked **Waiting / Needs review** cards every five minutes,
 even when the board is closed. It only moves a card when GitHub confirms its PR merged;

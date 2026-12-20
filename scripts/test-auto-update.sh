@@ -154,3 +154,17 @@ called "launchctl bootout gui/$(id -u)/local.command-center-updater"
 [[ ! -e "$HOME/Library/LaunchAgents/local.command-center-updater.plist" ]] ||
   fail "updater plist was not removed"
 echo "PASS: installer migrates an rsynced tree and uninstalls the updater"
+
+cat > "$scratch/bin/gh" <<'STUB'
+#!/bin/bash
+[[ "${GH_AUTH:-1}" == 1 ]]
+STUB
+chmod +x "$scratch/bin/gh"
+git -C "$APP_DIR" config user.name "Test User"
+git -C "$APP_DIR" config user.email "test@example.com"
+SKIP_LAUNCHCTL=1 "$root/deploy/check-agent-git.sh" > "$scratch/output" 2>&1 ||
+  { cat "$scratch/output"; fail "check-agent-git.sh failed on a valid setup"; }
+if SKIP_LAUNCHCTL=1 GH_AUTH=0 "$root/deploy/check-agent-git.sh" > "$scratch/output" 2>&1; then
+  fail "check-agent-git.sh passed with unauthenticated gh"
+fi
+echo "PASS: check-agent-git.sh validates git/gh readiness"

@@ -162,7 +162,12 @@ printf '%s\\n' "stub result"
     assert.ok(!dirs.has(cwd));
     dirs.add(cwd);
     assert.match(branch, /^board\//);
-    assert.ok(prompt.join("\n").includes(`git push -u origin ${branch}`));
+    const promptText = prompt.join("\n");
+    assert.ok(promptText.includes(`git push -u origin ${branch}`));
+    assert.ok(promptText.includes("gh pr create --base main"));
+    const markerMatch = promptText.match(/^Card: ccprbbb12345aabb[a-f0-9]{32}$/m);
+    assert.ok(markerMatch, "local repo runs receive a Card PR marker");
+    assert.ok(page.properties.Result.rich_text[0].text.content.includes(markerMatch[0]));
     if (agent === "Aifred") assert.equal(terminalCwd, cwd);
     assert.equal(readFileSync(join(cwd, "tracked"), "utf8"), "agent changes\n");
   }

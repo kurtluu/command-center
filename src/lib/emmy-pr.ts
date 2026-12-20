@@ -18,8 +18,15 @@ const cardMarkerPrefix = (id: string) => `Card: ccpr${id.replaceAll("-", "").toL
 export const newEmmyPrMarker = (id: string) => cardMarkerPrefix(id) + randomUUID().replaceAll("-", "");
 
 export function emmyPrMarker(id: string, result: string): string | null {
-  const [confirmation, marker] = result.split("\n");
-  if (!DISPATCH_CONFIRMATIONS.has(confirmation) || !marker) return null;
   const prefix = cardMarkerPrefix(id);
-  return marker.startsWith(prefix) && /^[a-f0-9]{32}$/.test(marker.slice(prefix.length)) ? marker : null;
+  const lines = result.split(/\r?\n/);
+  if (DISPATCH_CONFIRMATIONS.has(lines[0])) {
+    const marker = lines[1]?.trim();
+    return marker && marker.startsWith(prefix) && /^[a-f0-9]{32}$/.test(marker.slice(prefix.length)) ? marker : null;
+  }
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].trim();
+    if (line.startsWith(prefix) && /^[a-f0-9]{32}$/.test(line.slice(prefix.length))) return line;
+  }
+  return null;
 }
