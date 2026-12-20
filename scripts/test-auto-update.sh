@@ -172,4 +172,16 @@ mkdir -p "$rsync_app/config"
 printf '{"board":{"agents":{"repoDir":"%s"}}}\n' "$APP_DIR" > "$rsync_app/config/command-center.json"
 APP_DIR="$rsync_app" SKIP_LAUNCHCTL=1 "$root/deploy/check-agent-git.sh" > "$scratch/output" 2>&1 ||
   { cat "$scratch/output"; fail "check-agent-git.sh failed to use board.agents.repoDir"; }
+separate_clone="$scratch/separate-clone"
+git clone -q "$scratch/origin.git" "$separate_clone"
+git -C "$separate_clone" config user.name "Test User"
+git -C "$separate_clone" config user.email "test@example.com"
+mkdir -p "$APP_DIR/config"
+printf '{"board":{"agents":{"repoDir":"%s"}}}\n' "$separate_clone" > "$APP_DIR/config/command-center.json"
+echo dirty >> "$APP_DIR/example.txt"
+if SKIP_LAUNCHCTL=1 "$root/deploy/check-agent-git.sh" > "$scratch/output" 2>&1; then
+  fail "check-agent-git.sh passed when live git checkout had tracked edits behind separate repoDir"
+fi
+git -C "$APP_DIR" checkout -- example.txt
+rm -rf "$APP_DIR/config"
 echo "PASS: check-agent-git.sh validates git/gh readiness"

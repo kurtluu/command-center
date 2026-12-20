@@ -33,19 +33,6 @@ fail() { printf 'FAIL %s\n' "$*"; failures=$((failures + 1)); }
 
 if [[ -d "$REPO_DIR" ]] && git -C "$REPO_DIR" rev-parse --show-toplevel >/dev/null 2>&1; then
   pass "Git checkout at $REPO_DIR"
-  if [[ "$REPO_DIR" == "$APP_DIR" ]]; then
-    current_branch="$(git -C "$REPO_DIR" symbolic-ref --quiet --short HEAD || true)"
-    if [[ "$current_branch" == "$BRANCH" ]]; then
-      pass "Live checkout is on $BRANCH"
-    else
-      fail "Live checkout is on '${current_branch:-detached}' (expected $BRANCH so auto-update can deploy)"
-    fi
-    if [[ -z "$(git -C "$REPO_DIR" status --porcelain --untracked-files=no)" ]]; then
-      pass "Live checkout has no tracked local edits"
-    else
-      fail "Live checkout has tracked local edits (this blocks auto-update.sh)"
-    fi
-  fi
   if [[ -n "$(git -C "$REPO_DIR" config user.name || true)" && -n "$(git -C "$REPO_DIR" config user.email || true)" ]]; then
     pass "Git author identity is configured"
   else
@@ -58,6 +45,20 @@ if [[ -d "$REPO_DIR" ]] && git -C "$REPO_DIR" rev-parse --show-toplevel >/dev/nu
   fi
 else
   fail "No Git checkout at $REPO_DIR (run deploy/install-auto-update.sh or set board.agents.repoDir)"
+fi
+
+if [[ -d "$APP_DIR" && -e "$APP_DIR/.git" ]]; then
+  current_branch="$(git -C "$APP_DIR" symbolic-ref --quiet --short HEAD || true)"
+  if [[ "$current_branch" == "$BRANCH" ]]; then
+    pass "Live checkout is on $BRANCH"
+  else
+    fail "Live checkout is on '${current_branch:-detached}' (expected $BRANCH so auto-update can deploy)"
+  fi
+  if [[ -z "$(git -C "$APP_DIR" status --porcelain --untracked-files=no)" ]]; then
+    pass "Live checkout has no tracked local edits"
+  else
+    fail "Live checkout has tracked local edits (this blocks auto-update.sh)"
+  fi
 fi
 
 if command -v gh >/dev/null 2>&1; then
