@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import { getAppActivityId, getAppCards, setAppStatus } from "./apps.ts";
+import { appDoneSince, getAppActivityId, getAppCards, setAppStatus } from "./apps.ts";
 import { loadConfig } from "./config.ts";
 import { claimAutoRun, clearParentIdReferences, correctTransitionTime, deleteActivityComment, hasAutoRunClaim, readActivity, readContextUrl, readParentId, recordActivity, recordTransition, writeContextUrl, writeParentId } from "./board-activity.ts";
 import { COLUMN_TO_STATUS, INTERRUPTED, STATUS_TO_COLUMN, TASK_PROPERTIES as P, taskCardFields, taskDue, taskPriority, taskStatus } from "./board-notion.ts";
+import { cycleHistorySince, cycleVelocity } from "./cycles.ts";
 import { displayDispatchResult, emmyPrMarker } from "./emmy-pr.ts";
 import { findGithubPullByMarker, getBoardPullState, githubPullPath, isGithubPullMerged } from "./github-pr.ts";
 import { createPage, deleteBlock, getPage, hasNotion, listImageBlocks, type NotionPage, queryDataSource, read, selectOptions, trashPage, updatePage, uploadImageBlock, write } from "./notion.ts";
@@ -19,7 +20,7 @@ import { AGENTS, AREAS, boardAgentOptions, compareWeekCards, COLUMNS, COMMENT_LI
 export { AREAS, COLUMNS, NOTION_HEX } from "./board-shared.ts";
 export type { Area, Board, Card, CardEdits, Column, NewCard, Priority, Project, SubCardDraft } from "./board-shared.ts";
 
-const OPTIONAL_CARD_PROPERTIES = [P.priority, P.due, P.schedule, P.contextUrl, P.parent];
+const OPTIONAL_CARD_PROPERTIES = [P.priority, P.due, P.schedule, P.contextUrl, P.parent, P.completed];
 
 const taskActivityKey = (id: string) => id.replaceAll("-", "").toLowerCase();
 const sampleStatus = (card: Card) => card.status === card.column ? COLUMN_TO_STATUS[card.column] : card.status;
@@ -79,6 +80,28 @@ function taskParentId(page: NotionPage): string | undefined {
     : readParentId(taskActivityKey(page.id), false);
 }
 
+function taskCompletedAt(page: NotionPage): string | undefined {
+  const range = read.dateRange(page, P.completed);
+  const date = range?.start;
+  if (!date) return undefined;
+  if (date.length !== 10) {
+    if (!range.time_zone || /(Z|[+-]\d{2}:\d{2})$/.test(date)) return date;
+    const day = isDueDate(date.slice(0, 10)) ? parseIsoDate(date.slice(0, 10)) : null;
+    const wall = Date.parse(`${date}Z`);
+    if (!day || !Number.isFinite(wall)) return undefined;
+    const clock = new Date(wall);
+    const minute = zonedToUtc(day, range.time_zone, clock.getUTCHours(), clock.getUTCMinutes());
+    return new Date(minute + clock.getUTCSeconds() * 1000 + clock.getUTCMilliseconds()).toISOString();
+  }
+  try {
+    const transition = readActivity(taskActivityKey(page.id), false).find(entry => entry.kind === "status");
+    if (transition?.kind === "status" && transition.to === "Done" && transition.at.slice(0, 10) === date) return transition.at;
+  } catch {
+    // A missing or unreadable activity log should not hide the Notion completion date.
+  }
+  return date;
+}
+
 function taskCard(p: NotionPage, projects: Map<string, Project>, tz: string): Card {
   const { interrupted, lastEditedAt, ...card } = taskCardFields(p);
   const interruptedWhileRunning = interrupted && taskStatus(p) === "Running";
@@ -88,6 +111,8 @@ function taskCard(p: NotionPage, projects: Map<string, Project>, tz: string): Ca
   const agent = normalizeAgent(read.select(p, P.agent)) as Card["agent"] | null;
   return {
     ...card, source: agent ? "agent" : "task",
+    createdAt: p.created_time,
+    completedAt: card.column === "done" ? taskCompletedAt(p) : undefined,
     area: read.select(p, P.area) ?? (projectId ? projects.get(projectId)?.area ?? null : null),
     projectId, ...(parentId ? { parentId } : {}), url: p.url,
     contextUrl: taskContextUrl(p),
@@ -193,24 +218,46 @@ export async function getBoard({ includePullRequests = true } = {}): Promise<Boa
   const config = loadConfig();
   const b = config.board;
   if (!b) throw new Error("No board section in config/command-center.json");
-  const weekLabel = weekRangeLabel(Date.now(), config.timezone);
+  const { timezone } = config;
+  const now = Date.now();
+  const weekLabel = weekRangeLabel(now, timezone);
   const agentOptions = boardAgentOptions(b.agentModels);
-  if (!hasNotion()) return { ...sampleBoard(), weekLabel, agentOptions };
+  if (!hasNotion()) {
+    const board = sampleBoard();
+    return { ...board, weekLabel, timezone, agentOptions, velocity: cycleVelocity(board.cards, now, timezone), fetchedAt: now };
+  }
 
-  const doneDays = b.doneDays ?? 7;
-  const since = new Date(Date.now() - doneDays * 86_400_000).toISOString();
-  const [projectPages, taskPages] = await Promise.all([
+  const since = now - (b.doneDays ?? 7) * 86_400_000;
+  const historySince = cycleHistorySince(now, timezone);
+  const warnings: string[] = [];
+  const [projectPages, taskPages, historyPages] = await Promise.all([
     queryDataSource(b.notion.projects),
     queryDataSource(b.notion.tasks, {
       or: [
         { property: P.status, status: { does_not_equal: "Done" } },
-        { timestamp: "last_edited_time", last_edited_time: { on_or_after: since } },
+        { timestamp: "last_edited_time", last_edited_time: { on_or_after: new Date(since).toISOString() } },
       ],
     }),
+    historySince < since ? queryDataSource(b.notion.tasks, {
+      and: [
+        { property: P.status, status: { equals: "Done" } },
+        { timestamp: "last_edited_time", last_edited_time: { on_or_after: new Date(historySince).toISOString() } },
+        { timestamp: "last_edited_time", last_edited_time: { before: new Date(since).toISOString() } },
+      ],
+    }).catch((e: Error) => {
+      warnings.push(`Older task completions aren't shown in velocity: ${e.message}.`);
+      return [];
+    }) : [],
   ]);
   const projects = projectPages.map(projectFrom);
   const byId = new Map(projects.map(p => [p.id, p]));
-  const cards = taskPages.map(p => taskCard(p, byId, config.timezone));
+  const cards = taskPages.map(p => taskCard(p, byId, timezone));
+  const visibleIds = new Set(taskPages.map(p => p.id));
+  const completed: Pick<Card, "column" | "completedAt">[] = [
+    ...cards,
+    ...historyPages.filter(p => !visibleIds.has(p.id) && taskStatus(p) === "Done")
+      .map(p => ({ column: "done" as const, completedAt: taskCompletedAt(p) })),
+  ];
   const githubToken = process.env.GITHUB_TOKEN?.trim();
   const pullRequests = includePullRequests ? Promise.all(cards.map(async (card, i) => {
     if (card.source !== "agent") return;
@@ -230,12 +277,17 @@ export async function getBoard({ includePullRequests = true } = {}): Promise<Boa
     }).catch(() => {})
   ));
 
-  const warnings: string[] = [];
-  try { cards.push(...(await getAppCards(config))); }
+  try {
+    const appSince = appDoneSince(config, now);
+    const apps = await getAppCards(config, now, Math.min(appSince, historySince));
+    cards.push(...apps.filter(c => c.column !== "done" || -c.sort >= appSince));
+    completed.push(...apps);
+  }
   catch (e) { warnings.push(`Applications aren't shown: ${(e as Error).message}.`); }
   await pullRequests;
 
-  return { source: "notion", columns: COLUMNS, weekLabel, areas: AREAS, projects, agentOptions, cards, warnings, fetchedAt: Date.now() };
+  return { source: "notion", columns: COLUMNS, weekLabel, timezone, velocity: cycleVelocity(completed, now, timezone),
+    areas: AREAS, projects, agentOptions, cards, warnings, fetchedAt: now };
 }
 
 export class ActiveCardRunError extends Error {
@@ -270,7 +322,7 @@ export async function moveCard(id: string, column: Column | null, appStatus?: st
     if (sample) {
       const from = sampleStatus(findSampleCard(id));
       if (from === status) return;
-      await sampleBoard.move(id, column);
+      await sampleBoard.move(id, column, at);
       recordTransition(key, true, from, status, undefined, at);
     } else {
       const page = await getBoardTask(id);
@@ -498,6 +550,10 @@ export async function createCard(input: NewCard): Promise<string> {
   checkSchedule(input);
   if (!hasNotion()) return sampleBoard.add({ ...input, title, column, agent, parentId });
   const props: Record<string, unknown> = { [P.name]: write.title(title), [P.status]: write.status(COLUMN_TO_STATUS[column]) };
+  if (column === "done") {
+    const { y, m, d } = localParts(Date.now(), config.timezone);
+    props[P.completed] = write.date(`${y}-${pad(m)}-${pad(d)}`);
+  }
   if (input.area) props[P.area] = write.select(input.area);
   if (input.projectId) props[P.project] = write.relation([input.projectId]);
   if (parentId) props[P.parent] = write.relation([parentId]);
