@@ -8,6 +8,7 @@ import { loadConfig } from "./config.ts";
 import { buildDashboard } from "./dashboard.ts";
 import { buildDay, type DayRow } from "./day.ts";
 import { maskHandle, sendIMessage } from "./imessage.ts";
+import { hasNotion } from "./notion.ts";
 import { replaceFile } from "./replace-file.ts";
 import { buildStandupDigest, DEFAULT_STANDUP } from "./standup.ts";
 import { addDays, isoDate, localDateOf, localParts, mondayOf, zonedToUtc } from "./time.ts";
@@ -172,6 +173,7 @@ async function limitAlerts(config: AppConfig, limits: Record<string, number>, no
 }
 
 async function standupAlert(config: AppConfig, cfg: NonNullable<ReturnType<typeof defaults>["standup"]>, now: number): Promise<Alert | null> {
+  if (!hasNotion() || !config.board?.notion.tasks) return null;
   const { timezone } = config;
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(cfg.at)) throw new Error("alerts.standup.at must be HH:MM");
   const { h, m } = hhmm(cfg.at);

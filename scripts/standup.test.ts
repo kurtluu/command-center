@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { decide, evaluateAlerts, type Alert, type LogEntry } from "../src/lib/alerts.ts";
+import { sampleBoard } from "../src/lib/board-sample.ts";
 import { loadConfig } from "../src/lib/config.ts";
 import { running } from "../src/lib/run-state.ts";
 import { buildStandupDigest, findStalledCards, formatStandupDigest, type StandupCard } from "../src/lib/standup.ts";
@@ -117,6 +118,18 @@ test("alerts only in the local morning window, dedupe without spending budget, a
   const budget = { ...config, alerts: { weeklyBudget: 1, quietHours: ["00:00", "00:00"] as [string, string] } };
   assert.equal(decide([pace], [logged], now, budget)[0]?.action, "send");
   assert.deepEqual(decide([alert, pace], [], now, budget).map(d => d.action), ["send", "send"]);
+});
+
+test("scheduled standup skips sample cards when the Notion token or tasks source is missing", async t => {
+  const config = notionConfig(t);
+  const id = await sampleBoard.add({ title: "Fictional overdue card", column: "doing", due: "2026-03-08" });
+  t.after(() => sampleBoard.remove(id));
+  const { board } = config;
+  assert.ok(board);
+  assert.deepEqual(await evaluateAlerts(now, { ...config, board: { ...board, notion: { ...board.notion, tasks: "" } } }), []);
+  delete process.env.NOTION_TOKEN;
+  assert.ok((await buildStandupDigest(now, config)).stalled.some(c => c.id === id));
+  assert.deepEqual(await evaluateAlerts(now, config), []);
 });
 
 test("empty Notion results send nothing, and a query failure is not presented as an empty board", async t => {
