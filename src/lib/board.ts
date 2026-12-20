@@ -10,7 +10,7 @@ import { sampleBoard } from "./board-sample.ts";
 import { cancellable, isRunning } from "./run-state.ts";
 import { localParts, parseIsoDate, weekRangeLabel, zonedToUtc } from "./time.ts";
 import type { AppConfig } from "./types.ts";
-import { AGENTS, AREAS, boardAgentOptions, compareWeekCards, COLUMNS, COMMENT_LIMIT, imageFileError, isContextUrl, isDueDate, normalizeAgent, NOTION_HEX, PRIORITIES, PROJECT_COLORS, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type Column, type NewCard, type NewProject, type Project, type RoutableAgentName, type SubCardDraft } from "./board-shared.ts";
+import { AGENTS, AREAS, boardAgentOptions, compareWeekCards, COLUMNS, COMMENT_LIMIT, imageFileError, isContextUrl, isDueDate, isLinusWebhookAgent, normalizeAgent, NOTION_HEX, PRIORITIES, PROJECT_COLORS, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type Column, type NewCard, type NewProject, type Project, type RoutableAgentName, type SubCardDraft } from "./board-shared.ts";
 
 // One Kanban for Notion tasks, Apps-sheet applications and agent cards. Each source stays its own source of
 // truth: this module maps its statuses onto the shared columns, and maps a move back to a status.
@@ -649,8 +649,10 @@ export async function disarmPreviousRunPull(id: string): Promise<(() => Promise<
 }
 
 async function updateAgentPage(page: NotionPage, status: AgentStatus, result?: string, agent?: RoutableAgentName) {
-  const resetPull = REVIEW_STATUSES.includes(status) && Boolean(read.select(page, P.agent))
-    && Boolean(result && emmyPrMarker(page.id, result)) && Boolean(read.url(page, P.pullRequest));
+  const effectiveAgent = normalizeAgent(agent ?? read.select(page, P.agent));
+  const resetPull = Boolean(read.url(page, P.pullRequest)) && Boolean(effectiveAgent)
+    && ((status === "Running" && !isLinusWebhookAgent(effectiveAgent))
+      || (REVIEW_STATUSES.includes(status) && Boolean(result && emmyPrMarker(page.id, result))));
   await updatePage(page.id, {
     [P.status]: write.status(status),
     ...(result !== undefined ? { [P.result]: write.text(result) } : {}),

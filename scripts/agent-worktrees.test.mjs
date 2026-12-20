@@ -198,9 +198,11 @@ cd "$SSH_HOME" && exec /bin/sh -c "$last"
   assert.equal(readFileSync(capture, "utf8").split("\n")[0], join(dir, vault));
   config.board.agents.vaultDir = "live";
   writeFileSync(env.COMMAND_CENTER_CONFIG, JSON.stringify(config));
+  page.properties["Pull Request"] = { type: "url", url: "https://github.com/kurtluu/command-center/pull/99" };
   await startRun(page.id);
   for (let i = 0; i < 200 && isRunning(page.id); i++) await setTimeout(10);
   assert.equal(page.properties.Status.status.name, "Waiting");
+  assert.equal(page.properties["Pull Request"].url, null, "starting a local rerun clears the previous run's PR");
   assert.match(page.properties.Result.rich_text[0].text.content, /vaultDir cannot be inside/);
 
   const previousCapture = readFileSync(capture, "utf8");
