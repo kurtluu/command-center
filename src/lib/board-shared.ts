@@ -55,11 +55,13 @@ export type CardActivity = {
   at: string;
 } & (
   | { kind: "comment"; text: string }
-  | { kind: "status"; from: string; to: string }
+  | { kind: "status"; from: string; to: string; reason?: "dispatched" }
   | { kind: "result"; text: string; file?: string }
 );
 
 export const COMMENT_LIMIT = 4000;
+
+export type NotificationActivity = Pick<CardActivity, "id" | "at"> & { kind: "comment" | "agent-finished" };
 
 export type CardImage = { id: string; url: string; name: string; createdAt?: string };
 
@@ -97,6 +99,7 @@ export type Card = CycleDates & {
   url?: string; // open in Notion
   contextUrl?: string;
   pullRequest?: { url: string; number: string; state?: GithubPullState };
+  notificationActivity?: NotificationActivity[];
   agent?: AgentName;
   canCancelRun?: boolean;
   request?: string;

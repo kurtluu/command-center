@@ -1,0 +1,20 @@
+.trigger { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 36px; min-height: 34px; }
+.badge { min-width: 19px; padding: 0 4px; border-radius: 999px; color: white; background: var(--accent); text-align: center; font-weight: 700; }
+.panel { width: min(440px, calc(100% - 24px)); max-height: calc(100dvh - 32px); padding: 0; color: var(--ink); background: var(--card); border: 1px solid var(--grid); border-radius: 16px; box-shadow: 0 20px 64px #0009; }
+.panel[open] { display: flex; flex-direction: column; }
+.panel::backdrop { background: #090d1899; }
+.header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px; }
+.header h2 { margin: 0; font-size: 18px; }
+.header p { margin: 2px 0 0; color: var(--ink-2); font-size: 12px; }
+.list { display: grid; gap: 6px; margin: 0; padding: 0 16px; overflow: auto; list-style: none; }
+.row { display: grid; justify-items: start; gap: 3px; border: 1px solid var(--grid); border-left: 3px solid var(--grid); border-radius: 9px; padding: 8px 10px; overflow-wrap: anywhere; }
+.row[data-unread="true"] { border-left-color: var(--accent); background: var(--card-2); }
+.kind { font-weight: 650; font-size: 12px; }
+.unread, .row time { color: var(--ink-2); font-size: 11px; }
+.cardLink { text-align: left; padding: 0; background: none; border: 0; color: var(--ink); text-decoration: underline; cursor: pointer; overflow-wrap: anywhere; max-width: 100%; }
+.footer { padding: 12px 16px 16px; }
+.empty { margin: 0; padding: 0 16px 16px; color: var(--ink-2); }
+@media (max-width: 640px) {
+  .panel button, .trigger { min-height: 44px; }
+  .trigger { min-width: 44px; }
+}

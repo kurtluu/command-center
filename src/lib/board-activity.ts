@@ -175,9 +175,9 @@ function writeActivity(key: string, sample: boolean, changes: ActivityInput[], a
   appendFileSync(file, entries.map(entry => JSON.stringify(entry) + "\n").join(""), { mode: 0o600 });
 }
 
-export function recordTransition(key: string, sample: boolean, from: string, to: string, result?: { text: string; file?: string }, at?: string) {
+export function recordTransition(key: string, sample: boolean, from: string, to: string, result?: { text: string; file?: string }, at?: string, reason?: "dispatched") {
   const changes: ActivityInput[] = [];
-  if (from !== to) changes.push({ kind: "status", from, to });
+  if (from !== to) changes.push({ kind: "status", from, to, ...(reason && { reason }) });
   if (result?.text) changes.push({ kind: "result", ...result });
   writeActivity(key, sample, changes, at);
 }
