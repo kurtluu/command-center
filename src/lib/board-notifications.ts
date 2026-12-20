@@ -14,7 +14,7 @@ export const NOTIFICATION_LIMIT = 50;
 export function notificationActivity(entries: CardActivity[], card: Card): NotificationActivity[] {
   return entries.flatMap<NotificationActivity>(entry => {
     if (entry.kind === "comment") return [{ id: entry.id, at: entry.at, kind: "comment" }];
-    if (card.source === "agent" && entry.kind === "status" && entry.from === "Running"
+    if (card.source === "agent" && entry.kind === "status" && entry.from === "Running" && entry.reason !== "dispatched"
       && ["Waiting", "Needs review", "Done"].includes(entry.to)) {
       return [{ id: entry.id, at: entry.at, kind: "agent-finished" }];
     }

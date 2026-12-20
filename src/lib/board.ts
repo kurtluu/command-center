@@ -739,7 +739,7 @@ export async function beginAutoRun(id: string, selection?: AutoRunSelection): Pr
 }
 
 /** Used by the agent runner: status + result text on an agent card. */
-export async function setAgentState(id: string, status: AgentStatus, result?: string, saved?: { text: string; file?: string }): Promise<void> {
+export async function setAgentState(id: string, status: AgentStatus, result?: string, saved?: { text: string; file?: string }, reason?: "dispatched"): Promise<void> {
   const sample = !hasNotion();
   const key = sample ? id : taskActivityKey(id);
   await writeStatusInOrder(key, async () => {
@@ -752,7 +752,7 @@ export async function setAgentState(id: string, status: AgentStatus, result?: st
       from = taskStatus(page);
       await updateAgentPage(page, status, result);
     }
-    recordTransition(key, sample, from, status, saved ?? (result ? { text: result } : undefined));
+    recordTransition(key, sample, from, status, saved ?? (result ? { text: result } : undefined), undefined, reason);
   });
 }
 

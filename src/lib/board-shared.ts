@@ -54,7 +54,7 @@ export type CardActivity = {
   at: string;
 } & (
   | { kind: "comment"; text: string }
-  | { kind: "status"; from: string; to: string }
+  | { kind: "status"; from: string; to: string; reason?: "dispatched" }
   | { kind: "result"; text: string; file?: string }
 );
 
