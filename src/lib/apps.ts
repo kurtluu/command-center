@@ -197,12 +197,16 @@ async function appRowsWithIds(sheet: AppSheet) {
   return init;
 }
 
-export async function getAppCards(config: AppConfig, now = Date.now()): Promise<Card[]> {
+export function appDoneSince(config: AppConfig, now: number) {
+  return now - (config.board?.apps?.closedDays ?? 14) * 86_400_000;
+}
+
+export async function getAppCards(config: AppConfig, now = Date.now(), historySince = appDoneSince(config, now)): Promise<Card[]> {
   const sheet = appSheet(config);
   if (!sheet) return [];
   const { apps } = await appRowsWithIds(sheet);
   migrateAppActivity(sheet, apps);
-  const closedMs = (config.board?.apps?.closedDays ?? 14) * 86_400_000;
+  const today = localDateOf(now, config.timezone);
   const cards: Card[] = [];
   for (const { id, get } of apps) {
     if (!id) continue;
@@ -212,13 +216,15 @@ export async function getAppCards(config: AppConfig, now = Date.now()): Promise<
     const status = get("status") || "Pending";
     const column = appColumn(status, applied === null ? null : (now - applied) / 86_400_000);
     if (!column) continue;
-    if (column === "done" && (updated ?? applied ?? 0) < now - closedMs) continue; // old rejections stay off the board
+    if (column === "done" && (updated ?? applied ?? 0) < historySince) continue;
     const next = [get("next action"), get("next action date")].filter(Boolean).join(" · ");
     cards.push({
       id: appCardId(sheet.base, sheet.tab, id), source: "app", title: company, subtitle: get("role"), column, status,
       area: "Job Search", projectId: null,
       meta: next ? `Next: ${next}` : get("applied") ? `Applied ${get("applied")}` : undefined,
       notes: get("notes") || undefined,
+      createdAt: appliedDate(get("applied"), today) ?? undefined,
+      completedAt: column === "done" ? appliedDate(get("update"), today) ?? undefined : undefined,
       sort: -(updated ?? applied ?? 0),
     });
   }
