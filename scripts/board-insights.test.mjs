@@ -120,6 +120,7 @@ test("getBoardInsights in sample mode reflects cards moved to Done during the se
   assert.ok(found, "expected newly completed sample card in insights");
   assert.equal(found.estimate, 5);
   assert.equal(found.title, "Live sample completion");
+  assert.equal(found.cycleDays, null);
 });
 
 test("getBoardInsights queries Notion strictly read-only and uses recorded transitions", async t => {

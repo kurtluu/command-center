@@ -113,11 +113,16 @@ function buildSampleCompleted(timezone: string, nowMs: number): CompletedInsight
   for (const card of board.cards) {
     if (card.column !== "done") continue;
     const activities = readActivity(card.id, true);
-    const defaultCompleted = new Date(nowMs - 2 * 86_400_000).toISOString();
-    const defaultCreated = new Date(nowMs - 4 * 86_400_000).toISOString();
+    const hasDoneTransition = activities.some(
+      entry => entry.kind === "status" && columnOfStatus(entry.to) === "done" && !Number.isNaN(Date.parse(entry.at)),
+    );
     const cycle = extractCardCycle(activities, {
-      completedAt: defaultCompleted,
-      createdAt: defaultCreated,
+      ...(hasDoneTransition
+        ? {}
+        : {
+            completedAt: new Date(nowMs - 2 * 86_400_000).toISOString(),
+            createdAt: new Date(nowMs - 4 * 86_400_000).toISOString(),
+          }),
       timezone,
     });
     if (!cycle) continue;
