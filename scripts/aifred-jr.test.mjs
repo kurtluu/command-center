@@ -10,13 +10,14 @@ import { getBoard, getCardActivity, syncMergedPullRequests } from "../src/lib/bo
 import { emmyPrMarker } from "../src/lib/emmy-pr.ts";
 
 const webhook = "https://orca.example.test/hooks/example/not-a-real-secret";
+const webhookKey = "fake-orca-header-key";
 const callId = "call_0123456789abcdefghij";
 const agent = "Aifred Jr (Orca)";
 const pull = "https://github.com/kurtluu/command-center/pull/100";
 
-function fixture(t, receipt) {
+function fixture(t, receipt, key) {
   const keys = ["COMMAND_CENTER_CONFIG", "COMMAND_CENTER_ACTIVITY_DIR", "GOOGLE_TOKEN_PATH",
-    "GITHUB_TOKEN", "NOTION_TOKEN", "ORCA_AIFRED_JR_WEBHOOK_URL"];
+    "GITHUB_TOKEN", "NOTION_TOKEN", "ORCA_AIFRED_JR_WEBHOOK_URL", "ORCA_AIFRED_JR_WEBHOOK_KEY"];
   const original = Object.fromEntries(keys.map(key => [key, process.env[key]]));
   const dir = mkdtempSync(join(tmpdir(), "cc-orca-bot-"));
   t.after(() => {
@@ -33,6 +34,8 @@ function fixture(t, receipt) {
   process.env.COMMAND_CENTER_ACTIVITY_DIR = dir;
   process.env.NOTION_TOKEN = "stub-notion-token";
   process.env.ORCA_AIFRED_JR_WEBHOOK_URL = webhook;
+  if (key === undefined) delete process.env.ORCA_AIFRED_JR_WEBHOOK_KEY;
+  else process.env.ORCA_AIFRED_JR_WEBHOOK_KEY = key;
   delete process.env.GOOGLE_TOKEN_PATH;
   delete process.env.GITHUB_TOKEN;
 
@@ -50,12 +53,14 @@ function fixture(t, receipt) {
   };
   const requests = [];
   const writes = [];
+  const authorization = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
     if (String(url) === webhook) {
       assert.equal(init.method, "POST");
       assert.equal(init.headers["Content-Type"], "application/json");
       assert.equal(init.redirect, "manual");
       assert.ok(init.signal instanceof AbortSignal);
+      authorization.push(new Headers(init.headers).get("Authorization"));
       requests.push(JSON.parse(init.body));
       return receipt();
     }
@@ -78,7 +83,7 @@ function fixture(t, receipt) {
     if (String(url).endsWith(`/pages/${id}`)) return Response.json(page);
     return Response.json({ results: String(url).includes(cfg.board.notion.tasks) ? [page] : [], has_more: false });
   });
-  return { id, page, requests, writes };
+  return { id, page, requests, writes, authorization };
 }
 
 async function runToWaiting(id) {
@@ -92,17 +97,20 @@ async function runToWaiting(id) {
   assert.equal(run.agent, agent);
   assert.ok(!JSON.stringify(board).includes(webhook));
   assert.ok(!latestResult(id).text.includes(webhook));
+  assert.ok(!JSON.stringify(board).includes(webhookKey));
+  assert.ok(!latestResult(id).text.includes(webhookKey));
   return { card, run };
 }
 
 test("Aifred Jr queues a manual card, saves the call ID, and lets the board track the PR", async t => {
-  const { id, page, requests, writes } = fixture(t, () => Response.json({ status: "queued", callId }));
+  const { id, page, requests, writes, authorization } = fixture(t, () => Response.json({ status: "queued", callId }));
   assert.ok(!configuredRoutableAgents().includes(agent));
   assert.equal((await getBoard()).aifredJrRunEnabled, true);
   const { card, run } = await runToWaiting(id);
   const prMarker = emmyPrMarker(id, card.result);
   assert.ok(prMarker);
   assert.deepEqual(requests, [{ cardId: id, request: "Update the empty board message.", prMarker }]);
+  assert.deepEqual(authorization, [null]);
   assert.equal(run.orcaCallId, callId);
   assert.equal(run.status, "dispatched");
   assert.deepEqual(writes.map(write => write.Status.status.name), ["Running", "Waiting"]);
@@ -110,6 +118,14 @@ test("Aifred Jr queues a manual card, saves the call ID, and lets the board trac
   await syncMergedPullRequests("stub-github-token", "kurtluu");
   assert.equal(page.properties["Pull Request"].url, pull);
   assert.equal(page.properties.Status.status.name, "Done");
+});
+
+test("Aifred Jr sends the configured key only in the Bearer authorization header", async t => {
+  const { id, requests, authorization } = fixture(t, () => Response.json({ status: "queued", callId }), webhookKey);
+  const { run } = await runToWaiting(id);
+  assert.equal(run.status, "dispatched");
+  assert.deepEqual(authorization, [`Bearer ${webhookKey}`]);
+  assert.ok(!JSON.stringify(requests).includes(webhookKey));
 });
 
 for (const [status, message] of [
@@ -128,16 +144,18 @@ for (const [status, message] of [
 }
 
 for (const [scenario, response, message] of [
-  ["non-200", () => new Response(webhook, { status: 202 }), /returned HTTP 202/],
-  ["network error", () => { throw new Error(`Failed to fetch ${webhook}`); }, /Couldn't reach the Aifred Jr webhook/],
+  ["non-200", () => new Response(`${webhook} ${webhookKey}`, { status: 202 }), /returned HTTP 202/],
+  ["network error", () => { throw new Error(`Failed to fetch ${webhook} with ${webhookKey}`); }, /Couldn't reach the Aifred Jr webhook/],
   ["invalid receipt", () => Response.json({ status: "queued", callId: webhook }), /invalid webhook receipt/],
 ]) {
-  test(`Aifred Jr shows a ${scenario} error without exposing the URL`, async t => {
-    const { id } = fixture(t, response);
+  test(`Aifred Jr reports ${scenario} without exposing the URL or key`, async t => {
+    const logs = t.mock.method(console, "error", () => {});
+    const { id } = fixture(t, response, webhookKey);
     const { card, run } = await runToWaiting(id);
     assert.match(card.result, message);
     assert.equal(run.orcaCallId, undefined);
     assert.equal(run.status, "failed");
     assert.equal(emmyPrMarker(id, card.result), null);
+    assert.ok(!JSON.stringify(logs.mock.calls.map(call => call.arguments.map(String))).includes(webhookKey));
   });
 }

@@ -21,11 +21,15 @@ export function isOrcaCallId(value: unknown): value is string {
 export async function dispatchToAifredJr(payload: { cardId: string; request: string; prMarker: string }) {
   const url = webhookUrl();
   if (!url) throw new Error(missingConfig);
+  const key = process.env.ORCA_AIFRED_JR_WEBHOOK_KEY?.trim();
   let response: Response;
   try {
     response = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(key ? { Authorization: `Bearer ${key}` } : {}),
+      },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(15_000),
       redirect: "manual",
@@ -39,7 +43,7 @@ export async function dispatchToAifredJr(payload: { cardId: string; request: str
   }
   const reply = await response.json().catch(() => null) as { callId?: unknown; status?: unknown } | null;
   const { callId, status } = reply ?? {};
-  if (!isOrcaCallId(callId) || (status !== "queued" && status !== "duplicate" && status !== "ignored" && status !== "paused")) {
+  if (!isOrcaCallId(callId) || callId === key || (status !== "queued" && status !== "duplicate" && status !== "ignored" && status !== "paused")) {
     throw new Error("Orca returned an invalid webhook receipt. Check Orca before retrying.");
   }
   return { callId, status } as const;
