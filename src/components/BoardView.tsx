@@ -1,12 +1,14 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { findBoardCards, type CardScope } from "@/lib/board-search";
+import { filterKey, parseFilter, type CardScope } from "@/lib/board-search";
 import { activeBlockers, APP_STATUSES, COLUMNS, COMMENT_LIMIT, compareWeekCards, imageFileError, isLinusWebhookAgent, localDate, normalizeAgent, NOTION_HEX, PRIORITIES, PROJECT_COLORS, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
 import type { CardTemplate } from "@/lib/board-templates-shared";
+import { cardLabels, emptyBoardMetadata, matchingBoardCards, type BoardFilters, type BoardLabel, type LabelChange } from "@/lib/board-views";
 import { cardCycle, type CardCycle } from "@/lib/cycles";
 import AgentResultDialog from "./AgentResultDialog";
 import BoardCycles, { CardCycleTag } from "./BoardCycles";
 import BoardJump from "./BoardJump";
+import { CardLabelBadge, CardLabelEditor, SavedViewControls, useBoardMetadata } from "./BoardLabelsAndViews";
 import BoardNotifications from "./BoardNotifications";
 import BoardRunHistory from "./BoardRunHistory";
 import BoardTemplatesDialog from "./BoardTemplatesDialog";
@@ -24,12 +26,7 @@ import { diffBoardNotifications } from "@/lib/board-notifications";
 // Tasks and agent cards drag between columns (or move from the card's details); applications change status
 // from a dropdown, since a column alone can't say "Recruiter Screen" vs "HM Interview".
 
-const parseFilter = (s: string | null): CardScope => {
-  if (!s) return { kind: "all" };
-  if (s === "agents" || s === "apps") return { kind: s };
-  const [k, ...v] = s.split(":");
-  return k === "area" || k === "project" ? { kind: k, value: v.join(":") } : { kind: "all" };
-};
+const emptyMetadata = emptyBoardMetadata();
 const byRecent = (a: Card, b: Card) => a.sort - b.sort;
 const pullStateLabels = { open: "Open", merged: "Merged", closed: "Closed" };
 
@@ -43,8 +40,6 @@ function dueTag(c: Card) {
   if (c.column !== "done" && c.due === today) return { label: "Due today", state: "today" };
   return { label: `Due ${m}/${d}`, state: "" };
 }
-
-const filterKey = (f: CardScope) => (f.kind === "area" || f.kind === "project" ? `${f.kind}:${f.value}` : f.kind === "all" ? null : f.kind);
 
 function useBoard() {
   const [data, setData] = useState<Board | null>(null);
@@ -92,12 +87,14 @@ async function saveCardEdits(id: string, edits: CardEdits) {
 
 export default function BoardView() {
   const { data, setData, error, setError, load, notices, markRead } = useBoard();
+  const { metadata, busy: metadataBusy, error: metadataError, update: updateMetadata } = useBoardMetadata();
   const [theme, toggleTheme] = useTheme();
   const [f, setF] = useUrlParam("f");
   const filter = useMemo(() => parseFilter(f), [f]);
   const setFilter = (x: CardScope) => setF(filterKey(x));
   const [query, setQuery] = useState("");
   const [column, setColumn] = useState<Column | "">("");
+  const [labelId, setLabelId] = useState("");
   const [jumpOpen, setJumpOpen] = useState(false);
   const [jumpTarget, setJumpTarget] = useState<{ id: string } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -166,8 +163,9 @@ export default function BoardView() {
   const areaColor = useMemo(() => new Map((data?.areas ?? []).map(a => [a.name, a.color])), [data]);
   const colorOf = (c: Card) => (c.projectId && projects.get(c.projectId)?.color) || (c.area && areaColor.get(c.area)) || "var(--ink-3)";
 
-  const visible = useMemo(() => findBoardCards(data?.cards ?? [], projects, query, filter, column),
-    [data, projects, query, filter, column]);
+  const filters = useMemo<BoardFilters>(() => ({ scope: filterKey(filter), query, column, labelId }), [filter, query, column, labelId]);
+  const visible = useMemo(() => matchingBoardCards(data?.cards ?? [], projects, filters, metadata ?? emptyMetadata),
+    [data, projects, filters, metadata]);
   const cycles = useMemo(() => new Map(data?.cards.map(c => [c.id, cardCycle(c, data.fetchedAt, data.timezone)])), [data]);
 
   if (!data) return <div className="skeleton">{error ? `Couldn't load the board: ${error}` : "Loading your board…"}</div>;
@@ -179,8 +177,12 @@ export default function BoardView() {
   const selectedProject = filter.kind === "project" ? projects.get(filter.value) : undefined;
   const filterArea = filter.kind === "area" ? filter.value : selectedProject?.area ?? null;
   const filterProject = filter.kind === "project" ? filter.value : null;
-  const filtering = !!(query.trim() || column || filter.kind !== "all");
-  const clearSearch = () => { setQuery(""); setColumn(""); setFilter({ kind: "all" }); };
+  const labels = (metadata ?? emptyMetadata).labels;
+  const filtering = !!(query.trim() || column || labelId || filter.kind !== "all");
+  const applyFilters = (next: BoardFilters) => {
+    setF(next.scope); setQuery(next.query); setColumn(next.column); setLabelId(next.labelId);
+  };
+  const clearSearch = () => applyFilters({ scope: null, query: "", column: "", labelId: "" });
   const jumpTo = (card: Card) => {
     if (!visible.some(c => c.id === card.id)) clearSearch();
     setJumpOpen(false);
@@ -326,12 +328,18 @@ export default function BoardView() {
           <option value="">All columns</option>
           {data.columns.map(col => <option key={col.id} value={col.id}>{col.name}</option>)}
         </select>
+        <select aria-label="Filter cards by label" value={labelId} disabled={!labels.length} onChange={e => setLabelId(e.target.value)}>
+          <option value="">All labels</option>
+          {labels.map(label => <option key={label.id} value={label.id}>{label.name}</option>)}
+        </select>
         {filtering && <button className="ghost" onClick={clearSearch}>Clear filters</button>}
         <span className="spacer" />
         <button className="ghost" aria-haspopup="dialog" aria-keyshortcuts="/" onClick={() => setJumpOpen(true)}>
           Jump to card <kbd>/</kbd>
         </button>
       </div>
+      <SavedViewControls metadata={metadata} filters={filters} onApply={applyFilters} update={updateMetadata} busy={metadataBusy} />
+      {metadataError && <p className="banner board-banner" role="alert">Labels and views: {metadataError}</p>}
       {filtering && <p className={searchStyles.summary} role="status">
         {visible.length ? `${visible.length} of ${data.cards.length} cards` : "No matching cards."}
       </p>}
@@ -413,6 +421,8 @@ export default function BoardView() {
                     cycle={cycles.get(c.id)!}
                     parent={c.parentId ? cardsById.get(c.parentId) : undefined}
                     subCards={subCardsByParent.get(c.id) ?? []}
+                    labels={labels} assignedLabels={cardLabels(metadata ?? emptyMetadata, c.id)}
+                    labelsBusy={metadataBusy} onLabel={metadata ? change => updateMetadata({ action: "label", cardId: c.id, ...change }) : undefined}
                     open={open === c.id} highlight={open === c.id && jumpTarget?.id === c.id}
                     onToggle={() => { setJumpTarget(null); setOpen(o => (o === c.id ? null : c.id)); }}
                     onDragStart={() => setDragId(c.id)} onDragEnd={() => { setDragId(null); setOverCol(null); }}
@@ -475,9 +485,10 @@ function AgentBadge({ agent, running }: { agent: Card["agent"]; running?: boolea
   return <span className="ktag agent" data-agent={normalizeAgent(agent)}>{running ? "⟳ " : "⚙ "}{agent}</span>;
 }
 
-function CardView({ card: c, cycle, color, project, parent, subCards, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onSplit, onJump, cardsById, onLinksChanged, onAgent, onDelete, onResult, onCancel, onComment, columns, fetchedAt, pasteEnabled, agentOptions }: {
+function CardView({ card: c, cycle, color, project, parent, subCards, labels, assignedLabels, labelsBusy, onLabel, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onSplit, onJump, cardsById, onLinksChanged, onAgent, onDelete, onResult, onCancel, onComment, columns, fetchedAt, pasteEnabled, agentOptions }: {
   cycle: CardCycle;
   card: Card; color: string; project?: Project; parent?: Card; subCards: Card[]; open: boolean; highlight: boolean; onToggle: () => void; onDragStart: () => void; onDragEnd: () => void;
+  labels: BoardLabel[]; assignedLabels: BoardLabel[]; labelsBusy: boolean; onLabel?: (change: LabelChange) => Promise<unknown>;
   onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: (followUp?: string) => Promise<void>; onEdit: () => void; onSplit: () => void; onJump: (card: Card) => void; onDelete: () => void; onResult: () => void; columns: Board["columns"]; fetchedAt: number; pasteEnabled: boolean;
   agentOptions: Board["agentOptions"]; onAgent: (agent: Card["agent"] | null) => Promise<void>;
   cardsById: Map<string, Card>; onLinksChanged: () => Promise<void>;
@@ -542,6 +553,7 @@ function CardView({ card: c, cycle, color, project, parent, subCards, open, high
           {due && <span className={`ktag due ${due.state}`} title={`Due ${c.due}`}>{due.label}</span>}
           {when && <span className="ktag when" title={`Start ${c.start?.replace("T", " ")}${c.end ? ` · End ${c.end.replace("T", " ")}` : ""}`}>{when}</span>}
           <CardCycleTag cycle={cycle} />
+          {assignedLabels.map(label => <CardLabelBadge key={label.id} label={label} />)}
         </div>
         {c.meta && <div className="km">{c.meta}</div>}
       </button>
@@ -653,6 +665,7 @@ function CardView({ card: c, cycle, color, project, parent, subCards, open, high
             {!canFollowUp && notionLink}
           </div>
           {agentError && <p className="sub" role="alert" style={{ color: "var(--critical)" }}>{agentError}</p>}
+          {onLabel && <CardLabelEditor labels={labels} assigned={assignedLabels} busy={labelsBusy} onChange={onLabel} />}
           {c.source !== "app" && <CardLinks card={c} cardsById={cardsById} onJump={onJump} onChanged={onLinksChanged} />}
           {c.source !== "app" && <CardImages id={c.id} pasteEnabled={pasteEnabled} />}
           <CardActivity id={c.id} fetchedAt={fetchedAt} onComment={onComment} />
