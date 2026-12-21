@@ -70,6 +70,10 @@ export async function startRoutedRun(id: string, preserveContextUrl = false): Pr
   await startCardRun(id, undefined, true, preserveContextUrl);
 }
 
+function preservesPreviousPrTracking(card: Card): boolean {
+  return card.agent === AIFRED_JR && card.column !== "done";
+}
+
 async function startCardRun(id: string, followUp?: string, routed = false, preserveContextUrl = false): Promise<void> {
   if (running.has(id)) throw new Error("This card is already running");
   const card = await getAgentCard(id);
@@ -86,7 +90,7 @@ async function startCardRun(id: string, followUp?: string, routed = false, prese
     ].filter(Boolean).join("\n\n");
   }
   running.set(id, Date.now());
-  const preservePrTracking = card.agent === AIFRED_JR;
+  const preservePrTracking = preservesPreviousPrTracking(card);
   const realFollowUp = real && (followUp !== undefined || routedRequest !== undefined);
   const awaitDelivery = realFollowUp && isLinusWebhookAgent(card.agent);
   let restorePreviousPull: (() => Promise<void>) | undefined;
@@ -236,7 +240,7 @@ function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => 
       await setAgentState(id, "Needs review", notionResult, { text: summary, file });
     } else {
       const summary = status === "cancelled" ? ["Run cancelled.", retained].filter(Boolean).join("\n\n") : text;
-      await setAgentState(id, "Waiting", summary, { text: summary, file }, { preservePrTracking: card.agent === AIFRED_JR });
+      await setAgentState(id, "Waiting", summary, { text: summary, file }, { preservePrTracking: preservesPreviousPrTracking(card) });
     }
   })().finally(() => {
     cancellable.delete(id);

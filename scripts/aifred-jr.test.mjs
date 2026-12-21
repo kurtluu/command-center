@@ -145,6 +145,22 @@ for (const linked of [true, false]) {
   });
 }
 
+test("Aifred Jr keeps a failed rerun from Done in Waiting after PR sync", async t => {
+  const { id, page } = fixture(t, () => Response.json({ status: "paused", callId }));
+  previousRun(page, true);
+  await syncMergedPullRequests("stub-github-token", "kurtluu");
+  assert.equal(page.properties.Status.status.name, "Done");
+
+  const { run } = await runToWaiting(id);
+  assert.equal(run.status, "failed");
+  await syncMergedPullRequests("stub-github-token", "kurtluu");
+  assert.equal(page.properties.Status.status.name, "Waiting");
+  assert.equal(page.properties["Pull Request"].url, null);
+  const result = page.properties.Result.rich_text[0].text.content;
+  assert.match(result, /Run failed: The Orca webhook is paused/);
+  assert.equal(emmyPrMarker(id, result), null);
+});
+
 test("Aifred Jr replaces previous PR tracking only after a rerun is queued", async t => {
   let linkAtDispatch;
   let markerAtDispatch;
