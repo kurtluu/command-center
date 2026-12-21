@@ -1,11 +1,12 @@
 # Command Center
 
-A personal dashboard built on the calendar you already log your life in. Every number comes from Google Calendar,
-so there's nothing to keep up by hand. It runs on an always-on Mac and opens as a pinned tab over Tailscale.
+A local-first personal dashboard built with Next.js 16, React 19, and TypeScript. It turns your Google Calendar into
+time-use summaries and pairs them with a Notion/Sheets Kanban board, coding and personal agent runs, a project roadmap,
+and iMessage drift alerts. Designed to run on an always-on Mac and open as a pinned tab over Tailscale.
 
 *Screenshots use the example config and a made-up calendar.*
 
-**Week:** this week against your ideal schedule, with pace markers, 10-week sparklines, sleep, and what's next.
+**Week:** this week against your ideal schedule, with pace markers, 10-week sparklines, sleep, wins, and what's next.
 
 ![Week view](docs/screenshots/week.jpg)
 
@@ -13,8 +14,8 @@ so there's nothing to keep up by hand. It runs on an always-on Mac and opens as 
 
 ![Day view](docs/screenshots/day.jpg)
 
-**Board:** one Kanban for Notion tasks, job applications from a Google Sheet, and agent cards that run Claude Code
-or Aifred when you press Run. [aifred's 30-minute Hermes heartbeat](SETUP.md#aifreds-board-heartbeat-once-on-the-mini)
+**Board:** one Kanban for Notion tasks, job applications from a Google Sheet, and agent cards that run Claude Code,
+Antigravity, Aifred, or Linus when you press Run. [aifred's 30-minute Hermes heartbeat](SETUP.md#aifreds-board-heartbeat-once-on-the-mini)
 can route new **This week** + **Auto** cards to the right agent.
 
 ![Board view](docs/screenshots/board.jpg)
@@ -22,16 +23,20 @@ can route new **This week** + **Auto** cards to the right agent.
 ## What it does
 
 - **Week** (`/`): actual vs. target hours per category (goals and limits), a pace marker midweek, a 7 × 24h strip in
-  your Google Calendar colors, bedtime drift and hours slept, the next 36 hours, and a Sunday review that can fill a
-  weekly column in a Google Sheet
+  your Google Calendar colors, bedtime drift and hours slept, job applications count, daily Wins log with a Week/Month
+  trophy shelf, the next 36 hours, and a Sunday review that can fill a weekly column in a Google Sheet
 - **Day** (`/day`): hours logged so far, what each target needs today, a 24h timeline with unlogged gaps hatched,
-  and each category against a usual day of the same weekday
+  each category against a usual day of the same weekday, applications count, and daily Wins log
 - **Board** (`/board`): shared columns (Backlog → This week → In progress → Waiting / Needs review → Done), filter
-  chips per area and per project, drag to move (writes back to Notion or the sheet), and agent cards whose results
-  are saved as Markdown
-- **Drift alerts** by iMessage, from the server on the Mac: past your planned bedtime and still up, behind pace on a
-  goal at midweek checkpoints, or at a daily cap (e.g. 2h of gaming). Rare by design (weekly budget, quiet hours)
-- Weather (Open-Meteo, no key) and a row of buttons that copy Claude Code slash commands
+  chips per area/project/label, saved views, `Cmd+K` command palette, bulk edits, drag to move (writes back to Notion
+  or the sheet), week-long cycles with carryover and velocity, point estimates and Insights, card templates and
+  recurring cards, card dependencies, sub-card splitting, in-app notifications, installable mobile PWA, and agent cards
+  (with isolated Git worktree PR runs, linked PR tracking, run history, and Markdown results)
+- **Roadmap** (`/roadmap`): timeline view across projects
+- **Drift alerts & standup** by iMessage, from the server on the Mac: past your planned bedtime and still up, behind
+  pace on a goal at midweek checkpoints, at a daily cap (e.g. 2h of gaming), or morning standup digests for stalled
+  cards. Includes alert history and 24h snooze; rare by design (weekly budget, quiet hours)
+- Weather (Open-Meteo, no key) and a row of buttons that copy or run Claude Code slash commands
 - Frosted-glass cards over a wallpaper, light and dark mode, works on a phone
 
 Events are sorted into categories by ordered title rules (regexes, first match wins). Overlapping events count once
@@ -39,20 +44,28 @@ Events are sorted into categories by ordered title rules (regexes, first match w
 
 ## Run it
 
+Requires Node.js (v20+ for Next.js; v22+ for running TypeScript CLI/test scripts directly) and npm.
+
 ```bash
 npm install
 cp config/command-center.example.json config/command-center.json   # optional: make it yours
-npm run dev          # http://localhost:4321
+cp .env.local.example .env.local                                   # optional: Google, Notion, GitHub, webhook secrets
+mkdir -p fixtures && echo '[]' > fixtures/events.json              # needed for / and /day without Google sign-in
+npm run dev                                                        # http://localhost:4321
 ```
 
-Without a Google sign-in, the Week and Day views read a calendar export from `fixtures/events.json` (Google Calendar
-API event resources, gitignored), and the Board shows sample cards. Google sign-in, Notion, deploying to a Mac mini
-and Tailscale are in **[SETUP.md](SETUP.md)**. Design notes are in [docs/DESIGN.md](docs/DESIGN.md).
+Without `GOOGLE_TOKEN_PATH`, the Week and Day views read Google Calendar API event resources from `fixtures/events.json`
+(gitignored), and without `NOTION_TOKEN`, the Board and Roadmap show sample data. Google sign-in, Notion, iMessage
+alerts, deploying to a Mac mini, and Tailscale are in **[SETUP.md](SETUP.md)**. Design notes are in
+[docs/DESIGN.md](docs/DESIGN.md).
 
 ```bash
-npm run typecheck
+npx next typegen && npm run typecheck   # next typegen generates .next/types on a fresh clone
 npm run lint
-npm run validate     # your rules vs. weeks you logged by hand (fixtures/sheet-hours.json)
+npm run build                           # production build; serve with `npm run start` (127.0.0.1:4321)
+npm run validate                        # your rules vs. weeks you logged by hand (fixtures/sheet-hours.json)
+npm run alerts:preview                  # preview drift alerts without sending
+npm run standup:preview                 # preview morning standup digest
 ```
 
 ## Layout
@@ -60,16 +73,21 @@ npm run validate     # your rules vs. weeks you logged by hand (fixtures/sheet-h
 | Path | What |
 |---|---|
 | `config/command-center.example.json` | Categories, targets, title rules, weather, skill buttons, board settings. Copy to `command-center.json` (gitignored) |
+| `.env.local.example` | Environment variable template for Google, Notion, GitHub PR sync, and board automation |
+| `src/app/` | App Router pages (`/`, `/day`, `/board`, `/roadmap`), PWA manifest, and `/api/*` routes |
 | `src/lib/analysis.ts` | Categorizer + minute-level week analysis |
-| `src/lib/dashboard.ts`, `src/lib/day.ts` | Week and day page payloads |
+| `src/lib/dashboard.ts`, `src/lib/day.ts`, `src/lib/wins.ts` | Week and day page payloads, plus daily Wins log |
 | `src/lib/summary.ts` | Plain-text summary for agents (`/api/summary`) |
-| `src/lib/alerts.ts`, `imessage.ts`, `src/instrumentation.ts` | Drift alerts: rules, iMessage sender, the 5-minute check (`/api/alerts`, `npm run alerts:preview`) |
+| `src/lib/alerts.ts`, `imessage.ts`, `standup.ts`, `src/instrumentation.ts` | Drift alerts, iMessage sender, standup digest, and background timers (`/api/alerts`, `npm run alerts:preview`) |
 | `hermes/command-center/SKILL.md` | Skill that lets Hermes answer time questions from the dashboard's numbers |
 | `hermes/board-orchestrator/SKILL.md` | aifred's skill and heartbeat commands for routing eligible board cards |
 | `src/lib/calendar/` | Google Calendar source (cached 90 s) and the fixture source |
-| `src/lib/board.ts`, `notion.ts`, `apps.ts`, `agents.ts` | Board: Notion tasks, sheet applications, agent runs |
+| `src/lib/board.ts`, `board-*.ts`, `cycles.ts`, `roadmap.ts`, `notion.ts`, `apps.ts` | Board, cycles, insights, templates, roadmap, Notion tasks, and sheet applications |
+| `src/lib/agents.ts`, `agent-worktrees.ts`, `github-pr.ts` | Local/remote agent runs, isolated Git worktrees, and linked PR sync |
 | `src/lib/google/` | Read-only token handling, Sheets write-back |
 | `src/components/` | UI and hand-rolled SVG charts |
-| `deploy/` | Mac mini deploy script + LaunchAgent |
+| `scripts/` | OAuth, validation, preview CLIs, and `node:test` suites |
+| `deploy/` | Mac mini deploy, auto-update, git preflight scripts, and LaunchAgents |
 
-Built with Next.js 16, React 19 and TypeScript. No database yet: every request reads the calendar and computes in memory.
+Built with Next.js 16, React 19, and TypeScript. No database: calendar data is computed in memory per request, while
+local card activity, wins, and agent run logs are stored as files.
