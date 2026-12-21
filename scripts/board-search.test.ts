@@ -22,6 +22,8 @@ test("search and column state compose with existing board scopes", () => {
   assert.deepEqual(findBoardCards(cards, projects, "review", { kind: "agents" }, "week"), []);
   assert.deepEqual(findBoardCards(cards, projects, "", { kind: "area", value: "Unsorted" }), [cards[1]]);
   assert.deepEqual(findBoardCards(cards, projects, "", { kind: "project", value: "p" }), [cards[0]]);
+  assert.deepEqual(findBoardCards(cards, projects, "", { kind: "agent", value: "Aifred" }), [cards[1]]);
+  assert.deepEqual(findBoardCards(cards, projects, "", { kind: "agent", value: "Claude Code" }), []);
   assert.deepEqual(findBoardCards(cards, projects, "", { kind: "apps" }), [cards[2]]);
   assert.deepEqual(findBoardCards(cards, projects, "", { kind: "area", value: "Work" }), [cards[0], cards[2]]);
 });

@@ -1,0 +1,44 @@
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  font-size: 12px;
+  background: var(--card);
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+  border-radius: 8px;
+}
+.bar select {
+  font: inherit;
+  color: var(--ink);
+  background: var(--card-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 8px;
+  max-width: 100%;
+}
+.selection {
+  display: flex;
+  align-items: flex-start;
+}
+.selection input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 10px 0 0 11px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.selection button {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.selected {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.feedback {
+  margin: 0 0 12px;
+}

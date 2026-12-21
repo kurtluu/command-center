@@ -66,6 +66,17 @@ test("sample edits do not persist to the live metadata file", t => {
   assert.deepEqual(readBoardMetadata(false).labels, []);
 });
 
+test("saved views preserve the command palette's individual agent filter", t => {
+  useMetadataFile(t);
+  const filters = { ...all, scope: "agent:Claude Code" };
+  const metadata = updateBoardMetadata(false, { action: "save-view", name: "Claude Code", filters });
+  assert.deepEqual(metadata.views[0].filters, filters);
+  assert.equal(sameBoardFilters(metadata.views[0].filters, all), false);
+
+  const agentCard: Card = { ...cards[1], agent: "Claude Code" };
+  assert.deepEqual(matchingBoardCards([...cards, agentCard], projects, metadata.views[0].filters, metadata), [agentCard]);
+});
+
 function useMetadataFile(t: { after: (fn: () => void) => void }) {
   const dir = mkdtempSync(join(tmpdir(), "board-metadata-"));
   const key = "COMMAND_CENTER_BOARD_METADATA_PATH";

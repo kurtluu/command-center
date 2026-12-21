@@ -1,11 +1,17 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { boardSelection, bulkCardRequest, canBulkEdit, type BulkEdit } from "@/lib/board-bulk";
+import type { BoardCommand } from "@/lib/board-commands";
 import { filterKey, parseFilter, type CardScope } from "@/lib/board-search";
 import { activeBlockers, APP_STATUSES, COLUMNS, COMMENT_LIMIT, compareWeekCards, imageFileError, isLinusWebhookAgent, localDate, normalizeAgent, NOTION_HEX, PRIORITIES, PROJECT_COLORS, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
 import type { CardTemplate } from "@/lib/board-templates-shared";
 import { cardLabels, emptyBoardMetadata, matchingBoardCards, type BoardFilters, type BoardLabel, type LabelChange } from "@/lib/board-views";
 import { cardCycle, type CardCycle } from "@/lib/cycles";
 import AgentResultDialog from "./AgentResultDialog";
+import BoardBulkBar from "./BoardBulkBar";
+import bulkStyles from "./BoardBulkBar.module.css";
+import BoardCommandPalette from "./BoardCommandPalette";
 import BoardCycles, { CardCycleTag } from "./BoardCycles";
 import BoardJump from "./BoardJump";
 import { CardLabelBadge, CardLabelEditor, SavedViewControls, useBoardMetadata } from "./BoardLabelsAndViews";
@@ -30,7 +36,7 @@ const emptyMetadata = emptyBoardMetadata();
 const byRecent = (a: Card, b: Card) => a.sort - b.sort;
 const pullStateLabels = { open: "Open", merged: "Merged", closed: "Closed" };
 
-type DeleteTarget = { kind: "card"; card: Card } | { kind: "project"; project: Project };
+type DeleteTarget = { kind: "card"; card: Card } | { kind: "project"; project: Project } | { kind: "bulk" };
 
 function dueTag(c: Card) {
   if (!c.due) return null;
@@ -86,6 +92,7 @@ async function saveCardEdits(id: string, edits: CardEdits) {
 }
 
 export default function BoardView() {
+  const router = useRouter();
   const { data, setData, error, setError, load, notices, markRead } = useBoard();
   const { metadata, busy: metadataBusy, error: metadataError, update: updateMetadata } = useBoardMetadata();
   const [theme, toggleTheme] = useTheme();
@@ -96,6 +103,7 @@ export default function BoardView() {
   const [column, setColumn] = useState<Column | "">("");
   const [labelId, setLabelId] = useState("");
   const [jumpOpen, setJumpOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [jumpTarget, setJumpTarget] = useState<{ id: string } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [resultCard, setResultCard] = useState<Card | null>(null);
@@ -110,6 +118,9 @@ export default function BoardView() {
   const [pendingDelete, setPendingDelete] = useState<DeleteTarget | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [overCol, setOverCol] = useState<Column | null>(null);
+  const [selection, select] = useReducer(boardSelection, new Set<string>());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkFeedback, setBulkFeedback] = useState<{ message: string; failed: boolean } | null>(null);
 
   const closeEditor = () => {
     setEditor(null);
@@ -121,6 +132,12 @@ export default function BoardView() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || jumpOpen || pendingDelete || resultCard || colorProject || splitTarget || templatesOpen || (editor && editor !== "new")) return;
+      if (boardReady && !e.altKey && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        if (!e.repeat) setPaletteOpen(current => !current);
+        return;
+      }
+      if (paletteOpen) return;
       const editing = e.target instanceof HTMLElement &&
         (e.target.isContentEditable || e.target.closest("input, textarea, select"));
       if (boardReady && !editing && e.key === "/" && !e.altKey && !e.metaKey && !e.ctrlKey) {
@@ -137,7 +154,7 @@ export default function BoardView() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [boardReady, jumpOpen, pendingDelete, resultCard, addingProject, colorProject, splitTarget, templatesOpen, editor]);
+  }, [boardReady, jumpOpen, paletteOpen, pendingDelete, resultCard, addingProject, colorProject, splitTarget, templatesOpen, editor]);
 
   useEffect(() => {
     if (!jumpTarget) return;
@@ -188,6 +205,71 @@ export default function BoardView() {
     setJumpOpen(false);
     setOpen(card.id);
     setJumpTarget({ id: card.id });
+  };
+  const showScope = (scope: CardScope, column: Column | "" = "") =>
+    applyFilters({ scope: filterKey(scope), query: "", column, labelId: "" });
+  const selected = data.cards.filter(card => selection.has(card.id));
+  const hiddenSelected = selected.length - visible.filter(card => selection.has(card.id)).length;
+  const commands: BoardCommand[] = paletteOpen ? [
+    { id: "new-card", label: "New card", detail: "Create", keywords: "add task issue", run: () => setEditor("new") },
+    { id: "new-project", label: "New project", detail: "Create", run: () => setAddingProject(true) },
+    { id: "week", label: "Go to Week", detail: "Navigate", run: () => router.push("/") },
+    { id: "day", label: "Go to Day", detail: "Navigate", run: () => router.push("/day") },
+    { id: "history", label: "Show run history", detail: "Board", run: () => setHistoryOpen(true) },
+    { id: "all", label: "Clear board filters", detail: "Board", keywords: "show all cards", run: clearSearch },
+    { id: "agents", label: "Show agent cards", detail: "Board filter", run: () => showScope({ kind: "agents" }) },
+    { id: "apps", label: "Show applications", detail: "Board filter", run: () => showScope({ kind: "apps" }) },
+    ...data.columns.map(col => ({
+      id: `column:${col.id}`, label: `Show column: ${col.name}`, detail: "Board filter",
+      run: () => showScope({ kind: "all" }, col.id),
+    })),
+    ...data.agentOptions.map(({ value }) => ({
+      id: `agent:${value}`, label: `Filter by agent: ${value}`, detail: "Board filter",
+      run: () => showScope({ kind: "agent", value }),
+    })),
+    ...data.projects.filter(p => p.active).map(p => ({
+      id: `project:${p.id}`, label: `Filter by project: ${p.name}`, detail: p.area || "Board filter",
+      run: () => showScope({ kind: "project", value: p.id }),
+    })),
+    ...data.cards.map(card => ({
+      id: `card:${card.id}`, label: card.title,
+      detail: ["Open card", data.columns.find(col => col.id === card.column)?.name,
+        projects.get(card.projectId ?? "")?.name ?? card.area].filter(Boolean).join(" · "),
+      keywords: [card.subtitle, card.agent, card.status].filter(Boolean).join(" "),
+      run: () => jumpTo(card),
+    })),
+  ] : [];
+
+  const applyBulk = async (edit: BulkEdit) => {
+    if (bulkBusy || !selected.length) return;
+    setPendingDelete(null);
+    setBulkBusy(true);
+    setBulkFeedback(null);
+    let updated = 0;
+    const complete: string[] = [];
+    const errors: string[] = [];
+    for (const card of selected) {
+      try {
+        if (!canBulkEdit(card)) throw new Error("This card is no longer available for bulk edits.");
+        const request = bulkCardRequest(card, edit);
+        if (request) {
+          await writeBoard(request.url, request.body, request.method);
+          updated++;
+        }
+        complete.push(card.id);
+      } catch (error) {
+        errors.push(`${card.title}: ${(error as Error).message}`);
+      }
+    }
+    if (edit.kind === "delete") setOpen(current => current && complete.includes(current) ? null : current);
+    select({ type: "remove", ids: complete });
+    if (updated) await load();
+    const result = updated ? `${updated} ${updated === 1 ? "card" : "cards"} ${edit.kind === "delete" ? "deleted" : "updated"}.` : "No cards changed.";
+    setBulkFeedback({
+      failed: errors.length > 0,
+      message: errors.length ? `${result} ${errors.length} failed and stayed selected. ${errors[0]}` : result,
+    });
+    setBulkBusy(false);
   };
 
   // Optimistic move: show it now, write it, then reload whatever the source says.
@@ -334,6 +416,9 @@ export default function BoardView() {
         </select>
         {filtering && <button className="ghost" onClick={clearSearch}>Clear filters</button>}
         <span className="spacer" />
+        <button className="ghost" aria-haspopup="dialog" aria-keyshortcuts="Meta+k Control+k" onClick={() => setPaletteOpen(true)}>
+          Commands <kbd>⌘ / Ctrl K</kbd>
+        </button>
         <button className="ghost" aria-haspopup="dialog" aria-keyshortcuts="/" onClick={() => setJumpOpen(true)}>
           Jump to card <kbd>/</kbd>
         </button>
@@ -341,10 +426,16 @@ export default function BoardView() {
       <SavedViewControls metadata={metadata} filters={filters} onApply={applyFilters} update={updateMetadata} busy={metadataBusy} />
       {metadataError && <p className="banner board-banner" role="alert">Labels and views: {metadataError}</p>}
       {filtering && <p className={searchStyles.summary} role="status">
+        {filter.kind === "agent" && `${filter.value} · `}
         {visible.length ? `${visible.length} of ${data.cards.length} cards` : "No matching cards."}
       </p>}
       {jumpOpen && <BoardJump cards={data.cards} columns={data.columns} projects={projects}
         onClose={() => setJumpOpen(false)} onJump={jumpTo} />}
+      {paletteOpen && <BoardCommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />}
+      {selected.length > 0 && <BoardBulkBar count={selected.length} hidden={hiddenSelected} board={data} busy={bulkBusy}
+        onApply={applyBulk} onDelete={() => setPendingDelete({ kind: "bulk" })}
+        onClear={() => select({ type: "clear" })} />}
+      {bulkFeedback && <p className={`banner board-banner ${bulkStyles.feedback}`} role={bulkFeedback.failed ? "alert" : "status"}>{bulkFeedback.message}</p>}
 
       {addingProject && <NewProjectForm areas={data.areas.map(a => a.name)} area={filterArea}
         onClose={() => setAddingProject(false)}
@@ -386,10 +477,16 @@ export default function BoardView() {
         }} />}
 
       {pendingDelete && <DeleteConfirmation
-        name={pendingDelete.kind === "card" ? pendingDelete.card.title : pendingDelete.project.name}
+        name={pendingDelete.kind === "bulk" ? `${selected.length} selected ${selected.length === 1 ? "card" : "cards"}${hiddenSelected ? ` (${hiddenSelected} hidden by filters)` : ""}`
+          : pendingDelete.kind === "card" ? pendingDelete.card.title : pendingDelete.project.name}
         linkedCount={pendingDelete.kind === "project" ? data.cards.filter(c => c.projectId === pendingDelete.project.id).length : 0}
         onCancel={() => setPendingDelete(null)}
-        onConfirm={() => pendingDelete.kind === "card" ? remove(pendingDelete.card.id) : removeProject(pendingDelete.project)} />}
+        onConfirm={() => {
+          setPendingDelete(null);
+          if (pendingDelete.kind === "bulk") applyBulk({ kind: "delete" });
+          else if (pendingDelete.kind === "card") remove(pendingDelete.card.id);
+          else removeProject(pendingDelete.project);
+        }} />}
 
       {historyOpen && <BoardRunHistory fetchedAt={data.fetchedAt} onClose={() => setHistoryOpen(false)} />}
       {templatesOpen && <BoardTemplatesDialog areas={data.areas} projects={data.projects} agentOptions={data.agentOptions}
@@ -421,6 +518,11 @@ export default function BoardView() {
                     cycle={cycles.get(c.id)!}
                     parent={c.parentId ? cardsById.get(c.parentId) : undefined}
                     subCards={subCardsByParent.get(c.id) ?? []}
+                    selected={selection.has(c.id)} selectionBusy={bulkBusy}
+                    onSelect={() => {
+                      setBulkFeedback(null);
+                      select({ type: "toggle", id: c.id });
+                    }}
                     labels={labels} assignedLabels={cardLabels(metadata ?? emptyMetadata, c.id)}
                     labelsBusy={metadataBusy} onLabel={metadata ? change => updateMetadata({ action: "label", cardId: c.id, ...change }) : undefined}
                     open={open === c.id} highlight={open === c.id && jumpTarget?.id === c.id}
@@ -435,7 +537,7 @@ export default function BoardView() {
                       finally { await load(); }
                     }}
                     onDelete={() => setPendingDelete({ kind: "card", card: c })} columns={data.columns} fetchedAt={data.fetchedAt} onComment={load}
-                    pasteEnabled={!editor && !splitTarget && !addingProject && !colorProject && !jumpOpen && !pendingDelete && !resultCard && !templatesOpen} />
+                    pasteEnabled={!editor && !splitTarget && !addingProject && !colorProject && !jumpOpen && !paletteOpen && !pendingDelete && !resultCard && !templatesOpen} />
                 ))}
                 {cards.length === 0 && <div className="col-empty">{dragId ? "Drop here" : "Nothing here"}</div>}
               </div>
@@ -485,8 +587,9 @@ function AgentBadge({ agent, running }: { agent: Card["agent"]; running?: boolea
   return <span className="ktag agent" data-agent={normalizeAgent(agent)}>{running ? "⟳ " : "⚙ "}{agent}</span>;
 }
 
-function CardView({ card: c, cycle, color, project, parent, subCards, labels, assignedLabels, labelsBusy, onLabel, open, highlight, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onSplit, onJump, cardsById, onLinksChanged, onAgent, onDelete, onResult, onCancel, onComment, columns, fetchedAt, pasteEnabled, agentOptions }: {
+function CardView({ card: c, cycle, color, project, parent, subCards, labels, assignedLabels, labelsBusy, onLabel, open, highlight, selected, selectionBusy, onSelect, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onSplit, onJump, cardsById, onLinksChanged, onAgent, onDelete, onResult, onCancel, onComment, columns, fetchedAt, pasteEnabled, agentOptions }: {
   cycle: CardCycle;
+  selected: boolean; selectionBusy: boolean; onSelect: () => void;
   card: Card; color: string; project?: Project; parent?: Card; subCards: Card[]; open: boolean; highlight: boolean; onToggle: () => void; onDragStart: () => void; onDragEnd: () => void;
   labels: BoardLabel[]; assignedLabels: BoardLabel[]; labelsBusy: boolean; onLabel?: (change: LabelChange) => Promise<unknown>;
   onMove: (c: Column) => void; onAppStatus: (s: string) => void; onRun: (followUp?: string) => Promise<void>; onEdit: () => void; onSplit: () => void; onJump: (card: Card) => void; onDelete: () => void; onResult: () => void; columns: Board["columns"]; fetchedAt: number; pasteEnabled: boolean;
@@ -529,9 +632,12 @@ function CardView({ card: c, cycle, color, project, parent, subCards, labels, as
     finally { setCancelling(false); }
   };
   return (
-    <article id={`board-card-${c.id}`} className={`kcard ${open ? "open" : ""} ${running ? "running" : ""} ${highlight ? searchStyles.target : ""}`} draggable={draggable}
+    <article id={`board-card-${c.id}`} className={`kcard ${open ? "open" : ""} ${running ? "running" : ""} ${highlight ? searchStyles.target : ""} ${selected ? bulkStyles.selected : ""}`} draggable={draggable}
       onDragStart={e => { e.dataTransfer.setData("text/plain", c.id); e.dataTransfer.effectAllowed = "move"; onDragStart(); }} onDragEnd={onDragEnd}>
       <div className="kbar" style={{ background: color }} />
+      <div className={bulkStyles.selection}>
+      {(selected || canBulkEdit(c)) && <input type="checkbox" aria-label={`Select ${c.title}`} checked={selected}
+        disabled={selectionBusy} onChange={onSelect} />}
       <button className="kmain" onClick={onToggle} aria-expanded={open}>
         {parent && <div className="kparent" title={`Sub card of ${parent.title}`}>↳ {parent.title}</div>}
         <div className="kt">{c.title}</div>
@@ -557,6 +663,7 @@ function CardView({ card: c, cycle, color, project, parent, subCards, labels, as
         </div>
         {c.meta && <div className="km">{c.meta}</div>}
       </button>
+      </div>
       {subCards.length > 0 && (
         <ul className="ksubcards" aria-label={`Sub cards of ${c.title}`}>
           {subCards.map(sub => {
