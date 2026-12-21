@@ -102,6 +102,7 @@ test("local board runs honor repo worktrees and relative SSH vaults", { skip: pr
   writeFileSync(command, `#!/bin/sh
 printf '%s\\n' "$PWD" "$(git branch --show-current)" "$TERMINAL_CWD" "\${GITHUB_TOKEN:-}" "\${GH_TOKEN:-}" > "$CAPTURE"
 case "$1" in
+  exec) printf '%s\\n' "$@" >> "$CAPTURE"; cat >> "$CAPTURE" ;;
   --output-format) printf '%s\\n' "$@" >> "$CAPTURE" ;;
   *) cat >> "$CAPTURE" ;;
 esac
@@ -110,7 +111,7 @@ printf '%s\\n' "stub result"
 `, { mode: 0o700 });
   Object.assign(config.board.agents, {
     worktreesDir: root, vaultDir: dir, resultsDir: dir, claude: { command },
-    antigravity: { command }, hermes: { cli: { command } },
+    antigravity: { command }, codex: { command }, hermes: { cli: { command } },
   });
   const env = {
     NOTION_TOKEN: "stub",
@@ -153,7 +154,7 @@ printf '%s\\n' "stub result"
     return Response.json({ results: url.includes(config.board.notion.tasks) ? [page] : [], has_more: false });
   });
   const dirs = new Set();
-  for (const agent of ["Claude Code", "Antigravity", "Aifred"]) {
+  for (const agent of ["Claude Code", "Antigravity", "Codex", "Aifred"]) {
     page.properties.Agent.select.name = agent;
     await startRun(page.id);
     for (let i = 0; i < 200 && isRunning(page.id); i++) await setTimeout(10);
@@ -167,6 +168,7 @@ printf '%s\\n' "stub result"
     assert.equal(githubToken, "");
     assert.equal(ghToken, "");
     const promptText = prompt.join("\n");
+    if (agent === "Codex") assert.deepEqual(prompt.slice(0, 4), ["exec", "--sandbox", "workspace-write", "-"]);
     assert.ok(promptText.includes(`git push -u origin ${branch}`));
     assert.ok(promptText.includes("gh pr create --base main"));
     const markerMatch = promptText.match(/^Card: ccprbbb12345aabb[a-f0-9]{32}$/m);
@@ -175,6 +177,15 @@ printf '%s\\n' "stub result"
     if (agent === "Aifred") assert.equal(terminalCwd, cwd);
     assert.equal(readFileSync(join(cwd, "tracked"), "utf8"), "agent changes\n");
   }
+  const beforeCodex = readFileSync(capture, "utf8");
+  page.properties.Agent.select.name = "Codex";
+  page.properties.Request.rich_text = [{ plain_text: "Draft a note" }];
+  await startRun(page.id);
+  for (let i = 0; i < 200 && isRunning(page.id); i++) await setTimeout(10);
+  assert.equal(page.properties.Status.status.name, "Waiting");
+  assert.match(page.properties.Result.rich_text[0].text.content, /Workspace: command-center/);
+  assert.equal(readFileSync(capture, "utf8"), beforeCodex);
+
   const bin = join(dir, "bin");
   const vault = "Kurt's \\notes";
   mkdirSync(bin);

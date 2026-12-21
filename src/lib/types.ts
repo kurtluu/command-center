@@ -66,6 +66,7 @@ export type BoardConfig = {
     // and a key in authorized_keys (see SETUP.md).
     claude?: CliAgentConfig;
     antigravity?: CliAgentConfig;
+    codex?: Omit<CliAgentConfig, "ssh">;
     hermes?: { url: string; envFile: string; keyVar?: string; model?: string; timeoutMin?: number; cli?: CliAgentConfig };
   };
 };

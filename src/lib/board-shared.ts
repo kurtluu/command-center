@@ -12,7 +12,7 @@ export const COLUMNS = [
 ] as const;
 export type Column = (typeof COLUMNS)[number]["id"];
 
-export const ROUTABLE_AGENTS = ["Claude Code", "Antigravity", "Aifred", "Linus"] as const;
+export const ROUTABLE_AGENTS = ["Claude Code", "Antigravity", "Codex", "Aifred", "Linus"] as const;
 export type RoutableAgentName = (typeof ROUTABLE_AGENTS)[number];
 
 export const AGENTS = ["Auto", ...ROUTABLE_AGENTS] as const;
@@ -36,6 +36,7 @@ export const isLinusWebhookAgent = (agent: string | null | undefined): boolean =
 const ROUTABLE_AGENT_ALIASES: Record<string, RoutableAgentName> = {
   claude: "Claude Code",
   "claude code": "Claude Code",
+  codex: "Codex",
   antigravity: "Antigravity",
   aifred: "Aifred",
   hermes: "Aifred",

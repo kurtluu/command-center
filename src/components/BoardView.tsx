@@ -596,10 +596,10 @@ function AgentSelect({ agent, agentOptions, disabled, onChange, className }: {
 }) {
   return (
     <label className={className}>Agent{" "}
-      <select value={agent} disabled={disabled} onChange={e => onChange(agentOptions.find(x => x.value === e.target.value)?.value ?? "")}>
+      <select data-agent={agent} value={agent} disabled={disabled} onChange={e => onChange(agentOptions.find(x => x.value === e.target.value)?.value ?? "")}>
         <option value="">None (it&apos;s mine)</option>
         {agent && !agentOptions.some(x => x.value === agent) && <option>{agent}</option>}
-        {agentOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+        {agentOptions.map(({ value, label }) => <option data-agent={value} key={value} value={value}>{label}</option>)}
       </select>
     </label>
   );
