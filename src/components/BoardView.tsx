@@ -1,11 +1,11 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
 import { boardSelection, bulkCardRequest, canBulkEdit, type BulkEdit } from "@/lib/board-bulk";
 import type { BoardCommand } from "@/lib/board-commands";
 import { sumPoints } from "@/lib/board-insights-shared";
 import { filterKey, parseFilter, type CardScope } from "@/lib/board-search";
-import { activeBlockers, APP_STATUSES, COLUMNS, COMMENT_LIMIT, compareWeekCards, ESTIMATES, formatEstimate, imageFileError, isLinusWebhookAgent, localDate, normalizeAgent, NOTION_HEX, PRIORITIES, PROJECT_COLORS, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
+import { activeBlockers, APP_STATUSES, COLUMNS, COMMENT_LIMIT, compareWeekCards, ESTIMATES, formatEstimate, imageFileError, isLinusWebhookAgent, localDate, normalizeAgent, NOTION_HEX, PRIORITIES, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
 import type { CardTemplate } from "@/lib/board-templates-shared";
 import { cardLabels, emptyBoardMetadata, matchingBoardCards, type BoardFilters, type BoardLabel, type LabelChange } from "@/lib/board-views";
 import { cardCycle, type CardCycle } from "@/lib/cycles";
@@ -38,6 +38,7 @@ import { diffBoardNotifications } from "@/lib/board-notifications";
 const emptyMetadata = emptyBoardMetadata();
 const byRecent = (a: Card, b: Card) => a.sort - b.sort;
 const pullStateLabels = { open: "Open", merged: "Merged", closed: "Closed" };
+const projectSwatches = ["gray", "red", "orange", "brown", "yellow", "green", "blue", "purple", "pink"];
 
 type DeleteTarget = { kind: "card"; card: Card } | { kind: "project"; project: Project } | { kind: "bulk" };
 
@@ -118,7 +119,7 @@ export default function BoardView() {
   const [editor, setEditor] = useState<"new" | Card | null>(null);
   const [splitTarget, setSplitTarget] = useState<Card | null>(null);
   const [addingProject, setAddingProject] = useState(false);
-  const [colorProject, setColorProject] = useState<Project | null>(null);
+  const [colorProjectId, setColorProjectId] = useState<string | null>(null);
   const [draftProjectId, setDraftProjectId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<DeleteTarget | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
@@ -134,9 +135,12 @@ export default function BoardView() {
   };
 
   const boardReady = !!data;
+  const chipProjects = data?.projects.filter(p => (filter.kind === "project" && p.id === filter.value) ||
+    (p.active && (filter.kind !== "area" || p.area === filter.value))) ?? [];
+  const colorPickerOpen = chipProjects.some(p => p.id === colorProjectId);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || jumpOpen || pendingDelete || resultCard || colorProject || splitTarget || templatesOpen || (editor && editor !== "new")) return;
+      if (e.defaultPrevented || e.isComposing || jumpOpen || pendingDelete || resultCard || colorPickerOpen || splitTarget || templatesOpen || (editor && editor !== "new")) return;
       if (boardReady && !e.altKey && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         if (!e.repeat) setPaletteOpen(current => !current);
@@ -159,7 +163,7 @@ export default function BoardView() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [boardReady, jumpOpen, paletteOpen, pendingDelete, resultCard, addingProject, colorProject, splitTarget, templatesOpen, editor]);
+  }, [boardReady, jumpOpen, paletteOpen, pendingDelete, resultCard, addingProject, colorPickerOpen, splitTarget, templatesOpen, editor]);
 
   useEffect(() => {
     if (!jumpTarget) return;
@@ -195,7 +199,6 @@ export default function BoardView() {
   const open_ = data.cards.filter(c => c.column !== "done");
   const count = (pred: (c: Card) => boolean) => open_.filter(pred).length;
   const unsorted = count(c => !c.area);
-  const chipProjects = data.projects.filter(p => p.active && (filter.kind !== "area" || p.area === filter.value));
   const selectedProject = filter.kind === "project" ? projects.get(filter.value) : undefined;
   const filterArea = filter.kind === "area" ? filter.value : selectedProject?.area ?? null;
   const filterProject = filter.kind === "project" ? filter.value : null;
@@ -404,11 +407,18 @@ export default function BoardView() {
       {(chipProjects.length > 0 || selectedProject) && (
         <div className="chips sub-chips" role="toolbar" aria-label="Projects">
           {chipProjects.map(p => (
-            <Chip key={p.id} small on={filter.kind === "project" && filter.value === p.id} color={p.color} label={p.name} n={count(c => c.projectId === p.id)}
-              onClick={() => setFilter(filter.kind === "project" && filter.value === p.id ? (p.area ? { kind: "area", value: p.area } : { kind: "all" }) : { kind: "project", value: p.id })} />
+            <div key={p.id} className="project-chip">
+              <ProjectColorPicker project={p}
+                onToggle={open => setColorProjectId(current => open ? p.id : current === p.id ? null : current)}
+                onSave={async color => {
+                  const updated = await writeBoard<Project>("/api/board/projects", { id: p.id, color }, "PATCH");
+                  setData(board => board && { ...board, projects: board.projects.map(p => p.id === updated.id ? { ...p, color: updated.color } : p) });
+                }} />
+              <Chip small on={filter.kind === "project" && filter.value === p.id} label={p.name} n={count(c => c.projectId === p.id)}
+                onClick={() => setFilter(filter.kind === "project" && filter.value === p.id ? (p.area ? { kind: "area", value: p.area } : { kind: "all" }) : { kind: "project", value: p.id })} />
+            </div>
           ))}
           {selectedProject && <>
-            <button className="ghost" aria-haspopup="dialog" onClick={() => setColorProject(selectedProject)}>Edit color</button>
             <button className="ghost danger project-delete" aria-haspopup="dialog"
               onClick={() => setPendingDelete({ kind: "project", project: selectedProject })}><TrashIcon /> Delete project</button>
           </>}
@@ -461,13 +471,6 @@ export default function BoardView() {
           if (editor) setDraftProjectId(project.id);
           else setFilter({ kind: "project", value: project.id });
           setAddingProject(false);
-        }} />}
-
-      {colorProject && <ProjectColorForm project={colorProject} onClose={() => setColorProject(null)}
-        onSave={async color => {
-          const updated = await writeBoard<Project>("/api/board/projects", { id: colorProject.id, color }, "PATCH");
-          setData(board => board && { ...board, projects: board.projects.map(p => p.id === updated.id ? { ...p, color: updated.color } : p) });
-          setColorProject(null);
         }} />}
 
       {editor && <CardForm key={editor === "new" ? `new:${templateDraft?.key ?? 0}` : editor.id} card={editor === "new" ? undefined : editor}
@@ -558,7 +561,7 @@ export default function BoardView() {
                       finally { await load(); }
                     }}
                     onDelete={() => setPendingDelete({ kind: "card", card: c })} columns={data.columns} fetchedAt={data.fetchedAt} onComment={load}
-                    pasteEnabled={!editor && !splitTarget && !addingProject && !colorProject && !jumpOpen && !paletteOpen && !pendingDelete && !resultCard && !templatesOpen} />
+                    pasteEnabled={!editor && !splitTarget && !addingProject && !colorPickerOpen && !jumpOpen && !paletteOpen && !pendingDelete && !resultCard && !templatesOpen} />
                 ))}
                 {cards.length === 0 && <div className="col-empty">{dragId ? "Drop here" : "Nothing here"}</div>}
               </div>
@@ -859,44 +862,51 @@ function NewProjectForm({ areas, area, onClose, onCreate }: {
   );
 }
 
-function ProjectColorForm({ project, onClose, onSave }: { project: Project; onClose: () => void; onSave: (color: string) => Promise<void> }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [color, setColor] = useState(() => PROJECT_COLORS.find(c => NOTION_HEX[c] === project.color) ?? "gray");
+function ProjectColorPicker({ project, onToggle, onSave }: { project: Project; onToggle: (open: boolean) => void; onSave: (color: string) => Promise<void> }) {
+  const id = useId();
+  const popover = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    const element = dialog.current;
-    element?.showModal();
-    return () => element?.close();
-  }, []);
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const label = `Edit color for ${project.name}`;
+  const save = async (color: string) => {
+    if (busy) return;
+    if (NOTION_HEX[color] === project.color) {
+      popover.current?.hidePopover();
+      return;
+    }
     setBusy(true);
     setErr(null);
-    try { await onSave(color); }
-    catch (x) { setErr((x as Error).message); setBusy(false); }
+    try {
+      await onSave(color);
+      popover.current?.hidePopover();
+    } catch (x) {
+      setErr((x as Error).message);
+    } finally {
+      setBusy(false);
+    }
   };
   return (
-    <dialog ref={dialog} className="project-color-dialog" aria-labelledby="project-color-title" aria-describedby="project-color-name"
-      onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}>
-      <h2 id="project-color-title">Edit project color</h2>
-      <p id="project-color-name">{project.name}</p>
-      <form onSubmit={submit}>
-        <label className="project-color-label">
-          Color
-          <select value={color} disabled={busy} onChange={e => setColor(e.target.value)}>
-            {PROJECT_COLORS.map(c => <option key={c} value={c}>{c[0].toUpperCase() + c.slice(1)}</option>)}
-          </select>
-          <span className="project-color-swatch" style={{ backgroundColor: NOTION_HEX[color] }} aria-hidden="true" />
-        </label>
-        {err && <p className="sub" role="alert" style={{ color: "var(--critical)" }}>{err}</p>}
-        <div className="project-color-actions">
-          <button type="button" className="ghost" disabled={busy} onClick={onClose}>Cancel</button>
-          <button className="primary" disabled={busy || NOTION_HEX[color] === project.color}>{busy ? "Saving…" : "Save color"}</button>
+    <>
+      <button type="button" className="project-color-trigger" popoverTarget={id} aria-label={label} title={label}>
+        <span aria-hidden="true" style={{ backgroundColor: project.color }} />
+      </button>
+      <div id={id} ref={popover} popover="auto" className="project-color-popover" role="group" aria-label={label}
+        onToggle={e => {
+          const open = e.newState === "open";
+          onToggle(open);
+          if (open) e.currentTarget.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus();
+        }}>
+        <div className="project-color-swatches">
+          {projectSwatches.map(color => {
+            const name = color[0].toUpperCase() + color.slice(1);
+            return <button key={color} type="button" style={{ backgroundColor: NOTION_HEX[color] }}
+              aria-label={name} title={name} aria-pressed={project.color === NOTION_HEX[color]} aria-disabled={busy}
+              onClick={() => void save(color)} />;
+          })}
         </div>
-      </form>
-    </dialog>
+        {err && <p className="project-color-error" role="alert">{err}</p>}
+      </div>
+    </>
   );
 }
 
