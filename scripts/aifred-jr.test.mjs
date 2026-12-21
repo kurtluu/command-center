@@ -7,7 +7,7 @@ import { setTimeout } from "node:timers/promises";
 import { configuredRoutableAgents, isRunning, startRun } from "../src/lib/agents.ts";
 import { latestResult, listBoardRuns } from "../src/lib/board-runs.ts";
 import { getBoard, getCardActivity, syncMergedPullRequests } from "../src/lib/board.ts";
-import { emmyPrMarker } from "../src/lib/emmy-pr.ts";
+import { emmyPrMarker, newEmmyPrMarker } from "../src/lib/emmy-pr.ts";
 
 const webhook = "https://orca.example.test/hooks/example/not-a-real-secret";
 const webhookKey = "fake-orca-header-key";
@@ -65,7 +65,7 @@ function fixture(t, receipt, key) {
       return receipt();
     }
     if (String(url).startsWith("https://api.github.com/search/issues?")) {
-      const marker = requests[0].prMarker;
+      const marker = emmyPrMarker(id, page.properties.Result.rich_text[0].text.content);
       assert.match(new URL(url).searchParams.get("q"), /user:kurtluu/);
       assert.ok(new URL(url).searchParams.get("q").includes(marker.slice("Card: ".length)));
       return Response.json({ items: [{ html_url: pull, body: marker, pull_request: {} }], total_count: 1, incomplete_results: false });
@@ -86,8 +86,8 @@ function fixture(t, receipt, key) {
   return { id, page, requests, writes, authorization };
 }
 
-async function runToWaiting(id) {
-  await startRun(id);
+async function runToWaiting(id, followUp) {
+  await startRun(id, followUp);
   for (let i = 0; i < 100 && isRunning(id); i++) await setTimeout(10);
   assert.equal(isRunning(id), false);
   const board = await getBoard();
@@ -118,6 +118,49 @@ test("Aifred Jr queues a manual card, saves the call ID, and lets the board trac
   await syncMergedPullRequests("stub-github-token", "kurtluu");
   assert.equal(page.properties["Pull Request"].url, pull);
   assert.equal(page.properties.Status.status.name, "Done");
+});
+
+function previousRun(page, linked) {
+  const marker = newEmmyPrMarker(page.id);
+  page.properties.Status.status.name = "Waiting";
+  page.properties.Result = { rich_text: [{ text: { content: `Previously queued.\n${marker}` } }] };
+  if (linked) page.properties["Pull Request"].url = pull;
+  return marker;
+}
+
+for (const linked of [true, false]) {
+  test(`Aifred Jr preserves the previous ${linked ? "PR link" : "discovery marker"} when a rerun fails`, async t => {
+    const { id, page } = fixture(t, () => linked
+      ? Response.json({ status: "duplicate", callId })
+      : new Response(null, { status: 503 }));
+    const marker = previousRun(page, linked);
+    const { card, run } = await runToWaiting(id, linked ? undefined : "Try this follow-up.");
+    assert.equal(run.status, "failed");
+    assert.match(card.result, linked ? /duplicate/ : /HTTP 503/);
+    assert.equal(page.properties["Pull Request"].url, linked ? pull : null);
+    assert.equal(emmyPrMarker(id, card.result), marker);
+    await syncMergedPullRequests("stub-github-token", "kurtluu");
+    assert.equal(page.properties["Pull Request"].url, pull);
+    assert.equal(page.properties.Status.status.name, "Done");
+  });
+}
+
+test("Aifred Jr replaces previous PR tracking only after a rerun is queued", async t => {
+  let linkAtDispatch;
+  let markerAtDispatch;
+  const { id, page, requests } = fixture(t, () => {
+    linkAtDispatch = page.properties["Pull Request"].url;
+    markerAtDispatch = emmyPrMarker(id, page.properties.Result.rich_text[0]?.text.content ?? "");
+    return Response.json({ status: "queued", callId });
+  });
+  const oldMarker = previousRun(page, true);
+  const { card, run } = await runToWaiting(id);
+  assert.equal(linkAtDispatch, pull);
+  assert.equal(markerAtDispatch, oldMarker);
+  assert.equal(run.status, "dispatched");
+  assert.equal(page.properties["Pull Request"].url, null);
+  assert.notEqual(requests[0].prMarker, oldMarker);
+  assert.equal(emmyPrMarker(id, card.result), requests[0].prMarker);
 });
 
 test("Aifred Jr sends the configured key only in the Bearer authorization header", async t => {

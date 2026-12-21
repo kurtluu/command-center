@@ -809,14 +809,15 @@ export async function disarmPreviousRunPull(id: string): Promise<(() => Promise<
   return restore;
 }
 
-async function updateAgentPage(page: NotionPage, status: AgentStatus, result?: string, agent?: RoutableAgentName) {
+async function updateAgentPage(page: NotionPage, status: AgentStatus, result?: string, agent?: RoutableAgentName, preservePrTracking = false) {
   const effectiveAgent = normalizeAgent(agent ?? read.select(page, P.agent));
-  const resetPull = Boolean(read.url(page, P.pullRequest)) && Boolean(effectiveAgent)
+  const resetPull = !preservePrTracking && Boolean(read.url(page, P.pullRequest)) && Boolean(effectiveAgent)
     && ((status === "Running" && !isLinusWebhookAgent(effectiveAgent))
       || (REVIEW_STATUSES.includes(status) && Boolean(result && emmyPrMarker(page.id, result))));
+  const previousMarker = preservePrTracking && result !== undefined ? emmyPrMarker(page.id, read.text(page, P.result)) : null;
   await updatePage(page.id, {
     [P.status]: write.status(status),
-    ...(result !== undefined ? { [P.result]: write.text(result) } : {}),
+    ...(result !== undefined ? { [P.result]: write.text(previousMarker ? `${result}\n${previousMarker}` : result) } : {}),
     ...(agent ? { [P.agent]: write.select(agent) } : {}),
     ...(resetPull ? { [P.pullRequest]: write.url(null) } : {}),
   });
@@ -883,7 +884,7 @@ export async function beginAutoRun(id: string, selection?: AutoRunSelection): Pr
 }
 
 /** Used by the agent runner: status + result text on an agent card. */
-export async function setAgentState(id: string, status: AgentStatus, result?: string, saved?: { text: string; file?: string }, reason?: "dispatched"): Promise<void> {
+export async function setAgentState(id: string, status: AgentStatus, result?: string, saved?: { text: string; file?: string }, { reason, preservePrTracking }: { reason?: "dispatched"; preservePrTracking?: boolean } = {}): Promise<void> {
   const sample = !hasNotion();
   const key = sample ? id : taskActivityKey(id);
   await writeStatusInOrder(key, async () => {
@@ -894,7 +895,7 @@ export async function setAgentState(id: string, status: AgentStatus, result?: st
     } else {
       const page = await getPage(id);
       from = taskStatus(page);
-      await updateAgentPage(page, status, result);
+      await updateAgentPage(page, status, result, undefined, preservePrTracking);
     }
     recordTransition(key, sample, from, status, saved ?? (result ? { text: result } : undefined), undefined, reason);
   });

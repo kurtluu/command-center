@@ -86,13 +86,14 @@ async function startCardRun(id: string, followUp?: string, routed = false, prese
     ].filter(Boolean).join("\n\n");
   }
   running.set(id, Date.now());
+  const preservePrTracking = card.agent === AIFRED_JR;
   const realFollowUp = real && (followUp !== undefined || routedRequest !== undefined);
   const awaitDelivery = realFollowUp && isLinusWebhookAgent(card.agent);
   let restorePreviousPull: (() => Promise<void>) | undefined;
   try {
-    if (realFollowUp) restorePreviousPull = await disarmPreviousRunPull(id);
+    if (realFollowUp && !preservePrTracking) restorePreviousPull = await disarmPreviousRunPull(id);
     if (!awaitDelivery) {
-      await setAgentState(id, "Running", "");
+      await setAgentState(id, "Running", preservePrTracking ? undefined : "", undefined, { preservePrTracking });
       if (card.contextUrl && !preserveContextUrl) await saveRunContext(id, null);
     }
     if (routedRequest !== undefined && !awaitDelivery) clearAutoFollowUp(id);
@@ -224,18 +225,18 @@ function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => 
       throw deliveryError;
     }
     if (isLinusWebhookAgent(card.agent)) {
-      await setAgentState(id, "Waiting", text, undefined, status === "dispatched" ? "dispatched" : undefined).catch(() => {
+      await setAgentState(id, "Waiting", text, undefined, { reason: status === "dispatched" ? "dispatched" : undefined }).catch(() => {
         if (status === "dispatched") console.error("Linus accepted the card, but Command Center couldn't save the dispatch confirmation.");
       });
     } else if (status === "dispatched") {
-      await setAgentState(id, "Waiting", text, { text: text.split("\n", 1)[0], file }, "dispatched");
+      await setAgentState(id, "Waiting", text, { text: text.split("\n", 1)[0], file }, { reason: "dispatched" });
     } else if (status === "completed") {
       const summary = text.trim().slice(-1500) || "Agent completed without output."; // the summary is asked for last
       const notionResult = sample ? summary : [summary, prMarker, `Full result: ${file ?? "(not saved)"}`].filter(Boolean).join("\n\n");
       await setAgentState(id, "Needs review", notionResult, { text: summary, file });
     } else {
       const summary = status === "cancelled" ? ["Run cancelled.", retained].filter(Boolean).join("\n\n") : text;
-      await setAgentState(id, "Waiting", summary, { text: summary, file });
+      await setAgentState(id, "Waiting", summary, { text: summary, file }, { preservePrTracking: card.agent === AIFRED_JR });
     }
   })().finally(() => {
     cancellable.delete(id);
