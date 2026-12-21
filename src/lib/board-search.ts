@@ -2,6 +2,17 @@ import type { Card, Column, Project } from "./board-shared.ts";
 
 export type CardScope = { kind: "all" | "agents" | "apps" } | { kind: "area" | "project" | "agent"; value: string };
 
+export function parseFilter(value: string | null): CardScope {
+  if (value === "agents" || value === "apps") return { kind: value };
+  const [kind, ...parts] = (value ?? "").split(":");
+  return (kind === "area" || kind === "project" || kind === "agent") && parts.join(":")
+    ? { kind, value: parts.join(":") }
+    : { kind: "all" };
+}
+
+export const filterKey = (scope: CardScope) =>
+  "value" in scope ? `${scope.kind}:${scope.value}` : scope.kind === "all" ? null : scope.kind;
+
 export function matchesCardScope(card: Card, scope: CardScope) {
   switch (scope.kind) {
     case "all": return true;
