@@ -49,15 +49,15 @@ Requires Node.js (v20+ for Next.js; v22+ for running TypeScript CLI/test scripts
 ```bash
 npm install
 cp config/command-center.example.json config/command-center.json   # optional: make it yours
-cp .env.local.example .env.local                                   # optional: Google, Notion, GitHub, webhook secrets
-mkdir -p fixtures && echo '[]' > fixtures/events.json              # needed for / and /day without Google sign-in
+mkdir -p fixtures && [ -f fixtures/events.json ] || echo '[]' > fixtures/events.json  # empty fixture if none exists
 npm run dev                                                        # http://localhost:4321
 ```
 
 Without `GOOGLE_TOKEN_PATH`, the Week and Day views read Google Calendar API event resources from `fixtures/events.json`
-(gitignored), and without `NOTION_TOKEN`, the Board and Roadmap show sample data. Google sign-in, Notion, iMessage
-alerts, deploying to a Mac mini, and Tailscale are in **[SETUP.md](SETUP.md)**. Design notes are in
-[docs/DESIGN.md](docs/DESIGN.md).
+(gitignored), and without `NOTION_TOKEN`, the Board and Roadmap show sample data. To connect live integrations, copy
+`.env.local.example` to `.env.local` (unset `GOOGLE_TOKEN_PATH` or set `CALENDAR_SOURCE=fixture` to keep using
+fixtures). Google sign-in, Notion, iMessage alerts, deploying to a Mac mini, and Tailscale are in
+**[SETUP.md](SETUP.md)**. Design notes are in [docs/DESIGN.md](docs/DESIGN.md).
 
 ```bash
 npx next typegen && npm run typecheck   # next typegen generates .next/types on a fresh clone
