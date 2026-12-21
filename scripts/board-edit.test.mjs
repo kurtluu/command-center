@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AGENTS } from "../src/lib/board-shared.ts";
+import { startRun } from "../src/lib/agents.ts";
+import { AGENTS, resolveRoutableAgent } from "../src/lib/board-shared.ts";
 import { createCard, editCard, getBoard, getAgentCard } from "../src/lib/board.ts";
 import { running } from "../src/lib/run-state.ts";
 
@@ -51,6 +52,20 @@ test("editing a sample task assigns, changes and removes its agent without movin
   assert.equal((await getBoard()).cards.find(c => c.id === id).request, undefined);
   await assert.rejects(editCard("app:s14", { title: "New" }), /task or agent card/);
   await assert.rejects(editCard(id, { title: " " }), /needs a title/);
+});
+
+test("Aifred Jr can be assigned manually, but is not routable or runnable without a webhook", async t => {
+  useBoardConfig(t);
+  const url = process.env.ORCA_AIFRED_JR_WEBHOOK_URL;
+  delete process.env.ORCA_AIFRED_JR_WEBHOOK_URL;
+  t.after(() => { if (url !== undefined) process.env.ORCA_AIFRED_JR_WEBHOOK_URL = url; });
+  const id = await createCard({ title: "Run in Orca", column: "week" });
+  await editCard(id, { agent: "Aifred Jr (Orca)" });
+  assert.equal((await getAgentCard(id)).agent, "Aifred Jr (Orca)");
+  assert.equal(resolveRoutableAgent("Aifred Jr (Orca)"), null);
+  assert.equal((await getBoard()).aifredJrRunEnabled, false);
+  await assert.rejects(startRun(id), /Set ORCA_AIFRED_JR_WEBHOOK_URL on the server/);
+  assert.equal((await getAgentCard(id)).column, "week");
 });
 
 test("editing a Notion task only patches changed properties in the board data source", async t => {

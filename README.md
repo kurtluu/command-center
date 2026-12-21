@@ -68,6 +68,17 @@ npm run alerts:preview                  # preview drift alerts without sending
 npm run standup:preview                 # preview morning standup digest
 ```
 
+## Run a card with Aifred Jr (Orca)
+
+1. In Aifred Jr's Orca chat, ask him to set up a [webhook automation](https://orca.dev/docs/bots/connectors#webhooks) for Command Center. Give the automation a saved prompt like:
+
+   > Use the webhook's JSON `cardId` to identify the board card and `request` as the task brief. For repository work, use a dedicated worktree from a separate source clone. Never read or write the Obsidian vault or the live `~/command-center` checkout. If you open a pull request, include the exact `prMarker` value on its own line in the PR body. Report the result in this Orca chat.
+
+2. Use **Copy URL** on the automation card and set `ORCA_AIFRED_JR_WEBHOOK_URL` in the board server's private `.env.local` (see [.env.local.example](.env.local.example)). If the copied URL doesn't include the key, set `ORCA_AIFRED_JR_WEBHOOK_KEY` to the **Header key** from the Orca card (just the key, without `Bearer`). Command Center sends it as `Authorization: Bearer <key>`; no signing secret is needed. If the URL already includes its key, you can leave the separate key blank. Keep both values private, then restart Command Center (see [Mac mini setup](SETUP.md)).
+3. Assign a card to **Aifred Jr (Orca)**, write its request, and click **Run**. A queued call puts the card in **Waiting**; it doesn't mean the bot has finished. The Orca call ID is in the saved run. Aifred Jr is never picked by Auto.
+
+To link and track a pull request automatically, the board needs the Notion **Pull Request** URL property, `GITHUB_TOKEN`, and `GITHUB_PR_SEARCH_OWNER`. The existing poller links the matching PR and moves the card to Done once it merges. Results without a PR are in Orca and won't automatically complete the card.
+
 ## Layout
 
 | Path | What |

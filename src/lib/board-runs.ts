@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { isOrcaCallId } from "./aifred-jr.ts";
 import { AGENTS, normalizeAgent, type AgentName, type Card } from "./board-shared.ts";
 import { loadConfig } from "./config.ts";
 
@@ -14,6 +15,7 @@ export type BoardRun = {
   started: string;
   finished: string;
   status: RunStatus;
+  orcaCallId?: string;
 };
 
 const g = globalThis as typeof globalThis & { __ccSampleRuns?: Map<string, string> };
@@ -26,7 +28,7 @@ function resultsDir() {
   return dir.startsWith("~/") ? join(homedir(), dir.slice(2)) : dir;
 }
 
-export function saveRun(card: Card, text: string, status: RunStatus, started: number, sample: boolean): string {
+export function saveRun(card: Card, text: string, status: RunStatus, started: number, sample: boolean, orcaCallId?: string): string {
   const start = new Date(started).toISOString();
   const file = `${start.slice(0, 10)}-${slug(card.title)}-${randomUUID()}-${shortId(card.id)}.md`;
   const body = [
@@ -37,6 +39,7 @@ export function saveRun(card: Card, text: string, status: RunStatus, started: nu
     `started: ${start}`,
     `finished: ${new Date().toISOString()}`,
     `status: ${status}`,
+    ...(orcaCallId ? [`orcaCallId: ${orcaCallId}`] : []),
     "---",
     "",
     card.request ? `> ${card.request.replace(/\n/g, "\n> ")}\n` : "",
@@ -86,7 +89,8 @@ function parseRun(file: string, text: string): BoardRun | null {
   if (typeof title !== "string") return null;
   const output = parts[2].trimStart().replace(/^(?:>[^\r\n]*\r?\n)+\s*/, "");
   const status = statuses.find(status => status === fields.status) ?? (output.startsWith("Run failed: ") ? "failed" : "completed");
-  return { file, agent, title, started, finished, status };
+  const { orcaCallId } = fields;
+  return { file, agent, title, started, finished, status, ...(isOrcaCallId(orcaCallId) ? { orcaCallId } : {}) };
 }
 
 export function listBoardRuns(sample: boolean): BoardRun[] {
