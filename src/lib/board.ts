@@ -550,7 +550,7 @@ export async function getActiveBlockerIds(id: string): Promise<string[]> {
   return blockers.filter(id => id !== undefined);
 }
 
-async function activityTarget(id: string) {
+export async function activityTarget(id: string) {
   if (typeof id !== "string" || !id.trim()) throw new Error("No card id");
   if (!hasNotion()) return { key: findSampleCard(id).id, sample: true };
   const key = id.startsWith("app:") ? await getAppActivityId(loadConfig(), id) : taskActivityKey((await getBoardTask(id)).id);

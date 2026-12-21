@@ -152,6 +152,7 @@ function buildSampleCompleted(timezone: string, nowMs: number): CompletedInsight
       id: card.id,
       title: card.title,
       source: card.source,
+      ...(card.agent ? { agent: card.agent } : {}),
       area: card.area,
       projectId: card.projectId,
       estimate: card.estimate,
@@ -234,11 +235,12 @@ export async function getBoardInsights(weeksInput?: unknown, nowMs = Date.now())
     if (!cycle) continue;
     const projectId = read.relation(page, P.project)[0] ?? null;
     const area = read.select(page, P.area) ?? (projectId ? projectAreas.get(projectId) ?? null : null);
-    const agent = normalizeAgent(read.select(page, P.agent));
+    const agent = normalizeAgent(read.select(page, P.agent)) as Card["agent"] | null;
     completed.push({
       id: page.id,
       title: cardTitle(read.title(page, P.name) || "(untitled)").title,
       source: agent ? "agent" : "task",
+      ...(agent ? { agent } : {}),
       area,
       projectId,
       estimate: pageEstimate(page),

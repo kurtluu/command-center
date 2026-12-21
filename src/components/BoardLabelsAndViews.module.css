@@ -1,0 +1,44 @@
+.saved,
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.saved { margin-bottom: 12px; }
+.saved select,
+.saved input,
+.editor select,
+.editor input {
+  min-width: 0;
+  max-width: 100%;
+  font: inherit;
+  color: var(--ink);
+  background: var(--card-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+.editor input,
+.editor select { flex: 1; }
+.heading {
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+.editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.badge.badge {
+  color: color-mix(in srgb, var(--accent) 65%, var(--ink));
+  background: color-mix(in srgb, var(--accent) 13%, var(--card));
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  overflow-wrap: anywhere;
+}
+.remove { cursor: pointer; }
+.error { color: var(--critical); }

@@ -10,6 +10,7 @@ export type CompletedInsightCard = {
   id: string;
   title: string;
   source: Card["source"];
+  agent?: Card["agent"];
   area: string | null;
   projectId: string | null;
   estimate?: number;

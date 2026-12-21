@@ -27,6 +27,7 @@ function scopeLabel(scope: CardScope, projects: ReadonlyMap<string, Project>): s
   switch (scope.kind) {
     case "all": return "All cards";
     case "agents": return "Agents";
+    case "agent": return scope.value;
     case "apps": return "Applications";
     case "area": return scope.value === "Unsorted" ? "No area" : scope.value;
     case "project": return projects.get(scope.value)?.name ?? "Project";
