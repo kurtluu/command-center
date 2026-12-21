@@ -99,6 +99,7 @@ type SampleHistorySeed = {
   id: string;
   title: string;
   source: Card["source"];
+  agent?: Card["agent"];
   area: string | null;
   projectId: string | null;
   estimate?: number;
@@ -110,18 +111,18 @@ type SampleHistorySeed = {
 const SAMPLE_HISTORY_SEEDS: SampleHistorySeed[] = [
   { id: "sh-1", title: "Weekly calendar pace markers", source: "task", area: "Side Projects", projectId: "p-cc", estimate: 5, daysAgoCompleted: 4, cycleDays: 2.3, cycleBasis: "started" },
   { id: "sh-2", title: "Update portfolio hero copy", source: "task", area: "Portfolio", projectId: "p-pf", estimate: 2, daysAgoCompleted: 6, cycleDays: 0.8, cycleBasis: "started" },
-  { id: "sh-3", title: "Prep system design rubric", source: "agent", area: "Job Search", projectId: null, estimate: 3, daysAgoCompleted: 9, cycleDays: 1.4, cycleBasis: "started" },
-  { id: "sh-4", title: "Add card search and jump dialog", source: "agent", area: "Side Projects", projectId: "p-cc", estimate: 5, daysAgoCompleted: 11, cycleDays: 2.8, cycleBasis: "started" },
+  { id: "sh-3", title: "Prep system design rubric", source: "agent", agent: "Claude Code", area: "Job Search", projectId: null, estimate: 3, daysAgoCompleted: 9, cycleDays: 1.4, cycleBasis: "started" },
+  { id: "sh-4", title: "Add card search and jump dialog", source: "agent", agent: "Linus", area: "Side Projects", projectId: "p-cc", estimate: 5, daysAgoCompleted: 11, cycleDays: 2.8, cycleBasis: "started" },
   { id: "sh-5", title: "Schedule dental cleaning", source: "task", area: "Personal", projectId: null, estimate: 1, daysAgoCompleted: 13, cycleDays: 0.4, cycleBasis: "created" },
-  { id: "sh-6", title: "Nightshift summary prompt tuning", source: "agent", area: "Vault / AI", projectId: "p-ns", estimate: 3, daysAgoCompleted: 17, cycleDays: 1.9, cycleBasis: "started" },
-  { id: "sh-7", title: "Split card into sub-cards modal", source: "agent", area: "Side Projects", projectId: "p-cc", estimate: 8, daysAgoCompleted: 20, cycleDays: 4.1, cycleBasis: "started" },
+  { id: "sh-6", title: "Nightshift summary prompt tuning", source: "agent", agent: "Aifred", area: "Vault / AI", projectId: "p-ns", estimate: 3, daysAgoCompleted: 17, cycleDays: 1.9, cycleBasis: "started" },
+  { id: "sh-7", title: "Split card into sub-cards modal", source: "agent", agent: "Linus", area: "Side Projects", projectId: "p-cc", estimate: 8, daysAgoCompleted: 20, cycleDays: 4.1, cycleBasis: "started" },
   { id: "sh-8", title: "Mock behavioral Q&A bank", source: "task", area: "Job Search", projectId: null, estimate: 3, daysAgoCompleted: 24, cycleDays: 1.6, cycleBasis: "started" },
-  { id: "sh-9", title: "Card image attachments", source: "agent", area: "Side Projects", projectId: "p-cc", estimate: 5, daysAgoCompleted: 27, cycleDays: 3.2, cycleBasis: "started" },
+  { id: "sh-9", title: "Card image attachments", source: "agent", agent: "Claude Code", area: "Side Projects", projectId: "p-cc", estimate: 5, daysAgoCompleted: 27, cycleDays: 3.2, cycleBasis: "started" },
   { id: "sh-10", title: "Audit Aifred memory notes", source: "task", area: "Vault / AI", projectId: "p-hm", estimate: 2, daysAgoCompleted: 31, cycleDays: 1.1, cycleBasis: "started" },
   { id: "sh-11", title: "Portfolio responsive nav fixes", source: "task", area: "Portfolio", projectId: "p-pf", estimate: 2, daysAgoCompleted: 34, cycleDays: 0.9, cycleBasis: "started" },
-  { id: "sh-12", title: "Auto-update preflight script", source: "agent", area: "Side Projects", projectId: "p-cc", estimate: 5, daysAgoCompleted: 38, cycleDays: 2.5, cycleBasis: "started" },
+  { id: "sh-12", title: "Auto-update preflight script", source: "agent", agent: "Antigravity", area: "Side Projects", projectId: "p-cc", estimate: 5, daysAgoCompleted: 38, cycleDays: 2.5, cycleBasis: "started" },
   { id: "sh-13", title: "Resume tailoring for FDE roles", source: "task", area: "Job Search", projectId: null, estimate: 3, daysAgoCompleted: 43, cycleDays: 2.1, cycleBasis: "created" },
-  { id: "sh-14", title: "Drift alert snooze controls", source: "agent", area: "Side Projects", projectId: "p-cc", estimate: 5, daysAgoCompleted: 47, cycleDays: 3.5, cycleBasis: "started" },
+  { id: "sh-14", title: "Drift alert snooze controls", source: "agent", agent: "Aifred", area: "Side Projects", projectId: "p-cc", estimate: 5, daysAgoCompleted: 47, cycleDays: 3.5, cycleBasis: "started" },
   { id: "sh-15", title: "Clean up archived projects", source: "task", area: "Personal", projectId: null, estimate: 1, daysAgoCompleted: 53, cycleDays: 0.6, cycleBasis: "created" },
 ];
 
@@ -167,6 +168,7 @@ function buildSampleCompleted(timezone: string, nowMs: number): CompletedInsight
       id: seed.id,
       title: seed.title,
       source: seed.source,
+      ...(seed.agent ? { agent: seed.agent } : {}),
       area: seed.area,
       projectId: seed.projectId,
       estimate: seed.estimate,
