@@ -212,8 +212,10 @@ export default function BoardView() {
     setOpen(card.id);
     setJumpTarget({ id: card.id });
   };
-  const showScope = (scope: CardScope, column: Column | "" = "") =>
+  const showScope = (scope: CardScope, column: Column | "" = "") => {
+    if (column && insightsOpen) setViewParam(null);
     applyFilters({ scope: filterKey(scope), query: "", column, labelId: "" });
+  };
   const selected = data.cards.filter(card => selection.has(card.id));
   const hiddenSelected = selected.length - visible.filter(card => selection.has(card.id)).length;
   const commands: BoardCommand[] = paletteOpen ? [
