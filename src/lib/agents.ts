@@ -42,6 +42,7 @@ export function configuredRoutableAgents(): RoutableAgentName[] {
   const available: RoutableAgentName[] = [];
   if (cfg?.claude) available.push("Claude Code");
   if (cfg?.antigravity) available.push("Antigravity");
+  if (cfg?.codex) available.push("Codex");
   if (cfg?.hermes) available.push("Aifred");
   available.push("Linus");
   return available;
@@ -53,6 +54,7 @@ export function assertAgentConfigured(agent: AgentName): void {
   if (!cfg) throw new Error("No board.agents section in config/command-center.json");
   if (agent === "Claude Code" && !cfg.claude) throw new Error("Claude Code isn't configured");
   if (agent === "Antigravity" && !cfg.antigravity) throw new Error("Antigravity isn't configured");
+  if (agent === "Codex" && !cfg.codex) throw new Error("Codex isn't configured");
   if (agent === "Aifred" && !cfg.hermes) throw new Error("Aifred isn't configured");
 }
 
@@ -150,7 +152,8 @@ function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => 
         status = "completed";
       } else {
         const cfg = loadConfig().board!.agents!;
-        const agent = card.agent === "Aifred" ? cfg.hermes?.cli ?? { command: "hermes", timeoutMin: cfg.hermes?.timeoutMin }
+        const agent: CliAgentConfig | undefined = card.agent === "Aifred" ? cfg.hermes?.cli ?? { command: "hermes", timeoutMin: cfg.hermes?.timeoutMin }
+          : card.agent === "Codex" ? cfg.codex
           : card.agent === "Antigravity" ? cfg.antigravity : cfg.claude;
         if (isRepositoryCard(card, cfg.repoProjectIds)) {
           if (!agent) throw new Error("This agent is not configured.");
@@ -162,6 +165,8 @@ function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => 
           }
           worktree = await createAgentWorktree(id, cfg.worktreesDir, process.cwd(), cfg.repoDir);
           prMarker = newEmmyPrMarker(id);
+        } else if (card.agent === "Codex") {
+          throw new Error("Codex requires a repository worktree. Add Workspace: command-center to the request.");
         } else if (card.agent !== "Aifred" && !agent?.ssh && await isInDeployment(cfg.vaultDir)) {
           throw new Error("board.agents.vaultDir cannot be inside the live Command Center checkout. Use a notes folder or mark the card as repository work.");
         }
@@ -173,6 +178,7 @@ function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => 
         } else {
           const input = prompt(card, worktree, prMarker);
           text = card.agent === "Aifred" ? await runHermesCli(input, agent!, worktree!.cwd, onCancel)
+            : card.agent === "Codex" ? await runCodex(input, cfg.codex!, onCancel, worktree!.cwd)
             : card.agent === "Antigravity" ? await runAntigravity(input, onCancel, worktree?.cwd)
             : await runClaude(input, { onCancel, cwd: worktree?.cwd, guardVault: !worktree });
         }
@@ -404,6 +410,13 @@ export function runClaude(text: string, opts: { extraArgs?: string[]; timeoutMin
   const child = spawnCli(c, args, opts.cwd ?? expand(cfg.vaultDir), detached, {}, opts.guardVault);
   sendInput(child, text);
   return collectOutput(child, "claude", c.timeoutMin ?? 30, detached, opts.onCancel);
+}
+
+function runCodex(text: string, { command, args, timeoutMin }: CliAgentConfig, onCancel: Cancellation, cwd: string): Promise<string> {
+  const detached = process.platform !== "win32";
+  const child = spawnCli({ command }, ["exec", "--sandbox", "workspace-write", ...(args ?? []), "-"], cwd, detached);
+  sendInput(child, text);
+  return collectOutput(child, "codex", timeoutMin ?? 30, detached, onCancel);
 }
 
 function runAntigravity(text: string, onCancel: Cancellation, cwd?: string): Promise<string> {

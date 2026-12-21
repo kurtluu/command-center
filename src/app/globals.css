@@ -267,6 +267,10 @@ button.kmain:focus-visible { outline: 2px solid var(--accent); outline-offset: -
 .ktags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .ktags:empty { display: none; }
 .ktag { font-size: 10.5px; font-weight: 600; color: var(--ink-2); border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px; }
+[data-agent="Codex"] { --agent-color: #63dfae; }
+:root[data-theme="light"] [data-agent="Codex"] { --agent-color: #006446; }
+select[data-agent] option { color: var(--ink); }
+select[data-agent="Codex"]:enabled, select option[data-agent="Codex"] { color: var(--agent-color); }
 .ktag.agent[data-agent="Aifred"] { --agent-color: #f3a5ce; }
 .ktag.agent[data-agent="Claude Code"] { --agent-color: #f0954a; }
 .ktag.agent[data-agent="Antigravity"] { --agent-color: #78d9f1; }

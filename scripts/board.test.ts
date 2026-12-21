@@ -9,6 +9,7 @@ test("agent picker labels show configured models without changing agent values",
     { value: "Auto", label: "Auto" },
     { value: "Claude Code", label: "Claude Code · Example CLI model" },
     { value: "Antigravity", label: "Antigravity · Model not set" },
+    { value: "Codex", label: "Codex · Model not set" },
     { value: "Aifred", label: "Aifred · Example API model" },
     { value: "Linus", label: "Linus · Model not set" },
   ]);

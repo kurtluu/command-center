@@ -86,6 +86,10 @@
         "args": ["--permission-mode", "acceptEdits"],
         "timeoutMin": 30
       },
+      "codex": {
+        "command": "codex",
+        "timeoutMin": 30
+      },
       "antigravity": {
         "command": "~/.local/bin/agy",
         "args": ["--mode", "accept-edits"],
