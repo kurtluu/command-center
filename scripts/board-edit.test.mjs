@@ -54,13 +54,17 @@ test("editing a sample task assigns, changes and removes its agent without movin
   await assert.rejects(editCard(id, { title: " " }), /needs a title/);
 });
 
-test("Orca can be saved as a manual assignment but not run or routed by the board", async t => {
+test("Aifred Jr can be assigned manually, but is not routable or runnable without a webhook", async t => {
   useBoardConfig(t);
+  const url = process.env.ORCA_AIFRED_JR_WEBHOOK_URL;
+  delete process.env.ORCA_AIFRED_JR_WEBHOOK_URL;
+  t.after(() => { if (url !== undefined) process.env.ORCA_AIFRED_JR_WEBHOOK_URL = url; });
   const id = await createCard({ title: "Run in Orca", column: "week" });
-  await editCard(id, { agent: "Orca" });
-  assert.equal((await getAgentCard(id)).agent, "Orca");
-  assert.equal(resolveRoutableAgent("Orca"), null);
-  await assert.rejects(startRun(id), /Run Orca cards in the Orca desktop app/);
+  await editCard(id, { agent: "Aifred Jr (Orca)" });
+  assert.equal((await getAgentCard(id)).agent, "Aifred Jr (Orca)");
+  assert.equal(resolveRoutableAgent("Aifred Jr (Orca)"), null);
+  assert.equal((await getBoard()).aifredJrRunEnabled, false);
+  await assert.rejects(startRun(id), /Set ORCA_AIFRED_JR_WEBHOOK_URL on the server/);
   assert.equal((await getAgentCard(id)).column, "week");
 });
 

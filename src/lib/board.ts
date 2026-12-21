@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { aifredJrRunEnabled } from "./aifred-jr.ts";
 import { appDoneSince, getAppActivityId, getAppCards, setAppStatus } from "./apps.ts";
 import { notificationActivity } from "./board-notifications.ts";
 import { loadConfig } from "./config.ts";
@@ -243,10 +244,11 @@ export async function getBoard({ includePullRequests = true, includeNotification
   const { timezone } = config;
   const weekLabel = weekRangeLabel(now, timezone);
   const agentOptions = boardAgentOptions(b.agentModels);
+  const runAifredJr = aifredJrRunEnabled();
   if (!hasNotion()) {
     const board = sampleBoard();
     if (includeNotificationActivity) withNotificationActivity(board.cards, true);
-    return { ...board, weekLabel, timezone, agentOptions, velocity: cycleVelocity(board.cards, now, timezone), fetchedAt: now };
+    return { ...board, weekLabel, timezone, agentOptions, aifredJrRunEnabled: runAifredJr, velocity: cycleVelocity(board.cards, now, timezone), fetchedAt: now };
   }
 
   const since = now - (b.doneDays ?? 7) * 86_400_000;
@@ -313,7 +315,7 @@ export async function getBoard({ includePullRequests = true, includeNotification
   if (includeNotificationActivity) withNotificationActivity(cards, false);
 
   return { source: "notion", columns: COLUMNS, weekLabel, timezone, velocity: cycleVelocity(completed, now, timezone),
-    areas: AREAS, projects, agentOptions, cards, warnings, fetchedAt: now };
+    areas: AREAS, projects, agentOptions, aifredJrRunEnabled: runAifredJr, cards, warnings, fetchedAt: now };
 }
 
 export class ActiveCardRunError extends Error {

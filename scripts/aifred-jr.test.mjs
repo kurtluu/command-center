@@ -1,0 +1,143 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { setTimeout } from "node:timers/promises";
+import { configuredRoutableAgents, isRunning, startRun } from "../src/lib/agents.ts";
+import { latestResult, listBoardRuns } from "../src/lib/board-runs.ts";
+import { getBoard, getCardActivity, syncMergedPullRequests } from "../src/lib/board.ts";
+import { emmyPrMarker } from "../src/lib/emmy-pr.ts";
+
+const webhook = "https://orca.example.test/hooks/example/not-a-real-secret";
+const callId = "call_0123456789abcdefghij";
+const agent = "Aifred Jr (Orca)";
+const pull = "https://github.com/kurtluu/command-center/pull/100";
+
+function fixture(t, receipt) {
+  const keys = ["COMMAND_CENTER_CONFIG", "COMMAND_CENTER_ACTIVITY_DIR", "GOOGLE_TOKEN_PATH",
+    "GITHUB_TOKEN", "NOTION_TOKEN", "ORCA_AIFRED_JR_WEBHOOK_URL"];
+  const original = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  const dir = mkdtempSync(join(tmpdir(), "cc-orca-bot-"));
+  t.after(() => {
+    rmSync(dir, { recursive: true, force: true });
+    for (const key of keys) {
+      if (original[key] === undefined) delete process.env[key];
+      else process.env[key] = original[key];
+    }
+  });
+  const cfg = JSON.parse(readFileSync("config/command-center.example.json", "utf8"));
+  cfg.board.agents.resultsDir = dir;
+  process.env.COMMAND_CENTER_CONFIG = join(dir, "config.json");
+  writeFileSync(process.env.COMMAND_CENTER_CONFIG, JSON.stringify(cfg));
+  process.env.COMMAND_CENTER_ACTIVITY_DIR = dir;
+  process.env.NOTION_TOKEN = "stub-notion-token";
+  process.env.ORCA_AIFRED_JR_WEBHOOK_URL = webhook;
+  delete process.env.GOOGLE_TOKEN_PATH;
+  delete process.env.GITHUB_TOKEN;
+
+  const id = "aifred-jr-card";
+  const page = {
+    id, url: "https://www.notion.so/" + id, last_edited_time: new Date().toISOString(),
+    parent: { data_source_id: cfg.board.notion.tasks },
+    properties: {
+      Name: { title: [{ plain_text: "Fix board copy" }] },
+      Agent: { select: { name: agent } },
+      Request: { rich_text: [{ plain_text: "Update the empty board message." }] },
+      Status: { status: { name: "This week" } },
+      "Pull Request": { type: "url", url: null },
+    },
+  };
+  const requests = [];
+  const writes = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (String(url) === webhook) {
+      assert.equal(init.method, "POST");
+      assert.equal(init.headers["Content-Type"], "application/json");
+      assert.equal(init.redirect, "manual");
+      assert.ok(init.signal instanceof AbortSignal);
+      requests.push(JSON.parse(init.body));
+      return receipt();
+    }
+    if (String(url).startsWith("https://api.github.com/search/issues?")) {
+      const marker = requests[0].prMarker;
+      assert.match(new URL(url).searchParams.get("q"), /user:kurtluu/);
+      assert.ok(new URL(url).searchParams.get("q").includes(marker.slice("Card: ".length)));
+      return Response.json({ items: [{ html_url: pull, body: marker, pull_request: {} }], total_count: 1, incomplete_results: false });
+    }
+    if (String(url) === "https://api.github.com/repos/kurtluu/command-center/pulls/100") {
+      return Response.json({ state: "closed", merged: true });
+    }
+    assert.ok(String(url).startsWith("https://api.notion.com/"));
+    if (init?.method === "PATCH") {
+      const { properties } = JSON.parse(init.body);
+      Object.assign(page.properties, properties);
+      writes.push(properties);
+      return Response.json(page);
+    }
+    if (String(url).endsWith(`/pages/${id}`)) return Response.json(page);
+    return Response.json({ results: String(url).includes(cfg.board.notion.tasks) ? [page] : [], has_more: false });
+  });
+  return { id, page, requests, writes };
+}
+
+async function runToWaiting(id) {
+  await startRun(id);
+  for (let i = 0; i < 100 && isRunning(id); i++) await setTimeout(10);
+  assert.equal(isRunning(id), false);
+  const board = await getBoard();
+  const card = board.cards.find(card => card.id === id);
+  assert.equal(card.status, "Waiting");
+  const [run] = listBoardRuns(false);
+  assert.equal(run.agent, agent);
+  assert.ok(!JSON.stringify(board).includes(webhook));
+  assert.ok(!latestResult(id).text.includes(webhook));
+  return { card, run };
+}
+
+test("Aifred Jr queues a manual card, saves the call ID, and lets the board track the PR", async t => {
+  const { id, page, requests, writes } = fixture(t, () => Response.json({ status: "queued", callId }));
+  assert.ok(!configuredRoutableAgents().includes(agent));
+  assert.equal((await getBoard()).aifredJrRunEnabled, true);
+  const { card, run } = await runToWaiting(id);
+  const prMarker = emmyPrMarker(id, card.result);
+  assert.ok(prMarker);
+  assert.deepEqual(requests, [{ cardId: id, request: "Update the empty board message.", prMarker }]);
+  assert.equal(run.orcaCallId, callId);
+  assert.equal(run.status, "dispatched");
+  assert.deepEqual(writes.map(write => write.Status.status.name), ["Running", "Waiting"]);
+  assert.ok((await getCardActivity(id)).some(entry => entry.kind === "status" && entry.reason === "dispatched"));
+  await syncMergedPullRequests("stub-github-token", "kurtluu");
+  assert.equal(page.properties["Pull Request"].url, pull);
+  assert.equal(page.properties.Status.status.name, "Done");
+});
+
+for (const [status, message] of [
+  ["duplicate", /duplicate/],
+  ["ignored", /ignored/],
+  ["paused", /paused/],
+]) {
+  test(`Aifred Jr records a ${status} receipt without arming PR tracking`, async t => {
+    const { id } = fixture(t, () => Response.json({ status, callId }));
+    const { card, run } = await runToWaiting(id);
+    assert.match(card.result, message);
+    assert.equal(run.orcaCallId, callId);
+    assert.equal(run.status, "failed");
+    assert.equal(emmyPrMarker(id, card.result), null);
+  });
+}
+
+for (const [scenario, response, message] of [
+  ["non-200", () => new Response(webhook, { status: 202 }), /returned HTTP 202/],
+  ["network error", () => { throw new Error(`Failed to fetch ${webhook}`); }, /Couldn't reach the Aifred Jr webhook/],
+  ["invalid receipt", () => Response.json({ status: "queued", callId: webhook }), /invalid webhook receipt/],
+]) {
+  test(`Aifred Jr shows a ${scenario} error without exposing the URL`, async t => {
+    const { id } = fixture(t, response);
+    const { card, run } = await runToWaiting(id);
+    assert.match(card.result, message);
+    assert.equal(run.orcaCallId, undefined);
+    assert.equal(run.status, "failed");
+    assert.equal(emmyPrMarker(id, card.result), null);
+  });
+}

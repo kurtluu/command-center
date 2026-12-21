@@ -3,11 +3,12 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
+import { assertAifredJrConfigured, dispatchToAifredJr } from "./aifred-jr.ts";
 import { createAgentWorktree, isInDeployment, isRepositoryCard, removeFinishedWorktree, type AgentWorktree } from "./agent-worktrees.ts";
 import { clearAutoFollowUp, readAutoFollowUp, saveAutoFollowUp } from "./board-activity.ts";
 import { saveRun, type RunStatus } from "./board-runs.ts";
 import { beginAutoRun, disarmPreviousRunPull, getAgentCard, listWeekAutoCards, setAgentState, setCardContextUrl, type AutoRunSelection } from "./board.ts";
-import { COMMENT_LIMIT, isContextUrl, isLinusWebhookAgent, type AgentName, type Card, type RoutableAgentName } from "./board-shared.ts";
+import { AGENTS, AIFRED_JR, COMMENT_LIMIT, isContextUrl, isLinusWebhookAgent, type AgentName, type Card, type RoutableAgentName } from "./board-shared.ts";
 import { loadConfig } from "./config.ts";
 import { AUTO_DISPATCH_CONFIRMATION, LINUS_DISPATCH_CONFIRMATION, newEmmyPrMarker } from "./emmy-pr.ts";
 import { hasNotion } from "./notion.ts";
@@ -48,7 +49,8 @@ export function configuredRoutableAgents(): RoutableAgentName[] {
 }
 
 export function assertAgentConfigured(agent: AgentName): void {
-  if (agent === "Orca") throw new Error("Run Orca cards in the Orca desktop app");
+  if (!AGENTS.includes(agent)) throw new Error("Select a supported agent before running the card.");
+  if (agent === AIFRED_JR) { assertAifredJrConfigured(); return; }
   if (isLinusWebhookAgent(agent)) return;
   const cfg = loadConfig().board?.agents;
   if (!cfg) throw new Error("No board.agents section in config/command-center.json");
@@ -138,6 +140,7 @@ function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => 
     let deliveryError: unknown;
     let worktree: AgentWorktree | undefined;
     let prMarker: string | undefined;
+    let orcaCallId: string | undefined;
     try {
       if (isLinusWebhookAgent(card.agent)) {
         text = sample
@@ -149,6 +152,22 @@ function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => 
       } else if (sample) {
         text = await fakeRun(card, card.agent === "Aifred" ? undefined : onCancel);
         status = "completed";
+      } else if (card.agent === AIFRED_JR) {
+        prMarker = newEmmyPrMarker(id);
+        const receipt = await dispatchToAifredJr({ cardId: id, request: card.request ?? "", prMarker });
+        orcaCallId = receipt.callId;
+        if (receipt.status === "queued") {
+          text = `Queued for Aifred Jr in Orca. The board will track the matching pull request.\n${prMarker}`;
+          status = "dispatched";
+        } else {
+          const reasons = {
+            duplicate: "Orca marked this call as a duplicate.",
+            ignored: "Orca ignored this call. Check the automation's webhook filters.",
+            paused: "The Orca webhook is paused.",
+          };
+          text = `Run failed: ${reasons[receipt.status]} No new run was queued.`;
+          status = "failed";
+        }
       } else {
         const cfg = loadConfig().board!.agents!;
         const agent = card.agent === "Aifred" ? cfg.hermes?.cli ?? { command: "hermes", timeoutMin: cfg.hermes?.timeoutMin }
@@ -195,7 +214,7 @@ function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => 
 
     let file: string | undefined;
     try {
-      file = saveRun(card, status === "dispatched" ? text.split("\n", 1)[0] : text, status, started, sample);
+      file = saveRun(card, status === "dispatched" ? text.split("\n", 1)[0] : text, status, started, sample, orcaCallId);
     } catch {
       console.error("Could not save agent run output.");
     }
@@ -208,6 +227,8 @@ function runCard(card: Card, awaitDelivery = false, restorePreviousPull?: () => 
       await setAgentState(id, "Waiting", text, undefined, status === "dispatched" ? "dispatched" : undefined).catch(() => {
         if (status === "dispatched") console.error("Linus accepted the card, but Command Center couldn't save the dispatch confirmation.");
       });
+    } else if (status === "dispatched") {
+      await setAgentState(id, "Waiting", text, { text: text.split("\n", 1)[0], file }, "dispatched");
     } else if (status === "completed") {
       const summary = text.trim().slice(-1500) || "Agent completed without output."; // the summary is asked for last
       const notionResult = sample ? summary : [summary, prMarker, `Full result: ${file ?? "(not saved)"}`].filter(Boolean).join("\n\n");

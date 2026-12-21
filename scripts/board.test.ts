@@ -11,7 +11,7 @@ test("agent picker labels show configured models without changing agent values",
     { value: "Antigravity", label: "Antigravity · Model not set" },
     { value: "Aifred", label: "Aifred · Example API model" },
     { value: "Linus", label: "Linus · Model not set" },
-    { value: "Orca", label: "Orca" },
+    { value: "Aifred Jr (Orca)", label: "Aifred Jr (Orca)" },
   ]);
 });
 

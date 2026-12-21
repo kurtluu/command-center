@@ -5,7 +5,7 @@ import { boardSelection, bulkCardRequest, canBulkEdit, type BulkEdit } from "@/l
 import type { BoardCommand } from "@/lib/board-commands";
 import { sumPoints } from "@/lib/board-insights-shared";
 import { filterKey, parseFilter, type CardScope } from "@/lib/board-search";
-import { activeBlockers, APP_STATUSES, COLUMNS, COMMENT_LIMIT, compareWeekCards, ESTIMATES, formatEstimate, imageFileError, isLinusWebhookAgent, localDate, normalizeAgent, NOTION_HEX, PRIORITIES, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
+import { activeBlockers, AIFRED_JR, APP_STATUSES, COLUMNS, COMMENT_LIMIT, compareWeekCards, ESTIMATES, formatEstimate, imageFileError, isLinusWebhookAgent, localDate, normalizeAgent, NOTION_HEX, PRIORITIES, scheduleLabel, type Board, type Card, type CardEdits, type Column, type NewCard, type NewProject, type Priority, type Project } from "@/lib/board-shared";
 import type { CardTemplate } from "@/lib/board-templates-shared";
 import { cardLabels, emptyBoardMetadata, matchingBoardCards, type BoardFilters, type BoardLabel, type LabelChange } from "@/lib/board-views";
 import { cardCycle, type CardCycle } from "@/lib/cycles";
@@ -537,7 +537,7 @@ export default function BoardView() {
               <h3>{col.id === "week" ? `${col.name} · ${data.weekLabel}` : col.name} <span>{cards.length}{colPoints > 0 ? ` · ${colPoints} pts` : ""}</span></h3>
               <div className="col-cards">
                 {cards.map(c => (
-                  <CardView key={c.id} card={c} color={colorOf(c)} project={c.projectId ? projects.get(c.projectId) : undefined}
+                  <CardView key={c.id} card={c} aifredJrRunEnabled={data.aifredJrRunEnabled} color={colorOf(c)} project={c.projectId ? projects.get(c.projectId) : undefined}
                     cycle={cycles.get(c.id)!}
                     parent={c.parentId ? cardsById.get(c.parentId) : undefined}
                     subCards={subCardsByParent.get(c.id) ?? []}
@@ -629,8 +629,9 @@ function EstimateSelect({ value, disabled, onChange, className }: {
   );
 }
 
-function CardView({ card: c, cycle, color, project, parent, subCards, labels, assignedLabels, labelsBusy, onLabel, open, highlight, selected, selectionBusy, onSelect, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onSplit, onJump, cardsById, onLinksChanged, onAgent, onEstimate, onDelete, onResult, onCancel, onComment, columns, fetchedAt, pasteEnabled, agentOptions }: {
+function CardView({ card: c, aifredJrRunEnabled, cycle, color, project, parent, subCards, labels, assignedLabels, labelsBusy, onLabel, open, highlight, selected, selectionBusy, onSelect, onToggle, onDragStart, onDragEnd, onMove, onAppStatus, onRun, onEdit, onSplit, onJump, cardsById, onLinksChanged, onAgent, onEstimate, onDelete, onResult, onCancel, onComment, columns, fetchedAt, pasteEnabled, agentOptions }: {
   cycle: CardCycle;
+  aifredJrRunEnabled?: boolean;
   selected: boolean; selectionBusy: boolean; onSelect: () => void;
   card: Card; color: string; project?: Project; parent?: Card; subCards: Card[]; open: boolean; highlight: boolean; onToggle: () => void; onDragStart: () => void; onDragEnd: () => void;
   labels: BoardLabel[]; assignedLabels: BoardLabel[]; labelsBusy: boolean; onLabel?: (change: LabelChange) => Promise<unknown>;
@@ -652,7 +653,8 @@ function CardView({ card: c, cycle, color, project, parent, subCards, labels, as
   const running = c.status === "Running" || c.canCancelRun;
   const draggable = c.source !== "app" && !running && !submittingFollowUp;
   const busy = running || cancelling || pendingAgent !== null || pendingEstimate !== null || submittingFollowUp;
-  const canRun = c.source === "agent" && c.agent !== "Orca";
+  const aifredJrUnavailable = c.agent === AIFRED_JR && !aifredJrRunEnabled;
+  const canRun = c.source === "agent" && !aifredJrUnavailable;
   const canFollowUp = canRun && c.column === "waiting" && !running;
   const notionLink = c.url && c.url !== "#" &&
     <a className="ghost-link" href={c.url} target="_blank" rel="noreferrer">Open in Notion ↗</a>;
@@ -787,7 +789,7 @@ function CardView({ card: c, cycle, color, project, parent, subCards, labels, as
           {!hasSavedResult && c.result && <p className="kreq"><b>Result</b><br />{c.result.length > 400 ? `${c.result.slice(0, 400)}…` : c.result}</p>}
           <div className="kactions">
             {canRun && <button className="primary" disabled={busy} onClick={() => onRun()}>{running ? "Running…" : c.result ? "Run again" : "Run"}</button>}
-            {c.agent === "Orca" && <span className="sub">Run in the Orca desktop app</span>}
+            {aifredJrUnavailable && <span className="sub">Set up the Aifred Jr webhook on the server to enable Run.</span>}
             {c.source !== "app" && !c.parentId && (
               <button className="ghost" disabled={busy} aria-haspopup="dialog" onClick={onSplit}>
                 {subCards.length ? "Add sub cards" : "Split"}
@@ -1080,9 +1082,7 @@ function CardForm({ card, template, projects, areas, area, projectId, draftProje
           {(template ? COLUMNS : COLUMNS.slice(0, 3)).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select></label>}
       </div>
-      {(agent || card?.request || template?.request) && <textarea aria-label="Request" placeholder={agent === "Orca"
-        ? "Details for the task. Run it in the Orca desktop app."
-        : "Details for the agent: what to find or make, and where to save it. It starts only when you press Run."} value={request} onChange={e => setRequest(e.target.value)} rows={3} />}
+      {(agent || card?.request || template?.request) && <textarea aria-label="Request" placeholder="Details for the agent: what to find or make, and where to save it. It starts only when you press Run." value={request} onChange={e => setRequest(e.target.value)} rows={3} />}
       </fieldset>
       {!card && <section className="kimages" aria-label="Images">
         <h4>Images</h4>
