@@ -50,6 +50,17 @@ export function resolveRoutableAgent(input: unknown): RoutableAgentName | null {
 export const PRIORITIES = ["High", "Medium", "Low"] as const;
 export type Priority = (typeof PRIORITIES)[number];
 
+export const ESTIMATES = [1, 2, 3, 5, 8, 13] as const;
+export type EstimatePreset = (typeof ESTIMATES)[number];
+
+export function isEstimate(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 100 && Math.round(value * 2) === value * 2;
+}
+
+export function formatEstimate(points: number): string {
+  return `${points} ${points === 1 ? "pt" : "pts"}`;
+}
+
 export type CardActivity = {
   id: string;
   at: string;
@@ -105,6 +116,7 @@ export type Card = CycleDates & {
   request?: string;
   result?: string;
   priority?: Priority;
+  estimate?: number;
   due?: string; // YYYY-MM-DD
   start?: string; // YYYY-MM-DD or YYYY-MM-DDTHH:mm, wall time in the board's time zone
   end?: string; // same form as start
@@ -164,7 +176,7 @@ export const AREAS: Area[] = [
 
 export type NewCard = {
   title: string; area?: string | null; projectId?: string | null; parentId?: string | null; agent?: Card["agent"] | null; request?: string; column?: Column;
-  priority?: Priority | null; due?: string | null;
+  priority?: Priority | null; estimate?: number | null; due?: string | null;
   start?: string | null; end?: string | null;
 };
 export type SubCardDraft = {

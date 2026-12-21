@@ -2,9 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { appDoneSince, getAppActivityId, getAppCards, setAppStatus } from "./apps.ts";
 import { notificationActivity } from "./board-notifications.ts";
 import { loadConfig } from "./config.ts";
-import { claimAutoRun, clearParentIdReferences, correctTransitionTime, deleteActivityComment, hasAutoRunClaim, readActivity, readContextUrl, readParentId, recordActivity, recordTransition, writeContextUrl, writeParentId } from "./board-activity.ts";
+import { claimAutoRun, clearParentIdReferences, correctTransitionTime, deleteActivityComment, hasAutoRunClaim, readActivity, readContextUrl, readEstimate, readParentId, recordActivity, recordTransition, writeContextUrl, writeEstimate, writeParentId } from "./board-activity.ts";
 import { addCardLink, clearCardLinks, readAllCardLinks, readCardLinks, removeCardLink } from "./board-links.ts";
-import { COLUMN_TO_STATUS, INTERRUPTED, STATUS_TO_COLUMN, TASK_PROPERTIES as P, taskCardFields, taskDue, taskPriority, taskStatus } from "./board-notion.ts";
+import { COLUMN_TO_STATUS, INTERRUPTED, STATUS_TO_COLUMN, TASK_PROPERTIES as P, taskCardFields, taskDue, taskEstimate, taskPriority, taskStatus } from "./board-notion.ts";
 import { cycleHistorySince, cycleVelocity } from "./cycles.ts";
 import { displayDispatchResult, emmyPrMarker } from "./emmy-pr.ts";
 import { findGithubPullByMarker, getBoardPullState, githubPullPath, isGithubPullMerged } from "./github-pr.ts";
@@ -14,7 +14,7 @@ import { buildRoadmap, type RoadmapCard } from "./roadmap.ts";
 import { cancellable, isRunning } from "./run-state.ts";
 import { localParts, parseIsoDate, weekRangeLabel, zonedToUtc } from "./time.ts";
 import type { AppConfig } from "./types.ts";
-import { activeBlockers, AGENTS, AREAS, boardAgentOptions, compareWeekCards, COLUMNS, COMMENT_LIMIT, imageFileError, isContextUrl, isDueDate, isLinusWebhookAgent, normalizeAgent, normalizeCardId, NOTION_HEX, PRIORITIES, PROJECT_COLORS, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type CardLinkKind, type Column, type NewCard, type NewProject, type Project, type RoutableAgentName, type SubCardDraft } from "./board-shared.ts";
+import { activeBlockers, AGENTS, AREAS, boardAgentOptions, compareWeekCards, COLUMNS, COMMENT_LIMIT, imageFileError, isContextUrl, isDueDate, isEstimate, isLinusWebhookAgent, normalizeAgent, normalizeCardId, NOTION_HEX, PRIORITIES, PROJECT_COLORS, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type CardLinkKind, type Column, type NewCard, type NewProject, type Project, type RoutableAgentName, type SubCardDraft } from "./board-shared.ts";
 
 // One Kanban for Notion tasks, Apps-sheet applications and agent cards. Each source stays its own source of
 // truth: this module maps its statuses onto the shared columns, and maps a move back to a status.
@@ -22,7 +22,7 @@ import { activeBlockers, AGENTS, AREAS, boardAgentOptions, compareWeekCards, COL
 export { AREAS, COLUMNS, NOTION_HEX } from "./board-shared.ts";
 export type { Area, Board, Card, CardEdits, Column, NewCard, Priority, Project, SubCardDraft } from "./board-shared.ts";
 
-const OPTIONAL_CARD_PROPERTIES = [P.priority, P.due, P.schedule, P.contextUrl, P.parent, P.completed];
+const OPTIONAL_CARD_PROPERTIES = [P.priority, P.estimate, P.due, P.schedule, P.contextUrl, P.parent, P.completed];
 
 const taskActivityKey = normalizeCardId;
 const sampleStatus = (card: Card) => card.status === card.column ? COLUMN_TO_STATUS[card.column] : card.status;
@@ -37,8 +37,9 @@ async function writeStatusInOrder(id: string, writeStatus: () => Promise<void>) 
   finally { if (statusWrites.get(id) === write) statusWrites.delete(id); }
 }
 
-function checkSchedule({ priority, due, start, end }: Pick<NewCard, "priority" | "due" | "start" | "end">) {
+function checkSchedule({ priority, estimate, due, start, end }: Pick<NewCard, "priority" | "estimate" | "due" | "start" | "end">) {
   if (priority != null && !PRIORITIES.includes(priority)) throw new Error("Pick High, Medium or Low priority");
+  if (estimate != null && !isEstimate(estimate)) throw new Error("Estimate must be a positive number up to 100");
   if (due != null && !isDueDate(due)) throw new Error("Due date must be YYYY-MM-DD");
   const err = scheduleError(start, end);
   if (err) throw new Error(err);
@@ -82,6 +83,12 @@ function taskParentId(page: NotionPage): string | undefined {
     : readParentId(taskActivityKey(page.id), false);
 }
 
+function taskEstimateValue(page: NotionPage): number | undefined {
+  return P.estimate in page.properties
+    ? taskEstimate(page)
+    : readEstimate(taskActivityKey(page.id), false);
+}
+
 function taskCompletedAt(page: NotionPage): string | undefined {
   const range = read.dateRange(page, P.completed);
   const date = range?.start;
@@ -103,20 +110,20 @@ function taskCompletedAt(page: NotionPage): string | undefined {
   }
   return date;
 }
-
 function taskCard(p: NotionPage, projects: Map<string, Project>, tz: string): Card {
   const { interrupted, lastEditedAt, ...card } = taskCardFields(p);
   const interruptedWhileRunning = interrupted && taskStatus(p) === "Running";
   const { status } = card;
   const projectId = read.relation(p, P.project)[0] ?? null;
   const parentId = taskParentId(p);
+  const estimate = taskEstimateValue(p);
   const agent = normalizeAgent(read.select(p, P.agent)) as Card["agent"] | null;
   return {
     ...card, source: agent ? "agent" : "task",
     createdAt: p.created_time,
     completedAt: card.column === "done" ? taskCompletedAt(p) : undefined,
     area: read.select(p, P.area) ?? (projectId ? projects.get(projectId)?.area ?? null : null),
-    projectId, ...(parentId ? { parentId } : {}), url: p.url,
+    projectId, ...(parentId ? { parentId } : {}), ...(estimate !== undefined ? { estimate } : {}), url: p.url,
     contextUrl: taskContextUrl(p),
     agent: agent ?? undefined, request: read.text(p, P.request) || undefined, result: interruptedWhileRunning ? INTERRUPTED : displayDispatchResult(read.text(p, P.result)) || undefined,
     ...(cancellable.has(p.id) ? { canCancelRun: true } : {}),
@@ -630,10 +637,12 @@ export async function createCard(input: NewCard): Promise<string> {
   if (agent) props[P.agent] = write.select(agent);
   if (input.request) props[P.request] = write.text(input.request);
   if (input.priority) props[P.priority] = write.select(input.priority);
+  if (input.estimate != null) props[P.estimate] = write.number(input.estimate);
   if (input.due) props[P.due] = write.date(input.due);
   if (input.start) props[P.schedule] = writeSchedule(input.start, input.end ?? null, config.timezone);
   const page = await createPage(config.board!.notion.tasks, props, OPTIONAL_CARD_PROPERTIES);
   if (parentId) writeParentId(taskActivityKey(page.id), false, parentId);
+  if (input.estimate != null && !(P.estimate in page.properties)) writeEstimate(taskActivityKey(page.id), false, input.estimate);
   return page.id;
 }
 
@@ -711,7 +720,7 @@ export async function splitCard(parentId: string, subCards: SubCardDraft[], colu
 
 export async function editCard(id: string, input: CardEdits): Promise<string> {
   if (typeof id !== "string" || !id.trim() || id.startsWith("app:")) throw new Error("Pick a task or agent card to edit");
-  const { area, projectId, request, priority, due, start, end } = input;
+  const { area, projectId, request, priority, estimate, due, start, end } = input;
   const agent = normalizeAgent(input.agent);
   let { title } = input;
   if (title !== undefined) {
@@ -722,11 +731,11 @@ export async function editCard(id: string, input: CardEdits): Promise<string> {
   if (projectId != null && typeof projectId !== "string") throw new Error("Invalid project");
   if (request !== undefined && typeof request !== "string") throw new Error("Invalid request");
   if ((start === undefined) !== (end === undefined)) throw new Error("Edit start and end together");
-  checkSchedule({ priority, due, start, end });
+  checkSchedule({ priority, estimate, due, start, end });
 
   if (isRunning(id)) throw new Error("Wait for the run to finish before editing this card");
   if (!hasNotion()) {
-    await sampleBoard.edit(id, { title, area, projectId, agent, request, priority, due, start, end });
+    await sampleBoard.edit(id, { title, area, projectId, agent, request, priority, estimate, due, start, end });
     return id;
   }
   const tasks = loadConfig().board?.notion.tasks;
@@ -742,9 +751,11 @@ export async function editCard(id: string, input: CardEdits): Promise<string> {
   if (agent !== undefined) props[P.agent] = write.select(agent);
   if (request !== undefined && request.trim() !== read.text(page, P.request)) props[P.request] = write.text(request);
   if (priority !== undefined) props[P.priority] = write.select(priority);
+  if (estimate !== undefined) props[P.estimate] = write.number(estimate);
   if (due !== undefined) props[P.due] = write.date(due);
   if (start !== undefined) props[P.schedule] = writeSchedule(start, end ?? null, loadConfig().timezone);
   await updatePage(page.id, props, OPTIONAL_CARD_PROPERTIES);
+  if (estimate !== undefined && !(P.estimate in page.properties)) writeEstimate(taskActivityKey(page.id), false, estimate);
   return page.id;
 }
 
@@ -760,6 +771,7 @@ export async function deleteCard(id: string): Promise<void> {
   if (isRunning(page.id)) throw new Error("Wait for the run to finish before deleting this card");
   await trashPage(page.id);
   writeParentId(taskActivityKey(page.id), false, null);
+  writeEstimate(taskActivityKey(page.id), false, null);
   clearParentIdReferences(page.id, false);
   clearCardLinks(page.id, false);
 }
