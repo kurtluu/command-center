@@ -652,7 +652,8 @@ function CardView({ card: c, cycle, color, project, parent, subCards, labels, as
   const running = c.status === "Running" || c.canCancelRun;
   const draggable = c.source !== "app" && !running && !submittingFollowUp;
   const busy = running || cancelling || pendingAgent !== null || pendingEstimate !== null || submittingFollowUp;
-  const canFollowUp = c.source === "agent" && c.column === "waiting" && !running;
+  const canRun = c.source === "agent" && c.agent !== "Orca";
+  const canFollowUp = canRun && c.column === "waiting" && !running;
   const notionLink = c.url && c.url !== "#" &&
     <a className="ghost-link" href={c.url} target="_blank" rel="noreferrer">Open in Notion ↗</a>;
   const due = dueTag(c);
@@ -785,7 +786,8 @@ function CardView({ card: c, cycle, color, project, parent, subCards, labels, as
           {c.notes && <p className="kreq">{c.notes}</p>}
           {!hasSavedResult && c.result && <p className="kreq"><b>Result</b><br />{c.result.length > 400 ? `${c.result.slice(0, 400)}…` : c.result}</p>}
           <div className="kactions">
-            {c.source === "agent" && <button className="primary" disabled={busy} onClick={() => onRun()}>{running ? "Running…" : c.result ? "Run again" : "Run"}</button>}
+            {canRun && <button className="primary" disabled={busy} onClick={() => onRun()}>{running ? "Running…" : c.result ? "Run again" : "Run"}</button>}
+            {c.agent === "Orca" && <span className="sub">Run in the Orca desktop app</span>}
             {c.source !== "app" && !c.parentId && (
               <button className="ghost" disabled={busy} aria-haspopup="dialog" onClick={onSplit}>
                 {subCards.length ? "Add sub cards" : "Split"}
@@ -1078,7 +1080,9 @@ function CardForm({ card, template, projects, areas, area, projectId, draftProje
           {(template ? COLUMNS : COLUMNS.slice(0, 3)).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select></label>}
       </div>
-      {(agent || card?.request || template?.request) && <textarea aria-label="Request" placeholder="Details for the agent: what to find or make, and where to save it. It starts only when you press Run." value={request} onChange={e => setRequest(e.target.value)} rows={3} />}
+      {(agent || card?.request || template?.request) && <textarea aria-label="Request" placeholder={agent === "Orca"
+        ? "Details for the task. Run it in the Orca desktop app."
+        : "Details for the agent: what to find or make, and where to save it. It starts only when you press Run."} value={request} onChange={e => setRequest(e.target.value)} rows={3} />}
       </fieldset>
       {!card && <section className="kimages" aria-label="Images">
         <h4>Images</h4>

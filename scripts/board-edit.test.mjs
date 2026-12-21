@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AGENTS } from "../src/lib/board-shared.ts";
+import { startRun } from "../src/lib/agents.ts";
+import { AGENTS, resolveRoutableAgent } from "../src/lib/board-shared.ts";
 import { createCard, editCard, getBoard, getAgentCard } from "../src/lib/board.ts";
 import { running } from "../src/lib/run-state.ts";
 
@@ -51,6 +52,16 @@ test("editing a sample task assigns, changes and removes its agent without movin
   assert.equal((await getBoard()).cards.find(c => c.id === id).request, undefined);
   await assert.rejects(editCard("app:s14", { title: "New" }), /task or agent card/);
   await assert.rejects(editCard(id, { title: " " }), /needs a title/);
+});
+
+test("Orca can be saved as a manual assignment but not run or routed by the board", async t => {
+  useBoardConfig(t);
+  const id = await createCard({ title: "Run in Orca", column: "week" });
+  await editCard(id, { agent: "Orca" });
+  assert.equal((await getAgentCard(id)).agent, "Orca");
+  assert.equal(resolveRoutableAgent("Orca"), null);
+  await assert.rejects(startRun(id), /Run Orca cards in the Orca desktop app/);
+  assert.equal((await getAgentCard(id)).column, "week");
 });
 
 test("editing a Notion task only patches changed properties in the board data source", async t => {

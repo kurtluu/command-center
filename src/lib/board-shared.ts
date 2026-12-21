@@ -15,13 +15,13 @@ export type Column = (typeof COLUMNS)[number]["id"];
 export const ROUTABLE_AGENTS = ["Claude Code", "Antigravity", "Aifred", "Linus"] as const;
 export type RoutableAgentName = (typeof ROUTABLE_AGENTS)[number];
 
-export const AGENTS = ["Auto", ...ROUTABLE_AGENTS] as const;
+export const AGENTS = ["Auto", ...ROUTABLE_AGENTS, "Orca"] as const;
 export type AgentName = (typeof AGENTS)[number];
 export type AgentModels = Partial<Record<RoutableAgentName, string>>;
 
 export function boardAgentOptions(models?: AgentModels) {
   return AGENTS.map(value => {
-    if (value === "Auto") return { value, label: value };
+    if (value === "Auto" || value === "Orca") return { value, label: value };
     const model = models?.[value] ?? (value === "Linus" ? "Linus Fusion" : undefined);
     return { value, label: `${value} · ${(typeof model === "string" && model.trim()) || "Model not set"}` };
   });

@@ -285,11 +285,13 @@ button.kmain:focus-visible { outline: 2px solid var(--accent); outline-offset: -
 .ktag.agent[data-agent="Antigravity"] { --agent-color: #78d9f1; }
 .ktag.agent[data-agent="Linus"] { --agent-color: #f4df59; }
 .ktag.agent[data-agent="Auto"] { --agent-color: #b5b2ff; }
+.ktag.agent[data-agent="Orca"] { --agent-color: #d6bcff; }
 :root[data-theme="light"] .ktag.agent[data-agent="Aifred"] { --agent-color: #8e215c; }
 :root[data-theme="light"] .ktag.agent[data-agent="Claude Code"] { --agent-color: #8e4108; }
 :root[data-theme="light"] .ktag.agent[data-agent="Antigravity"] { --agent-color: #005970; }
 :root[data-theme="light"] .ktag.agent[data-agent="Linus"] { --agent-color: #635400; }
 :root[data-theme="light"] .ktag.agent[data-agent="Auto"] { --agent-color: #4434a5; }
+:root[data-theme="light"] .ktag.agent[data-agent="Orca"] { --agent-color: #63368b; }
 .ktag.agent {
   color: var(--agent-color, var(--ink-2));
   border-color: color-mix(in srgb, currentColor 55%, transparent);

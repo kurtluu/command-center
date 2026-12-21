@@ -48,6 +48,7 @@ export function configuredRoutableAgents(): RoutableAgentName[] {
 }
 
 export function assertAgentConfigured(agent: AgentName): void {
+  if (agent === "Orca") throw new Error("Run Orca cards in the Orca desktop app");
   if (isLinusWebhookAgent(agent)) return;
   const cfg = loadConfig().board?.agents;
   if (!cfg) throw new Error("No board.agents section in config/command-center.json");
