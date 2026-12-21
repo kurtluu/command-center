@@ -138,6 +138,7 @@ export default function BoardView() {
   const chipProjects = data?.projects.filter(p => (filter.kind === "project" && p.id === filter.value) ||
     (p.active && (filter.kind !== "area" || p.area === filter.value))) ?? [];
   const colorPickerOpen = chipProjects.some(p => p.id === colorProjectId);
+  if (colorProjectId !== null && !colorPickerOpen) setColorProjectId(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || jumpOpen || pendingDelete || resultCard || colorPickerOpen || splitTarget || templatesOpen || (editor && editor !== "new")) return;
