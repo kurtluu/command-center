@@ -79,6 +79,17 @@ npm run standup:preview                 # preview morning standup digest
 
 To link and track a pull request automatically, the board needs the Notion **Pull Request** URL property, `GITHUB_TOKEN`, and `GITHUB_PR_SEARCH_OWNER`. The existing poller links the matching PR and moves the card to Done once it merges. Results without a PR are in Orca and won't automatically complete the card.
 
+## Agent Ops (`/agents`)
+
+A read-only view of each agent's skills, scheduled automations and current work, collected on the server from
+Hermes (skills and cron), Claude Code, Codex and Orca skill folders, launchd, crontab, Command Center's own loops
+and runs, and the board. Anything it can't observe shows as unknown or "not observable yet", never healthy. The
+defaults suit the Mac mini; override them with an `agentOps` block in the config (`AgentOpsConfig` in
+`src/lib/types.ts`).
+
+Agents that run elsewhere publish a sanitized `<agent>.json` to
+`~/.local/share/command-center/agent-status/`; the format is at the top of `src/lib/agent-ops/status-feed.ts`.
+
 ## Layout
 
 | Path | What |

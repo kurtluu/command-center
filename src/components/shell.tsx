@@ -58,13 +58,14 @@ export function usePolled<T>(url: string) {
   return { data, error };
 }
 
-export function ViewSwitch({ view, weekHref = "/", dayHref = "/day" }: { view: "week" | "day" | "board" | "roadmap"; weekHref?: string; dayHref?: string }) {
+export function ViewSwitch({ view, weekHref = "/", dayHref = "/day" }: { view: "week" | "day" | "board" | "roadmap" | "agents"; weekHref?: string; dayHref?: string }) {
   return (
     <span className="switch" role="tablist" aria-label="View">
       <a href={weekHref} className={view === "week" ? "on" : ""} role="tab" aria-selected={view === "week"} title="Week view (w)">Week</a>
       <a href={dayHref} className={view === "day" ? "on" : ""} role="tab" aria-selected={view === "day"} title="Day view (d)">Day</a>
       <a href="/board" className={view === "board" ? "on" : ""} role="tab" aria-selected={view === "board"} title="Board (b)">Board</a>
       <a href="/roadmap" className={view === "roadmap" ? "on" : ""} role="tab" aria-selected={view === "roadmap"}>Roadmap</a>
+      <a href="/agents" className={view === "agents" ? "on" : ""} role="tab" aria-selected={view === "agents"}>Agents</a>
     </span>
   );
 }

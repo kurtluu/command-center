@@ -5,6 +5,7 @@ import { createCard } from "./board.ts";
 import { AGENTS, COLUMNS, PRIORITIES } from "./board-shared.ts";
 import { BUILTIN_TEMPLATES, computeNextRunAt, DEFAULT_RECURRENCE_TIME, RECURRENCE_FREQUENCIES, type CardTemplate, type RecurringCard } from "./board-templates-shared.ts";
 import { replaceFile } from "./replace-file.ts";
+import { loopFinished, loopStarted, registerLoop } from "./loop-status.ts";
 
 type Store = { templates: CardTemplate[]; recurring: RecurringCard[] };
 
@@ -231,13 +232,17 @@ export function triggerRecurringCardNow(id: unknown, now = new Date(), createFn 
 export function startRecurringCardLoop() {
   if (g.__ccRecurringLoop) return;
   let running = false;
+  registerLoop("recurring-cards", 60_000);
   const tick = async () => {
     if (running) return;
     running = true;
+    loopStarted("recurring-cards");
     try {
       await runDueRecurringCards();
+      loopFinished("recurring-cards");
     } catch (err) {
       console.error("[board recurring]", err);
+      loopFinished("recurring-cards", err);
     } finally {
       running = false;
     }

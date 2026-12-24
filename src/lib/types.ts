@@ -41,6 +41,20 @@ export type AppConfig = {
   board?: BoardConfig;
   wake?: { logPath: string }; // wake-up streak note (see src/lib/wake.ts); "~/" is expanded. Omit to hide the card
   alerts?: AlertsConfig; // drift alerts by iMessage (see src/lib/alerts.ts). Omit to turn them off
+  agentOps?: Partial<AgentOpsConfig>; // what the Agents page may read; omit for the defaults
+};
+
+export type AgentOpsConfig = {
+  hermesHome: string;
+  skillRoots: { agent: string; path: string }[]; // besides each Hermes profile's own skills folder
+  profileAgents: Record<string, string>; // Hermes profile → agent name
+  externalAgents: string[]; // can't be inspected here; they publish to statusDir
+  statusDir: string;
+  launchdDir: string;
+  launchdPrefixes: string[];
+  launchdOnDemand: string[];
+  launchdOwners: Record<string, string>;
+  forbidden: string[]; // never read, besides ~/Documents, ~/Desktop, iCloud Drive, life/private and the vault
 };
 
 export type CliAgentConfig = {
