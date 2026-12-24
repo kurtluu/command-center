@@ -14,6 +14,7 @@ import { AUTO_DISPATCH_CONFIRMATION, LINUS_DISPATCH_CONFIRMATION, newEmmyPrMarke
 import { hasNotion } from "./notion.ts";
 import { cancellable, running } from "./run-state.ts";
 import type { CliAgentConfig } from "./types.ts";
+import { loopFinished, loopStarted, registerLoop } from "./loop-status.ts";
 
 // Runs an agent card when you press Run. Local agents save a Markdown result and move to Needs review;
 // Linus runs externally and moves to Waiting after webhook delivery. Failures move to Waiting with an error.
@@ -374,9 +375,11 @@ export async function runReadyAutoCards() {
 export function startAutoRunLoop() {
   if (boardOrchestrator() !== "linus" || g.__ccAutoRunLoop) return;
   g.__ccAutoRunLoop = true;
+  registerLoop("auto-run", 30 * 60_000);
   const tick = async () => {
-    try { await runReadyAutoCards(); }
-    catch (err) { console.error("[auto-run] Check failed:", err); }
+    loopStarted("auto-run");
+    try { await runReadyAutoCards(); loopFinished("auto-run"); }
+    catch (err) { console.error("[auto-run] Check failed:", err); loopFinished("auto-run", err); }
     setTimeout(tick, 30 * 60_000).unref();
   };
   void tick();

@@ -3,6 +3,7 @@ import { boardOrchestrator, heartbeatAgents, startAutoCard } from "./agents.ts";
 import { listWeekAutoCards } from "./board.ts";
 import { resolveRoutableAgent } from "./board-shared.ts";
 import { hasNotion } from "./notion.ts";
+import { loopFinished, loopStarted, registerLoop } from "./loop-status.ts";
 
 const hash = (value: string) => createHash("sha256").update(value).digest();
 const json = (body: unknown, status = 200) =>
@@ -19,8 +20,11 @@ export async function handleBoardHeartbeat(request: Request): Promise<Response> 
   try {
     const agents = heartbeatAgents();
     if (request.method === "GET") {
+      registerLoop("board-heartbeat", 30 * 60_000);
+      loopStarted("board-heartbeat");
       const cards = (await listWeekAutoCards()).map(({ id, version, title, subtitle, request, area, priority, due, start }) =>
         ({ id, version, title, subtitle, request, area, priority, due, start }));
+      loopFinished("board-heartbeat");
       return json({ agents, cards });
     }
 
@@ -40,6 +44,7 @@ export async function handleBoardHeartbeat(request: Request): Promise<Response> 
     return json({ ok: true, id, agent, started: true });
   } catch (err) {
     console.error("[board-heartbeat] Request failed:", err);
+    if (request.method === "GET") loopFinished("board-heartbeat", err);
     return json({ error: "Board heartbeat request failed" }, 500);
   }
 }

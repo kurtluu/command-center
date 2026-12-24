@@ -14,6 +14,7 @@ import { buildStandupDigest, DEFAULT_STANDUP } from "./standup.ts";
 import { addDays, isoDate, localDateOf, localParts, mondayOf, zonedToUtc } from "./time.ts";
 import type { AlertsConfig, AppConfig } from "./types.ts";
 import { UNSORTED } from "./types.ts";
+import { loopFinished, loopStarted, registerLoop } from "./loop-status.ts";
 
 // Drift alerts (DESIGN.md J3): Jarvis speaks up when the day drifts, by iMessage. Rare by design: one message
 // per rule per day (per checkpoint for pace), a weekly budget for pace + limit messages, quiet hours, and mutes.
@@ -313,9 +314,13 @@ export function startAlertLoop() {
   const tick = async () => {
     if (busy) return;
     busy = true;
-    try { await runAlertCheck(); } catch (err) { console.error("[alerts] check failed:", err); } finally { busy = false; }
+    loopStarted("drift-alerts");
+    try { await runAlertCheck(); loopFinished("drift-alerts"); }
+    catch (err) { console.error("[alerts] check failed:", err); loopFinished("drift-alerts", err); }
+    finally { busy = false; }
   };
   const every = Math.max(1, loadConfig().alerts?.checkEveryMin ?? 5) * MIN;
+  if (loadConfig().alerts) registerLoop("drift-alerts", every);
   setTimeout(tick, MIN); // let the server finish starting
   setInterval(tick, every).unref();
   console.log(`[alerts] checking every ${every / MIN} min`);

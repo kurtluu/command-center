@@ -16,6 +16,7 @@ import { cancellable, isRunning } from "./run-state.ts";
 import { localParts, parseIsoDate, weekRangeLabel, zonedToUtc } from "./time.ts";
 import type { AppConfig } from "./types.ts";
 import { activeBlockers, AGENTS, AREAS, boardAgentOptions, compareWeekCards, COLUMNS, COMMENT_LIMIT, imageFileError, isContextUrl, isDueDate, isEstimate, isLinusWebhookAgent, normalizeAgent, normalizeCardId, NOTION_HEX, PRIORITIES, PROJECT_COLORS, scheduleError, type Board, type Card, type CardActivity, type CardEdits, type CardLinkKind, type Column, type NewCard, type NewProject, type Project, type RoutableAgentName, type SubCardDraft } from "./board-shared.ts";
+import { loopFinished, loopStarted, registerLoop } from "./loop-status.ts";
 
 // One Kanban for Notion tasks, Apps-sheet applications and agent cards. Each source stays its own source of
 // truth: this module maps its statuses onto the shared columns, and maps a move back to a status.
@@ -236,7 +237,7 @@ function withNotificationActivity(cards: Card[], sample: boolean) {
   }
 }
 
-export async function getBoard({ includePullRequests = true, includeNotificationActivity = false } = {}): Promise<Board> {
+export async function getBoard({ includePullRequests = true, includeNotificationActivity = false, reconcile = true } = {}): Promise<Board> {
   const now = Date.now();
   const config = loadConfig();
   const b = config.board;
@@ -294,7 +295,7 @@ export async function getBoard({ includePullRequests = true, includeNotification
     const state = githubToken ? await getBoardPullState(path, githubToken) : undefined;
     card.pullRequest = { url, number: path.slice(path.lastIndexOf("/") + 1), state };
   })) : undefined;
-  await Promise.all(taskPages.filter(p => taskStatus(p) === "Running" && !isRunning(p.id)).map(p =>
+  await Promise.all(taskPages.filter(p => reconcile && taskStatus(p) === "Running" && !isRunning(p.id)).map(p =>
     writeStatusInOrder(taskActivityKey(p.id), async () => {
       const page = await getPage(p.id);
       if (taskStatus(page) === "Running" && !isRunning(p.id)) {
@@ -429,9 +430,11 @@ export async function syncMergedPullRequests(token: string, searchOwner = proces
 export function startPrMergeLoop(token: string) {
   if (g.__ccPrMergeLoop || !hasNotion()) return;
   g.__ccPrMergeLoop = true;
+  registerLoop("pr-merge", 5 * 60_000);
   const tick = async () => {
-    try { await syncMergedPullRequests(token); }
-    catch (err) { console.error("[pr-sync] Check failed:", err); }
+    loopStarted("pr-merge");
+    try { await syncMergedPullRequests(token); loopFinished("pr-merge"); }
+    catch (err) { console.error("[pr-sync] Check failed:", err); loopFinished("pr-merge", err); }
     setTimeout(tick, 5 * 60_000).unref();
   };
   void tick();
