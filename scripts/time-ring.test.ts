@@ -43,6 +43,15 @@ test("day slices use actual hours and have no weekly comparisons", () => {
   ]);
 });
 
+test("a sole day child with a different color replaces its parent group", () => {
+  const child = { ...dayRow("doomscroll", 1), name: "Doomscroll", color: "red" };
+  const parent = { ...dayRow("break", 1), name: "Break", color: "yellow", children: [child] };
+  assert.deepEqual(buildTimeRing([parent]), {
+    total: 1,
+    slices: [{ id: "doomscroll", name: "Doomscroll", color: "red", hours: 1, pct: 100, lastWeek: null, avg: null }],
+  });
+});
+
 test("a period with only unlogged or planned time has no slices or paths", () => {
   assert.deepEqual(buildTimeRing([dayRow("unaccounted", 24), { ...dayRow("Planned", 0), planned: 2 }]), { total: 0, slices: [] });
   assert.deepEqual(donutPaths([]), []);

@@ -17,7 +17,7 @@ export type TimeSlice = {
 function loggedRows(rows: readonly TimeRow[]): TimeRow[] {
   return rows.flatMap(row => {
     if (row.id === UNACCOUNTED || row.actual <= 0) return [];
-    if (row.children && new Set(row.children.map(child => child.color)).size > 1) {
+    if (row.children?.some(child => child.color !== row.color)) {
       return loggedRows(row.children);
     }
     return [row];
