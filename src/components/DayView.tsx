@@ -143,7 +143,7 @@ function Body({ data }: { data: DayDashboardData }) {
         <DayStrip blocks={data.blocks} gaps={data.gaps} minutes={d.minutes} nowMin={d.nowMin} categoryNames={data.categoryNames} />
         <Agenda blocks={data.blocks} gaps={data.gaps} nowMin={d.nowMin} categoryNames={data.categoryNames} />
       </section>
-      <TimeRingCard key={d.date} view="day" rows={data.rows} label={`${d.weekdayName}, ${d.label} · time breakdown`} />
+      <TimeRingCard key={`time-ring-${d.date}`} view="day" rows={data.rows} label={`${d.weekdayName}, ${d.label} · time breakdown`} />
     </div>
   );
 }

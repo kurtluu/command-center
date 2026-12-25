@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Row } from "@/lib/dashboard";
 import type { DayRow } from "@/lib/day";
 import { buildTimeRing, donutPaths } from "@/lib/time-ring";
@@ -16,15 +16,23 @@ export function TimeRingCard({ rows, view, label }: Props) {
   const currentMax = slices[0]?.hours ?? 0;
   const historyMax = Math.max(currentMax, ...slices.map(slice => Math.max(slice.lastWeek ?? 0, slice.avg ?? 0)));
   const toggle = (id: string) => setSelected(current => current === id ? null : id);
+  const canClear = selected !== null || active !== undefined;
 
-  return (
-    <section className="card span-12 time-ring" onKeyDown={event => {
+  useEffect(() => {
+    if (!canClear) return;
+    const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setHovered(null);
         setFocused(null);
         setSelected(null);
       }
-    }}>
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [canClear]);
+
+  return (
+    <section className="card span-12 time-ring">
       <h2>Time by category</h2>
       <p className="sub">{label}</p>
       {total === 0 ? <div className="empty">No time logged yet.</div> : (

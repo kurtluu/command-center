@@ -66,7 +66,7 @@ h2 { font-size: 13px; font-weight: 600; margin: 0 0 2px; letter-spacing: 0.01em;
 .time-ring-readout { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 0 21%; text-align: center; pointer-events: none; }
 .time-ring-readout strong { font-size: 28px; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .time-ring-readout span { color: var(--ink-2); font-size: 10px; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; overflow-wrap: anywhere; }
-.time-ring-table { width: 100%; max-width: 640px; margin: auto; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.time-ring-table { width: 100%; max-width: 640px; margin: auto; table-layout: fixed; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
 .time-ring-table th, .time-ring-table td { border-bottom: 1px solid var(--border); padding: 7px clamp(4px, 1.4vw, 12px); text-align: left; }
 .time-ring-table thead th { color: var(--ink-2); font-weight: 600; }
 .time-ring-table th:first-child { width: 40%; }
