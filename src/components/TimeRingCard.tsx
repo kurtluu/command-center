@@ -71,7 +71,7 @@ export function TimeRingCard({ rows, view, label }: Props) {
                       <span className="time-ring-dot" style={{ background: slice.color }} aria-hidden="true" />{slice.name}
                     </button>
                   </th>
-                  <TimeCell value={slice.hours} max={currentMax} color={slice.color} />
+                  <TimeCell value={slice.hours} max={view === "week" ? historyMax : currentMax} color={slice.color} />
                   {view === "week" ? (
                     <><TimeCell value={slice.lastWeek} max={historyMax} color={slice.color} muted /><TimeCell value={slice.avg} max={historyMax} color={slice.color} muted /></>
                   ) : <td>{Math.round(slice.pct)}%</td>}
