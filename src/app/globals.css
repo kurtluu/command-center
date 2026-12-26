@@ -60,6 +60,27 @@ h2 { font-size: 13px; font-weight: 600; margin: 0 0 2px; letter-spacing: 0.01em;
 .tag.live { color: var(--good-ink); border-color: color-mix(in srgb, var(--good) 40%, transparent); }
 .tag.preview { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 40%, transparent); }
 
+.time-ring-chart { position: relative; width: min(224px, 100%); margin: 0 auto 12px; }
+.time-ring-chart svg { display: block; width: 100%; }
+.time-ring-chart path { cursor: pointer; }
+.time-ring-readout { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 0 21%; text-align: center; pointer-events: none; }
+.time-ring-readout strong { font-size: 28px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.time-ring-readout span { color: var(--ink-2); font-size: 10px; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; overflow-wrap: anywhere; }
+.time-ring-table { width: 100%; max-width: 640px; margin: auto; table-layout: fixed; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.time-ring-table th, .time-ring-table td { border-bottom: 1px solid var(--border); padding: 7px clamp(4px, 1.4vw, 12px); text-align: left; }
+.time-ring-table thead th { color: var(--ink-2); font-weight: 600; }
+.time-ring-table th:first-child { width: 40%; }
+.time-ring-table tbody tr:last-child > * { border-bottom: 0; }
+.time-ring-table tbody tr { cursor: pointer; }
+.time-ring-table tr[data-active="true"] { background: var(--glass-hover); }
+.time-ring-table button { border: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; display: inline-flex; align-items: baseline; gap: 6px; overflow-wrap: anywhere; }
+.time-ring-table button:focus-visible, .time-ring-chart path:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.time-ring-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; }
+.time-ring-progress { height: 4px; border-radius: 4px; background: var(--track); margin-top: 4px; overflow: hidden; }
+.time-ring-progress span { display: block; height: 100%; border-radius: inherit; }
+.time-ring-history { color: var(--ink-2); }
+.time-ring-history .time-ring-progress span { opacity: 0.55; }
+
 .drift-head, .drift-controls, .drift-entry { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
 .drift-head { justify-content: space-between; margin-bottom: 12px; }
 .drift-alerts .sub { margin: 0; }

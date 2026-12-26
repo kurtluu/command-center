@@ -4,6 +4,7 @@ import type { DayBlock, DayData, DayRow } from "@/lib/day";
 import { Bullet, DayStrip } from "./charts";
 import { clock, fmt, hm, shiftDays, STATUS_STYLE, timeOf } from "./format";
 import { SyncPill, usePolled, useTheme, useUrlParam, ViewSwitch } from "./shell";
+import { TimeRingCard } from "./TimeRingCard";
 import { TooltipProvider, useTip } from "./tooltip";
 import { TopRow } from "./widgets";
 import { useWins, WinsLog } from "./WinsLog";
@@ -142,6 +143,7 @@ function Body({ data }: { data: DayDashboardData }) {
         <DayStrip blocks={data.blocks} gaps={data.gaps} minutes={d.minutes} nowMin={d.nowMin} categoryNames={data.categoryNames} />
         <Agenda blocks={data.blocks} gaps={data.gaps} nowMin={d.nowMin} categoryNames={data.categoryNames} />
       </section>
+      <TimeRingCard key={`time-ring-${d.date}`} view="day" rows={data.rows} label={`${d.weekdayName}, ${d.label} · time breakdown`} />
     </div>
   );
 }

@@ -7,6 +7,7 @@ import { BedtimeChart, Bullet, DurationChart, Sparkline, WeekStrip } from "./cha
 import { DriftAlerts } from "./DriftAlerts";
 import { clock, dayOf, fmt, shiftDays, STATUS_STYLE, timeOf } from "./format";
 import { SyncPill, usePolled, useTheme, useUrlParam, ViewSwitch } from "./shell";
+import { TimeRingCard } from "./TimeRingCard";
 import { TooltipProvider, useTip } from "./tooltip";
 import { TopRow } from "./widgets";
 import { useWins, WinsLog } from "./WinsLog";
@@ -146,6 +147,7 @@ function Body({ data }: { data: DashboardData }) {
           dayHref={i => `/day?date=${shiftDays(data.week.start, i)}`} />
         <div className="legend">{data.legend.map(l => <span key={l.label}><span className="sw" style={{ background: l.color }} />{l.label}</span>)}</div>
       </section>
+      <TimeRingCard key={`time-ring-${data.week.start}`} view="week" rows={rows} label={`${data.week.label} · compare your time`} />
 
       <div className="section-label">Sleep & recovery <span className={`tag ${data.source === "google" ? "live" : ""}`}>{data.source === "google" ? "live · calendar" : "sample"}</span><span className="tag preview">Whoop API · phase 2</span></div>
       <section className="card span-5">
