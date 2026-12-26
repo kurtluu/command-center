@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- On the mini, replace __HOME__ with the absolute home directory and save to
+     ~/Library/LaunchAgents/local.linus-discord-bridge.plist. After setting up
+     .env.local and Node 24, load it with:
+     launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/local.linus-discord-bridge.plist"
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.linus-discord-bridge</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__HOME__/.local/bin/node</string>
+    <string>--env-file-if-exists=__HOME__/command-center/.env.local</string>
+    <string>__HOME__/command-center/scripts/discord-bridge.mjs</string>
+  </array>
+  <key>WorkingDirectory</key><string>__HOME__/command-center</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key><string>__HOME__</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>__HOME__/Library/Logs/linus-discord-bridge.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/Library/Logs/linus-discord-bridge.err.log</string>
+</dict>
+</plist>
