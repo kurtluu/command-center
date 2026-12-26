@@ -263,12 +263,23 @@ export function startDiscordGateway({ token, onMessage, onFatal, WebSocketImpl =
     sessionId = resumeUrl = botId = undefined;
   }
 
+  function closeSocket(ws, code) {
+    try {
+      ws?.close(code);
+    } catch {
+      // A failed close must not prevent the next connection.
+    }
+  }
+
+  function scheduleReconnect(wait) {
+    reconnectTimer = setTimeout(connect, wait ?? Math.min(1000 * 2 ** attempts++, 30_000));
+  }
+
   function connect() {
     const url = new URL(resumeUrl || DISCORD_GATEWAY);
     url.search = "v=10&encoding=json";
     const current = socket = new WebSocketImpl(url);
     let acknowledged = true;
-    let reconnectDelay;
 
     const send = (op, d) => {
       if (current.readyState === 1) current.send(JSON.stringify({ op, d }));
@@ -278,9 +289,11 @@ export function startDiscordGateway({ token, onMessage, onFatal, WebSocketImpl =
       send(1, sequence);
     };
     const reconnect = (wait) => {
-      reconnectDelay = wait;
+      if (socket !== current) return;
+      socket = null;
       clearTimeout(heartbeatTimer);
-      current.close(4000);
+      closeSocket(current, 4000);
+      scheduleReconnect(wait);
     };
 
     current.addEventListener("message", ({ data }) => {
@@ -296,6 +309,7 @@ export function startDiscordGateway({ token, onMessage, onFatal, WebSocketImpl =
         case 10: {
           const interval = packet.d.heartbeat_interval;
           function tick() {
+            if (socket !== current) return;
             if (!acknowledged) {
               reconnect();
               return;
@@ -341,6 +355,8 @@ export function startDiscordGateway({ token, onMessage, onFatal, WebSocketImpl =
     });
 
     current.addEventListener("close", ({ code }) => {
+      if (socket !== current) return;
+      socket = null;
       clearTimeout(heartbeatTimer);
       if (stopped) return;
       if (FATAL_CLOSE_CODES.has(code)) {
@@ -348,8 +364,9 @@ export function startDiscordGateway({ token, onMessage, onFatal, WebSocketImpl =
         return;
       }
       if (code === 4007 || code === 4009) clearSession();
-      reconnectTimer = setTimeout(connect, reconnectDelay ?? Math.min(1000 * 2 ** attempts++, 30_000));
+      scheduleReconnect();
     });
+    current.addEventListener("error", () => reconnect());
   }
 
   connect();
@@ -357,6 +374,8 @@ export function startDiscordGateway({ token, onMessage, onFatal, WebSocketImpl =
     stopped = true;
     clearTimeout(reconnectTimer);
     clearTimeout(heartbeatTimer);
-    socket?.close(1000);
+    const current = socket;
+    socket = null;
+    closeSocket(current, 1000);
   };
 }

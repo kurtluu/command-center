@@ -235,3 +235,62 @@ test("Gateway identifies, heartbeats, reconnects and resumes with the last seque
     stop();
   }
 });
+
+test("Gateway reconnects after a missed ACK without a close event and ignores stale events", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sockets = [];
+  class DeadSocket extends EventTarget {
+    readyState = 1;
+    frames = [];
+    closeCodes = [];
+
+    constructor() {
+      super();
+      sockets.push(this);
+    }
+
+    receive(packet) {
+      this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(packet) }));
+    }
+
+    send(frame) {
+      this.frames.push(JSON.parse(frame));
+    }
+
+    close(code) {
+      this.closeCodes.push(code);
+    }
+  }
+  const stop = startDiscordGateway({
+    token: "test-token",
+    onMessage: assert.fail,
+    onFatal: assert.fail,
+    WebSocketImpl: DeadSocket,
+  });
+  try {
+    const [first] = sockets;
+    const hello = { op: 10, d: { heartbeat_interval: 20 } };
+    first.receive(hello);
+    first.receive({ op: 0, s: 8, t: "READY", d: { session_id: "discord-session", user: { id: "bot" } } });
+    t.mock.timers.tick(20);
+    assert.deepEqual(first.frames[1], { op: 1, d: 8 });
+    t.mock.timers.tick(20);
+    assert.deepEqual(first.closeCodes, [4000]);
+    t.mock.timers.tick(1000);
+    assert.equal(sockets.length, 2);
+
+    const [, second] = sockets;
+    second.receive(hello);
+    first.receive({ op: 0, s: 99, t: "MESSAGE_CREATE", d: dm });
+    first.dispatchEvent(new Event("error"));
+    first.dispatchEvent(new CloseEvent("close", { code: 4004 }));
+    t.mock.timers.tick(20);
+    assert.deepEqual(second.frames, [
+      { op: 6, d: { token: "test-token", session_id: "discord-session", seq: 8 } },
+      { op: 1, d: 8 },
+    ]);
+    assert.equal(sockets.length, 2);
+  } finally {
+    stop();
+  }
+});
