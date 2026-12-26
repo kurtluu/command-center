@@ -23,9 +23,11 @@ test("reads bridge defaults and env overrides", () => {
   assert.equal(defaults.devinBase, "https://api.devin.ai");
   assert.equal(defaults.pollIntervalMs, 2500);
   assert.equal(defaults.replyTimeoutMs, 120_000);
+  assert.equal(defaults.replySettleMs, 10_000);
   assert.equal(config({ DEVIN_SESSION_ID: " devin-other " }).sessionId, "devin-other");
   assert.throws(() => loadConfig({}), /DISCORD_BOT_TOKEN and DEVIN_API_KEY/);
   assert.throws(() => config({ DEVIN_REPLY_TIMEOUT_MS: "0" }), /positive integer/);
+  assert.throws(() => config({ DEVIN_REPLY_SETTLE_MS: "0" }), /positive integer/);
   assert.throws(() => config({ DISCORD_REQUIRE_MENTION: "maybe" }), /true or false/);
 });
 
@@ -95,7 +97,7 @@ test("extracts new assistant messages across documented and alternate response s
 });
 
 test("relays a guild message, polling Devin after a paginated baseline and replying on Discord", async () => {
-  const settings = config({ DEVIN_POLL_INTERVAL_MS: "1" });
+  const settings = config({ DEVIN_POLL_INTERVAL_MS: "1", DEVIN_REPLY_SETTLE_MS: "20" });
   const devinUrl = `https://api.devin.ai/v3/organizations/${settings.orgId}/sessions/${settings.sessionId}/messages`;
   const discordUrl = "https://discord.com/api/v10/channels/allowed";
   const old = { event_id: "old", source: "devin", message: "Previous reply", created_at: 1780000000 };
@@ -117,7 +119,7 @@ test("relays a guild message, polling Devin after a paginated baseline and reply
         return Response.json({ items: [old], has_next_page: true, end_cursor: "previous page" });
       }
       if (method === "GET" && url === `${devinUrl}?after=previous+page`) {
-        const items = [[], [sent], [sent, reply]][cursorReads++];
+        const items = [[], [sent]][cursorReads++] ?? [sent, reply];
         return Response.json({ items });
       }
       assert.fail(`Unexpected ${method} ${url}`);
@@ -125,7 +127,7 @@ test("relays a guild message, polling Devin after a paginated baseline and reply
   });
 
   assert.equal(await handleDiscordMessage(guild, "bot", settings, client, new AbortController().signal), true);
-  assert.deepEqual(calls, [
+  assert.deepEqual(calls.slice(0, 8), [
     ["GET", discordUrl, undefined],
     ["POST", `${discordUrl}/typing`, undefined],
     ["GET", devinUrl, undefined],
@@ -139,6 +141,34 @@ test("relays a guild message, polling Devin after a paginated baseline and reply
       message_reference: { message_id: "original", fail_if_not_exists: false },
     }],
   ]);
+  for (const call of calls.slice(8)) {
+    assert.deepEqual(call, ["GET", `${devinUrl}?after=previous+page`, undefined]);
+  }
+});
+
+test("relays progress and final Devin replies immediately without reposting either", async () => {
+  const settings = config({ DEVIN_POLL_INTERVAL_MS: "1", DEVIN_REPLY_SETTLE_MS: "30" });
+  const progress = { event_id: "progress", source: "devin", message: "Working on it." };
+  const final = { event_id: "final", source: "devin", message: "Ready." };
+  const posted = [];
+  let reads = 0;
+  const client = createBridgeClient(settings, {
+    fetchImpl: async (url, { method, body }) => {
+      if (method === "GET") {
+        reads++;
+        if (reads === 1) return Response.json({ items: [] });
+        if (reads === 2) return Response.json({ items: [progress] });
+        assert.equal(posted[0], progress.message);
+        return Response.json({ items: [progress, final] });
+      }
+      if (String(url).startsWith("https://discord.com") && body) {
+        posted.push(JSON.parse(body).content);
+      }
+      return new Response(null, { status: 204 });
+    },
+  });
+  assert.equal(await handleDiscordMessage(dm, "bot", settings, client, new AbortController().signal), true);
+  assert.deepEqual(posted, [progress.message, final.message]);
 });
 
 test("ignores filtered messages and posts a DM timeout without a guild reference", async () => {

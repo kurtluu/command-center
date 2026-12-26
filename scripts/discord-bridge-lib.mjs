@@ -39,6 +39,7 @@ export function loadConfig(env) {
     requireMention: mention === "true",
     pollIntervalMs: milliseconds(env, "DEVIN_POLL_INTERVAL_MS", 2500),
     replyTimeoutMs: milliseconds(env, "DEVIN_REPLY_TIMEOUT_MS", 120_000),
+    replySettleMs: milliseconds(env, "DEVIN_REPLY_SETTLE_MS", 10_000),
   };
 }
 
@@ -214,32 +215,43 @@ export async function handleDiscordMessage(message, botId, config, client, signa
 
   try {
     const baseline = await client.listMessages(signal);
-    const seen = new Set();
+    const seenIds = new Set();
     let oldestTime = -Infinity;
     for (const raw of baseline.items) {
       if (!raw || typeof raw !== "object") continue;
       const entry = normalizeMessage(raw);
-      seen.add(entry.key);
+      seenIds.add(entry.key);
       oldestTime = Math.max(oldestTime, entry.time ?? -Infinity);
     }
     await client.sendMessage(input, signal);
     const timeout = AbortSignal.timeout(config.replyTimeoutMs);
     const polling = AbortSignal.any([signal, timeout]);
     let after = baseline.lastPageStart;
-    let replies;
-    try {
-      do {
-        await delay(config.pollIntervalMs, undefined, { signal: polling });
-        const page = await client.listMessages(polling, after);
-        replies = extractDevinMessages(page, seen, oldestTime);
-        after = page.lastPageStart;
-      } while (!replies.length);
-    } catch (error) {
-      if (!timeout.aborted || signal.aborted) throw error;
+    let settle;
+    let pollSignal = polling;
+    while (true) {
+      let page;
+      try {
+        await delay(config.pollIntervalMs, undefined, { signal: pollSignal });
+        page = await client.listMessages(pollSignal, after);
+      } catch (error) {
+        if (signal.aborted || (!timeout.aborted && !settle?.aborted)) throw error;
+        break;
+      }
+      after = page.lastPageStart;
+      const replies = extractDevinMessages(page, seenIds, oldestTime);
+      if (!replies.length) continue;
+      settle = AbortSignal.timeout(config.replySettleMs);
+      pollSignal = AbortSignal.any([polling, settle]);
+      for (const reply of replies) {
+        await client.reply(message, reply.content, signal);
+        seenIds.add(reply.key);
+      }
+    }
+    if (!settle) {
       await client.reply(message, "Linus did not reply before the bridge timed out.", signal);
       return false;
     }
-    await client.reply(message, replies.map((reply) => reply.content).join("\n\n"), signal);
     return true;
   } finally {
     clearInterval(typingTimer);
