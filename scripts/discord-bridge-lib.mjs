@@ -13,13 +13,17 @@ function milliseconds(env, key, fallback) {
   return value;
 }
 
-export function readBridgeConfig(env) {
+export function loadConfig(env) {
   const discordToken = env.DISCORD_BOT_TOKEN?.trim();
   const devinKey = env.DEVIN_API_KEY?.trim();
   if (!discordToken || !devinKey) {
     throw new Error("Set DISCORD_BOT_TOKEN and DEVIN_API_KEY in .env.local.");
   }
   const ids = (key) => new Set((env[key] ?? "").split(",").map((id) => id.trim()).filter(Boolean));
+  const allowedUserIds = ids("DISCORD_ALLOWED_USER_IDS");
+  if (!allowedUserIds.size) {
+    throw new Error("Set DISCORD_ALLOWED_USER_IDS to at least one trusted Discord user ID.");
+  }
   const mention = env.DISCORD_REQUIRE_MENTION?.trim().toLowerCase() || "true";
   if (mention !== "true" && mention !== "false") {
     throw new Error("DISCORD_REQUIRE_MENTION must be true or false.");
@@ -31,7 +35,7 @@ export function readBridgeConfig(env) {
     sessionId: env.DEVIN_SESSION_ID?.trim() || "devin-4fc1c9273a0b4bab91892bab347a9f83",
     devinBase: (env.DEVIN_API_BASE?.trim() || "https://api.devin.ai").replace(/\/+$/, ""),
     allowedChannelIds: ids("DISCORD_ALLOWED_CHANNEL_IDS"),
-    allowedUserIds: ids("DISCORD_ALLOWED_USER_IDS"),
+    allowedUserIds,
     requireMention: mention === "true",
     pollIntervalMs: milliseconds(env, "DEVIN_POLL_INTERVAL_MS", 2500),
     replyTimeoutMs: milliseconds(env, "DEVIN_REPLY_TIMEOUT_MS", 120_000),
@@ -42,7 +46,7 @@ export function shouldHandleMessage(message, botId, config) {
   const author = message?.author;
   if (!author?.id || author.bot || author.id === botId || message.webhook_id || author.system ||
       !message.channel_id || typeof message.content !== "string") return false;
-  if (config.allowedUserIds.size && !config.allowedUserIds.has(author.id)) return false;
+  if (!config.allowedUserIds.has(author.id)) return false;
   if (message.guild_id) {
     if (config.allowedChannelIds.size && !config.allowedChannelIds.has(message.channel_id)) return false;
     if (config.requireMention && !message.mentions?.some((user) => user.id === botId) &&

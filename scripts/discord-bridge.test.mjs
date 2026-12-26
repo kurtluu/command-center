@@ -5,7 +5,7 @@ import {
   createBridgeClient,
   extractDevinMessages,
   handleDiscordMessage,
-  readBridgeConfig,
+  loadConfig,
   shouldHandleMessage,
   startDiscordGateway,
   stripBotMention,
@@ -14,7 +14,7 @@ import {
 const credentials = { DISCORD_BOT_TOKEN: "discord-test", DEVIN_API_KEY: "devin-test" };
 const dm = { id: "original", channel_id: "dm", author: { id: "u1", username: "kurt" }, content: "Hello" };
 const guild = { ...dm, guild_id: "guild", channel_id: "allowed", content: "<@bot> Hello <@!bot>" };
-const config = (env = {}) => readBridgeConfig({ ...credentials, ...env });
+const config = (env = {}) => loadConfig({ ...credentials, DISCORD_ALLOWED_USER_IDS: "u1", ...env });
 
 test("reads bridge defaults and env overrides", () => {
   const defaults = config();
@@ -24,9 +24,18 @@ test("reads bridge defaults and env overrides", () => {
   assert.equal(defaults.pollIntervalMs, 2500);
   assert.equal(defaults.replyTimeoutMs, 120_000);
   assert.equal(config({ DEVIN_SESSION_ID: " devin-other " }).sessionId, "devin-other");
-  assert.throws(() => readBridgeConfig({}), /DISCORD_BOT_TOKEN and DEVIN_API_KEY/);
+  assert.throws(() => loadConfig({}), /DISCORD_BOT_TOKEN and DEVIN_API_KEY/);
   assert.throws(() => config({ DEVIN_REPLY_TIMEOUT_MS: "0" }), /positive integer/);
   assert.throws(() => config({ DISCORD_REQUIRE_MENTION: "maybe" }), /true or false/);
+});
+
+test("requires a user allowlist and fails closed for both DMs and guild messages", () => {
+  assert.throws(() => loadConfig(credentials), /DISCORD_ALLOWED_USER_IDS/);
+  assert.throws(() => config({ DISCORD_ALLOWED_USER_IDS: "" }), /DISCORD_ALLOWED_USER_IDS/);
+  assert.throws(() => config({ DISCORD_ALLOWED_USER_IDS: " , " }), /DISCORD_ALLOWED_USER_IDS/);
+  const rules = { ...config(), allowedUserIds: new Set() };
+  assert.equal(shouldHandleMessage(dm, "bot", rules), false);
+  assert.equal(shouldHandleMessage(guild, "bot", rules), false);
 });
 
 test("chunks on newline or space, preserves text, and keeps Unicode pairs intact", () => {

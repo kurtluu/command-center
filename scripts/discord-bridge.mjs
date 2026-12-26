@@ -1,13 +1,13 @@
 import {
   createBridgeClient,
   handleDiscordMessage,
-  readBridgeConfig,
+  loadConfig,
   shouldHandleMessage,
   startDiscordGateway,
 } from "./discord-bridge-lib.mjs";
 
 try {
-  const config = readBridgeConfig(process.env);
+  const config = loadConfig(process.env);
   const client = createBridgeClient(config);
   const shutdown = new AbortController();
   let queue = Promise.resolve();
